@@ -1,0 +1,543 @@
+package anthropiccompat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/bluespada/ox/internal/providers"
+)
+
+func TestShouldEncodeMessagesRequestWhenConversationHasToolCall(t *testing.T) {
+	var gotBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("method = %q, want POST", r.Method)
+		}
+		if r.URL.Path != "/api/v1/messages" {
+			t.Errorf("path = %q, want /api/v1/messages", r.URL.Path)
+		}
+		if got := r.Header.Get("X-Api-Key"); got != "sk-ant" {
+			t.Errorf("X-Api-Key = %q, want sk-ant", got)
+		}
+		if got := r.Header.Get("Anthropic-Version"); got != "2023-06-01" {
+			t.Errorf("Anthropic-Version = %q, want 2023-06-01", got)
+		}
+		if got := r.Header.Get("X-Custom"); got != "custom-value" {
+			t.Errorf("X-Custom = %q, want custom-value", got)
+		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		gotBody = data
+	}))
+	defer server.Close()
+
+	client := New(providers.ClientConfig{
+		BaseURL: server.URL + "/api/v1",
+		APIKey:  "sk-ant",
+		Headers: map[string]string{"X-Custom": "custom-value"},
+	})
+	req := &providers.Request{
+		Model:  providers.Model{ID: "claude-x", Reasoning: true, MaxOutput: 8000},
+		System: "sys",
+		Messages: []providers.Message{
+			{Role: providers.RoleUser, Text: "hi"},
+			{
+				Role:              providers.RoleAssistant,
+				Thinking:          "idea",
+				ThinkingSignature: "sig",
+				Text:              "calling",
+				ToolCalls:         []providers.ToolCall{{ID: "toolu_1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1"}`)}},
+			},
+			{Role: providers.RoleTool, ToolCallID: "toolu_1", ToolName: "codemode", Text: "ok"},
+			{Role: providers.RoleTool, ToolCallID: "toolu_2", ToolName: "codemode", Text: "bad", IsError: true},
+		},
+		Tools: []providers.Tool{{
+			Name:        "codemode",
+			Description: "run js",
+			Parameters:  json.RawMessage(`{"type":"object","properties":{"code":{"type":"string"}}}`),
+		}},
+		Effort: "medium",
+	}
+	stream, err := client.StreamMessages(context.Background(), req)
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	_ = stream.Close()
+
+	assertJSONEqual(t, gotBody, `{
+		"model": "claude-x",
+		"max_tokens": 8000,
+		"system": [{"type": "text", "text": "sys"}],
+		"messages": [
+			{"role": "user", "content": [{"type": "text", "text": "hi"}]},
+			{"role": "assistant", "content": [
+				{"type": "thinking", "thinking": "idea", "signature": "sig"},
+				{"type": "text", "text": "calling"},
+				{"type": "tool_use", "id": "toolu_1", "name": "codemode", "input": {"code": "1"}}
+			]},
+			{"role": "user", "content": [
+				{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "ok"}], "is_error": false},
+				{"type": "tool_result", "tool_use_id": "toolu_2", "content": [{"type": "text", "text": "bad"}], "is_error": true}
+			]}
+		],
+		"tools": [{
+			"name": "codemode",
+			"description": "run js",
+			"input_schema": {"type": "object", "properties": {"code": {"type": "string"}}}
+		}],
+		"thinking": {"type": "enabled", "budget_tokens": 4096},
+		"stream": true
+	}`)
+}
+
+func TestShouldOmitThinkingAndUseDefaultMaxTokensWhenMessagesModelIsNotReasoning(t *testing.T) {
+	var gotBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		gotBody = data
+	}))
+	defer server.Close()
+
+	temperature := 0.5
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:       providers.Model{ID: "claude-x"},
+		Messages:    []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+		Effort:      "high",
+		Temperature: &temperature,
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	_ = stream.Close()
+
+	assertJSONEqual(t, gotBody, `{
+		"model": "claude-x",
+		"max_tokens": 4096,
+		"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+		"temperature": 0.5,
+		"stream": true
+	}`)
+}
+
+func TestShouldStreamTextAndThinkingWhenMessagesServerSendsBlocks(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","model":"claude-x","usage":{"input_tokens":25,"output_tokens":1,"cache_read_input_tokens":5,"cache_creation_input_tokens":2}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Hmm"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-1"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hi"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"!"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":1}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x", Reasoning: true},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+		Effort:   "high",
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	events := collectEvents(t, stream)
+	if len(events) != 4 {
+		t.Fatalf("events = %d, want 4: %+v", len(events), events)
+	}
+	if events[0].Type != providers.EventThinkingDelta || events[0].Delta != "Hmm" {
+		t.Errorf("event 0 = %+v, want thinking delta Hmm", events[0])
+	}
+	if events[1].Type != providers.EventTextDelta || events[1].Delta != "Hi" {
+		t.Errorf("event 1 = %+v, want text delta Hi", events[1])
+	}
+	if events[2].Type != providers.EventTextDelta || events[2].Delta != "!" {
+		t.Errorf("event 2 = %+v, want text delta !", events[2])
+	}
+	done := events[3]
+	if done.Type != providers.EventDone || done.Message == nil {
+		t.Fatalf("event 3 = %+v, want done with message", done)
+	}
+	msg := done.Message
+	if msg.ID != "msg_1" || msg.Model != "claude-x" {
+		t.Errorf("message id/model = %q/%q, want msg_1/claude-x", msg.ID, msg.Model)
+	}
+	if msg.Thinking != "Hmm" || msg.ThinkingSignature != "sig-1" {
+		t.Errorf("Thinking/Signature = %q/%q, want Hmm/sig-1", msg.Thinking, msg.ThinkingSignature)
+	}
+	if msg.Text != "Hi!" {
+		t.Errorf("Text = %q, want Hi!", msg.Text)
+	}
+	if msg.StopReason != providers.StopReasonStop {
+		t.Errorf("StopReason = %q, want stop", msg.StopReason)
+	}
+	wantUsage := providers.Usage{Input: 25, Output: 7, CacheRead: 5, CacheWrite: 2, Total: 39}
+	if msg.Usage != wantUsage {
+		t.Errorf("Usage = %+v, want %+v", msg.Usage, wantUsage)
+	}
+}
+
+func TestShouldEmitToolCallWhenMessagesStreamCompletesToolUse(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_2","model":"claude-x","usage":{"input_tokens":10,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"codemode","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"code\":"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"1\"}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	events := collectEvents(t, stream)
+	if len(events) != 2 {
+		t.Fatalf("events = %d, want 2: %+v", len(events), events)
+	}
+	call := events[0]
+	if call.Type != providers.EventToolCall || call.ToolCall == nil {
+		t.Fatalf("event 0 = %+v, want tool call", call)
+	}
+	if call.ToolCall.ID != "toolu_1" || call.ToolCall.Name != "codemode" {
+		t.Errorf("ToolCall id/name = %q/%q, want toolu_1/codemode", call.ToolCall.ID, call.ToolCall.Name)
+	}
+	if string(call.ToolCall.Arguments) != `{"code":"1"}` {
+		t.Errorf("Arguments = %s, want {\"code\":\"1\"}", call.ToolCall.Arguments)
+	}
+	if call.ToolCall.ArgumentsError != "" {
+		t.Errorf("ArgumentsError = %q, want empty", call.ToolCall.ArgumentsError)
+	}
+	done := events[1]
+	if done.Type != providers.EventDone || done.Message == nil {
+		t.Fatalf("event 1 = %+v, want done with message", done)
+	}
+	if done.Message.StopReason != providers.StopReasonToolUse {
+		t.Errorf("StopReason = %q, want toolUse", done.Message.StopReason)
+	}
+	if len(done.Message.ToolCalls) != 1 || string(done.Message.ToolCalls[0].Arguments) != `{"code":"1"}` {
+		t.Errorf("ToolCalls = %+v, want one call with arguments {\"code\":\"1\"}", done.Message.ToolCalls)
+	}
+}
+
+func TestShouldEmitRedactedThinkingWhenMessagesServerSendsRedactedThinkingBlock(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_3","model":"claude-x","usage":{"input_tokens":5,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"opaque-data"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	events := collectEvents(t, stream)
+	if len(events) != 1 || events[0].Type != providers.EventDone || events[0].Message == nil {
+		t.Fatalf("events = %+v, want one done event", events)
+	}
+	msg := events[0].Message
+	if !msg.ThinkingRedacted {
+		t.Errorf("ThinkingRedacted = false, want true")
+	}
+	if msg.ThinkingSignature != "opaque-data" {
+		t.Errorf("ThinkingSignature = %q, want opaque-data", msg.ThinkingSignature)
+	}
+	if msg.Thinking != "[Reasoning redacted]" {
+		t.Errorf("Thinking = %q, want [Reasoning redacted]", msg.Thinking)
+	}
+}
+
+func TestShouldReportErrorWhenMessagesServerSendsErrorEvent(t *testing.T) {
+	server := sseServer(t, `event: error
+data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	events := collectEvents(t, stream)
+	if len(events) != 1 || events[0].Type != providers.EventError {
+		t.Fatalf("events = %+v, want one error event", events)
+	}
+	if events[0].Error != "Overloaded" {
+		t.Errorf("Error = %q, want Overloaded", events[0].Error)
+	}
+	if events[0].Message == nil || events[0].Message.StopReason != providers.StopReasonError {
+		t.Errorf("Message = %+v, want stop reason error", events[0].Message)
+	}
+}
+
+func TestShouldReturnAPIErrorWhenMessagesServerRejectsRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, "invalid key")
+	}))
+	defer server.Close()
+
+	_, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	var apiErr *providers.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error = %v, want *providers.APIError", err)
+	}
+	if apiErr.StatusCode != http.StatusUnauthorized || apiErr.Body != "invalid key" {
+		t.Errorf("APIError = %+v, want 401 invalid key", *apiErr)
+	}
+}
+
+func TestShouldReturnStreamIncompleteWhenMessagesStreamEndsWithoutMessageStop(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_4","model":"claude-x","usage":{"input_tokens":5,"output_tokens":1}}}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	defer func() { _ = stream.Close() }()
+	_, err = stream.Next()
+	if !errors.Is(err, providers.ErrStreamIncomplete) {
+		t.Errorf("Next error = %v, want ErrStreamIncomplete", err)
+	}
+}
+
+func TestShouldReturnMissingAPIKeyWhenMessagesClientHasNoAuth(t *testing.T) {
+	client := New(providers.ClientConfig{BaseURL: "http://example.invalid"})
+	_, err := client.StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if !errors.Is(err, providers.ErrMissingAPIKey) {
+		t.Errorf("error = %v, want ErrMissingAPIKey", err)
+	}
+}
+
+func TestShouldReturnMissingBaseURLWhenMessagesBaseURLIsEmpty(t *testing.T) {
+	client := New(providers.ClientConfig{APIKey: "sk-ant"})
+	_, err := client.StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if !errors.Is(err, providers.ErrMissingBaseURL) {
+		t.Errorf("error = %v, want ErrMissingBaseURL", err)
+	}
+}
+
+func TestShouldAllowHeaderAuthWhenMessagesAPIKeyIsEmpty(t *testing.T) {
+	gotAuth := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth <- r.Header.Get("Authorization")
+	}))
+	defer server.Close()
+
+	client := New(providers.ClientConfig{
+		BaseURL: server.URL,
+		Headers: map[string]string{"Authorization": "Bearer header-token"},
+	})
+	stream, err := client.StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	_ = stream.Close()
+	if got := <-gotAuth; got != "Bearer header-token" {
+		t.Errorf("Authorization = %q, want Bearer header-token", got)
+	}
+}
+
+func TestShouldMapLengthWhenMessagesStopReasonIsMaxTokens(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_5","model":"claude-x","usage":{"input_tokens":4,"output_tokens":1}}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":3}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	events := collectEvents(t, stream)
+	if len(events) != 1 || events[0].Type != providers.EventDone || events[0].Message == nil {
+		t.Fatalf("events = %+v, want one done event", events)
+	}
+	if events[0].Message.StopReason != providers.StopReasonLength {
+		t.Errorf("StopReason = %q, want length", events[0].Message.StopReason)
+	}
+}
+
+func TestShouldReportErrorWhenMessagesStopReasonIsUnsupported(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_6","model":"claude-x","usage":{"input_tokens":4,"output_tokens":1}}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":3}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	events := collectEvents(t, stream)
+	if len(events) != 1 || events[0].Type != providers.EventError {
+		t.Fatalf("events = %+v, want one error event", events)
+	}
+	if events[0].Error != "unsupported stop reason: refusal" {
+		t.Errorf("Error = %q, want unsupported stop reason: refusal", events[0].Error)
+	}
+	if events[0].Message == nil || events[0].Message.StopReason != providers.StopReasonError {
+		t.Errorf("Message = %+v, want stop reason error", events[0].Message)
+	}
+}
+
+func TestShouldReportArgumentsErrorWhenMessagesToolInputIsInvalidJSON(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_7","model":"claude-x","usage":{"input_tokens":4,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_9","name":"codemode","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"not json"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
+		Model:    providers.Model{ID: "claude-x"},
+		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	events := collectEvents(t, stream)
+	if len(events) != 2 || events[0].Type != providers.EventToolCall || events[0].ToolCall == nil {
+		t.Fatalf("events = %+v, want tool call then done", events)
+	}
+	if string(events[0].ToolCall.Arguments) != `{}` {
+		t.Errorf("Arguments = %s, want {}", events[0].ToolCall.Arguments)
+	}
+	if events[0].ToolCall.ArgumentsError != "invalid tool call arguments: not json" {
+		t.Errorf("ArgumentsError = %q, want invalid tool call arguments: not json", events[0].ToolCall.ArgumentsError)
+	}
+}
+
+func TestShouldStripV1SuffixWhenBuildingSDKBaseURL(t *testing.T) {
+	if got := sdkBaseURL("https://example.test/api/v1"); got != "https://example.test/api" {
+		t.Errorf("sdkBaseURL = %q, want https://example.test/api", got)
+	}
+}
+
+func TestShouldKeepBaseURLWhenBuildingSDKBaseURLWithoutV1(t *testing.T) {
+	if got := sdkBaseURL("https://example.test/"); got != "https://example.test" {
+		t.Errorf("sdkBaseURL = %q, want https://example.test", got)
+	}
+}
