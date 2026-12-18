@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/bluespada/ox/internal/providers"
+	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 func sseServer(t *testing.T, body string) *httptest.Server {
@@ -21,13 +21,13 @@ func sseServer(t *testing.T, body string) *httptest.Server {
 }
 
 func newTestClient(baseURL string) *Client {
-	return New(providers.ClientConfig{BaseURL: baseURL, APIKey: "sk-ant"})
+	return New(transport.ClientConfig{BaseURL: baseURL, APIKey: "sk-ant"})
 }
 
-func collectEvents(t *testing.T, stream providers.Stream) []providers.Event {
+func collectEvents(t *testing.T, stream transport.Stream) []transport.Event {
 	t.Helper()
 	defer func() { _ = stream.Close() }()
-	var events []providers.Event
+	var events []transport.Event
 	for {
 		ev, err := stream.Next()
 		if errors.Is(err, io.EOF) {

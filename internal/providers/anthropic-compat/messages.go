@@ -9,7 +9,8 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/packages/ssestream"
 
-	"github.com/bluespada/ox/internal/providers"
+	"github.com/bluespada/ox/internal/schema/events"
+	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 type anthropicBlockState struct {
@@ -21,18 +22,18 @@ type anthropicBlockState struct {
 }
 
 type messagesStream struct {
-	ctx       context.Context
-	stream    *ssestream.Stream[anthropic.MessageStreamEventUnion]
-	msg       providers.AssistantMessage
-	text      strings.Builder
-	thinking  strings.Builder
-	signature strings.Builder
-	blocks    map[int64]*anthropicBlockState
-	pending   []providers.Event
-	done      bool
+	ctx                context.Context
+	stream             *ssestream.Stream[anthropic.MessageStreamEventUnion]
+	msg                transport.AssistantMessage
+	text               strings.Builder
+	reasoning          strings.Builder
+	reasoningSignature strings.Builder
+	blocks             map[int64]*anthropicBlockState
+	pending            []transport.Event
+	done               bool
 }
 
-func (c *Client) StreamMessages(ctx context.Context, req *providers.Request) (providers.Stream, error) {
+func (c *Client) StreamMessages(ctx context.Context, req *transport.Request) (transport.Stream, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -44,19 +45,19 @@ func (c *Client) StreamMessages(ctx context.Context, req *providers.Request) (pr
 	return &messagesStream{
 		ctx:    ctx,
 		stream: stream,
-		msg:    providers.AssistantMessage{Model: req.Model.ID},
+		msg:    transport.AssistantMessage{Model: req.Model.ID},
 		blocks: map[int64]*anthropicBlockState{},
 	}, nil
 }
 
-func buildMessagesParams(req *providers.Request) anthropic.MessageNewParams {
+func buildMessagesParams(req *transport.Request) anthropic.MessageNewParams {
 	maxTokens := req.Model.MaxOutput
 	if maxTokens <= 0 {
 		maxTokens = defaultMaxTokens
 	}
 	budget := 0
 	if req.Model.Reasoning && reasoningEnabled(req.Effort) {
-		budget = thinkingBudget(req.Effort)
+		budget = reasoningBudget(req.Effort)
 		if room := maxTokens - minAnswerTokens; budget > room {
 			budget = room
 		}
@@ -85,26 +86,26 @@ func buildMessagesParams(req *providers.Request) anthropic.MessageNewParams {
 	return params
 }
 
-func messagesParams(messages []providers.Message) []anthropic.MessageParam {
+func messagesParams(messages []transport.Message) []anthropic.MessageParam {
 	out := make([]anthropic.MessageParam, 0, len(messages))
 	for i := 0; i < len(messages); i++ {
 		msg := &messages[i]
 		switch msg.Role {
-		case providers.RoleUser:
+		case transport.RoleUser:
 			if msg.Text == "" {
 				continue
 			}
 			out = append(out, anthropic.NewUserMessage(anthropic.NewTextBlock(msg.Text)))
-		case providers.RoleAssistant:
+		case transport.RoleAssistant:
 			blocks := assistantBlocks(msg)
 			if len(blocks) == 0 {
 				continue
 			}
 			out = append(out, anthropic.NewAssistantMessage(blocks...))
-		case providers.RoleTool:
+		case transport.RoleTool:
 			blocks := make([]anthropic.ContentBlockParamUnion, 0, 1)
 			j := i
-			for j < len(messages) && messages[j].Role == providers.RoleTool {
+			for j < len(messages) && messages[j].Role == transport.RoleTool {
 				toolMsg := &messages[j]
 				content := toolMsg.Text
 				if content == "" {
@@ -120,12 +121,12 @@ func messagesParams(messages []providers.Message) []anthropic.MessageParam {
 	return out
 }
 
-func assistantBlocks(msg *providers.Message) []anthropic.ContentBlockParamUnion {
+func assistantBlocks(msg *transport.Message) []anthropic.ContentBlockParamUnion {
 	blocks := make([]anthropic.ContentBlockParamUnion, 0, len(msg.ToolCalls)+2)
-	if msg.ThinkingRedacted && msg.ThinkingSignature != "" {
-		blocks = append(blocks, anthropic.NewRedactedThinkingBlock(msg.ThinkingSignature))
-	} else if msg.ThinkingSignature != "" {
-		blocks = append(blocks, anthropic.NewThinkingBlock(msg.ThinkingSignature, msg.Thinking))
+	if msg.ReasoningRedacted && msg.ReasoningSignature != "" {
+		blocks = append(blocks, anthropic.NewRedactedThinkingBlock(msg.ReasoningSignature))
+	} else if msg.ReasoningSignature != "" {
+		blocks = append(blocks, anthropic.NewThinkingBlock(msg.ReasoningSignature, msg.Reasoning))
 	}
 	if msg.Text != "" {
 		blocks = append(blocks, anthropic.NewTextBlock(msg.Text))
@@ -136,7 +137,7 @@ func assistantBlocks(msg *providers.Message) []anthropic.ContentBlockParamUnion 
 	return blocks
 }
 
-func toolsParams(tools []providers.Tool) []anthropic.ToolUnionParam {
+func toolsParams(tools []transport.Tool) []anthropic.ToolUnionParam {
 	out := make([]anthropic.ToolUnionParam, 0, len(tools))
 	for _, tool := range tools {
 		toolParam := anthropic.ToolParam{
@@ -187,7 +188,7 @@ func toolInputSchema(raw json.RawMessage) anthropic.ToolInputSchemaParam {
 	return schema
 }
 
-func thinkingBudget(effort string) int {
+func reasoningBudget(effort string) int {
 	switch effort {
 	case "minimal":
 		return 1024
@@ -204,7 +205,7 @@ func thinkingBudget(effort string) int {
 	}
 }
 
-func (s *messagesStream) Next() (providers.Event, error) {
+func (s *messagesStream) Next() (transport.Event, error) {
 	for {
 		if len(s.pending) > 0 {
 			ev := s.pending[0]
@@ -212,24 +213,24 @@ func (s *messagesStream) Next() (providers.Event, error) {
 			return ev, nil
 		}
 		if s.done {
-			return providers.Event{}, io.EOF
+			return transport.Event{}, io.EOF
 		}
 		if !s.stream.Next() {
 			if s.ctx.Err() != nil {
-				return providers.Event{}, s.ctx.Err()
+				return transport.Event{}, s.ctx.Err()
 			}
 			if err := s.stream.Err(); err != nil {
 				if message, ok := anthropicEventError(err); ok {
-					s.msg.StopReason = providers.StopReasonError
+					s.msg.StopReason = transport.StopReasonError
 					s.msg.Error = message
 					msg := s.snapshot()
-					s.pending = append(s.pending, providers.Event{Type: providers.EventError, Error: message, Message: &msg})
+					s.pending = append(s.pending, transport.Event{Type: events.EventError, Error: message, Message: &msg})
 					s.done = true
 					continue
 				}
-				return providers.Event{}, mapAnthropicError(err)
+				return transport.Event{}, mapAnthropicError(err)
 			}
-			return providers.Event{}, providers.ErrStreamIncomplete
+			return transport.Event{}, transport.ErrStreamIncomplete
 		}
 		current := s.stream.Current()
 		s.handle(&current)
@@ -251,11 +252,13 @@ func (s *messagesStream) handle(event *anthropic.MessageStreamEventUnion) {
 			s.msg.Model = event.Message.Model
 		}
 		usage := event.Message.Usage
-		s.msg.Usage = providers.Usage{
-			Input:      int(usage.InputTokens),
-			Output:     int(usage.OutputTokens),
-			CacheRead:  int(usage.CacheReadInputTokens),
-			CacheWrite: int(usage.CacheCreationInputTokens),
+		s.msg.Usage = transport.Usage{
+			Input:        int(usage.InputTokens),
+			Output:       int(usage.OutputTokens),
+			CacheRead:    int(usage.CacheReadInputTokens),
+			CacheWrite:   int(usage.CacheCreationInputTokens),
+			CacheWrite1h: optionalInt(int(usage.CacheCreation.Ephemeral1hInputTokens), usage.CacheCreation.JSON.Ephemeral1hInputTokens.Valid()),
+			Reasoning:    optionalInt(int(usage.OutputTokensDetails.ThinkingTokens), usage.OutputTokensDetails.JSON.ThinkingTokens.Valid()),
 		}
 	case "content_block_start":
 		s.startBlock(event.Index, &event.ContentBlock)
@@ -285,20 +288,20 @@ func (s *messagesStream) startBlock(index int64, block *anthropic.ContentBlockSt
 	case "text":
 		if block.Text != "" {
 			s.text.WriteString(block.Text)
-			s.pending = append(s.pending, providers.Event{Type: providers.EventTextDelta, Delta: block.Text})
+			s.pending = append(s.pending, transport.Event{Type: events.EventTextDelta, Delta: block.Text})
 		}
 	case "thinking":
 		if block.Signature != "" {
-			s.signature.WriteString(block.Signature)
+			s.reasoningSignature.WriteString(block.Signature)
 		}
 		if block.Thinking != "" {
-			s.thinking.WriteString(block.Thinking)
-			s.pending = append(s.pending, providers.Event{Type: providers.EventThinkingDelta, Delta: block.Thinking})
+			s.reasoning.WriteString(block.Thinking)
+			s.pending = append(s.pending, transport.Event{Type: events.EventReasoningDelta, Delta: block.Thinking})
 		}
 	case "redacted_thinking":
-		s.msg.ThinkingRedacted = true
-		s.thinking.WriteString(redactedThinking)
-		s.signature.WriteString(block.Data)
+		s.msg.ReasoningRedacted = true
+		s.reasoning.WriteString(redactedReasoning)
+		s.reasoningSignature.WriteString(block.Data)
 	case "tool_use":
 		state.startInput = block.Input
 	}
@@ -313,15 +316,15 @@ func (s *messagesStream) applyDelta(index int64, delta *anthropic.MessageStreamE
 	case "text_delta":
 		if delta.Text != "" {
 			s.text.WriteString(delta.Text)
-			s.pending = append(s.pending, providers.Event{Type: providers.EventTextDelta, Delta: delta.Text})
+			s.pending = append(s.pending, transport.Event{Type: events.EventTextDelta, Delta: delta.Text})
 		}
 	case "thinking_delta":
 		if delta.Thinking != "" {
-			s.thinking.WriteString(delta.Thinking)
-			s.pending = append(s.pending, providers.Event{Type: providers.EventThinkingDelta, Delta: delta.Thinking})
+			s.reasoning.WriteString(delta.Thinking)
+			s.pending = append(s.pending, transport.Event{Type: events.EventReasoningDelta, Delta: delta.Thinking})
 		}
 	case "signature_delta":
-		s.signature.WriteString(delta.Signature)
+		s.reasoningSignature.WriteString(delta.Signature)
 	case "input_json_delta":
 		state.deltas.WriteString(delta.PartialJSON)
 	}
@@ -343,7 +346,7 @@ func (s *messagesStream) stopBlock(index int64) {
 		}
 	}
 	args, argsErr := toolArguments([]byte(raw))
-	call := providers.ToolCall{
+	call := transport.ToolCall{
 		ID:             state.toolID,
 		Name:           state.toolName,
 		Arguments:      args,
@@ -351,27 +354,27 @@ func (s *messagesStream) stopBlock(index int64) {
 	}
 	s.msg.ToolCalls = append(s.msg.ToolCalls, call)
 	ev := call
-	s.pending = append(s.pending, providers.Event{Type: providers.EventToolCall, ToolCall: &ev})
+	s.pending = append(s.pending, transport.Event{Type: events.EventToolCall, ToolCall: &ev})
 }
 
 func (s *messagesStream) finish() {
 	if s.msg.StopReason == "" {
-		s.msg.StopReason = providers.StopReasonStop
+		s.msg.StopReason = transport.StopReasonStop
 	}
 	msg := s.snapshot()
-	if msg.StopReason == providers.StopReasonError {
-		s.pending = append(s.pending, providers.Event{Type: providers.EventError, Error: msg.Error, Message: &msg})
+	if msg.StopReason == transport.StopReasonError {
+		s.pending = append(s.pending, transport.Event{Type: events.EventError, Error: msg.Error, Message: &msg})
 	} else {
-		s.pending = append(s.pending, providers.Event{Type: providers.EventDone, Message: &msg})
+		s.pending = append(s.pending, transport.Event{Type: events.EventDone, Message: &msg})
 	}
 	s.done = true
 }
 
-func (s *messagesStream) snapshot() providers.AssistantMessage {
+func (s *messagesStream) snapshot() transport.AssistantMessage {
 	s.msg.Text = s.text.String()
-	s.msg.Thinking = s.thinking.String()
-	s.msg.ThinkingSignature = s.signature.String()
-	s.msg.Usage.Total = s.msg.Usage.Input + s.msg.Usage.Output + s.msg.Usage.CacheRead + s.msg.Usage.CacheWrite
+	s.msg.Reasoning = s.reasoning.String()
+	s.msg.ReasoningSignature = s.reasoningSignature.String()
+	s.msg.Usage.TotalTokens = s.msg.Usage.Input + s.msg.Usage.Output + s.msg.Usage.CacheRead + s.msg.Usage.CacheWrite
 	return s.msg
 }
 
@@ -388,17 +391,35 @@ func (s *messagesStream) applyDeltaUsage(usage *anthropic.MessageDeltaUsage) {
 	if usage.JSON.CacheCreationInputTokens.Valid() {
 		s.msg.Usage.CacheWrite = int(usage.CacheCreationInputTokens)
 	}
+	if usage.OutputTokensDetails.JSON.ThinkingTokens.Valid() {
+		s.msg.Usage.Reasoning = optionalInt(int(usage.OutputTokensDetails.ThinkingTokens), true)
+	}
+	if field, ok := usage.JSON.ExtraFields["cache_creation"]; ok && field.Valid() {
+		var creation struct {
+			Ephemeral1hInputTokens *int `json:"ephemeral_1h_input_tokens"`
+		}
+		if err := json.Unmarshal([]byte(field.Raw()), &creation); err == nil && creation.Ephemeral1hInputTokens != nil {
+			s.msg.Usage.CacheWrite1h = optionalInt(*creation.Ephemeral1hInputTokens, true)
+		}
+	}
 }
 
-func mapStopReason(reason string) (stop providers.StopReason, message string) {
+func optionalInt(value int, ok bool) *int {
+	if !ok {
+		return nil
+	}
+	return &value
+}
+
+func mapStopReason(reason string) (stop transport.StopReason, message string) {
 	switch reason {
 	case "end_turn", "stop_sequence", "pause_turn":
-		return providers.StopReasonStop, ""
+		return transport.StopReasonStop, ""
 	case "max_tokens":
-		return providers.StopReasonLength, ""
+		return transport.StopReasonLength, ""
 	case "tool_use":
-		return providers.StopReasonToolUse, ""
+		return transport.StopReasonToolUse, ""
 	default:
-		return providers.StopReasonError, "unsupported stop reason: " + reason
+		return transport.StopReasonError, "unsupported stop reason: " + reason
 	}
 }

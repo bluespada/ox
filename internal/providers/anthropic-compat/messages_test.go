@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
-	"github.com/bluespada/ox/internal/providers"
+	eventkeys "github.com/bluespada/ox/internal/schema/events"
+	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 func TestShouldEncodeMessagesRequestWhenConversationHasToolCall(t *testing.T) {
@@ -39,27 +41,27 @@ func TestShouldEncodeMessagesRequestWhenConversationHasToolCall(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := New(providers.ClientConfig{
+	client := New(transport.ClientConfig{
 		BaseURL: server.URL + "/api/v1",
 		APIKey:  "sk-ant",
 		Headers: map[string]string{"X-Custom": "custom-value"},
 	})
-	req := &providers.Request{
-		Model:  providers.Model{ID: "claude-x", Reasoning: true, MaxOutput: 8000},
+	req := &transport.Request{
+		Model:  transport.Model{ID: "claude-x", Reasoning: true, MaxOutput: 8000},
 		System: "sys",
-		Messages: []providers.Message{
-			{Role: providers.RoleUser, Text: "hi"},
+		Messages: []transport.Message{
+			{Role: transport.RoleUser, Text: "hi"},
 			{
-				Role:              providers.RoleAssistant,
-				Thinking:          "idea",
-				ThinkingSignature: "sig",
-				Text:              "calling",
-				ToolCalls:         []providers.ToolCall{{ID: "toolu_1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1"}`)}},
+				Role:               transport.RoleAssistant,
+				Reasoning:          "idea",
+				ReasoningSignature: "sig",
+				Text:               "calling",
+				ToolCalls:          []transport.ToolCall{{ID: "toolu_1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1"}`)}},
 			},
-			{Role: providers.RoleTool, ToolCallID: "toolu_1", ToolName: "codemode", Text: "ok"},
-			{Role: providers.RoleTool, ToolCallID: "toolu_2", ToolName: "codemode", Text: "bad", IsError: true},
+			{Role: transport.RoleTool, ToolCallID: "toolu_1", ToolName: "codemode", Text: "ok"},
+			{Role: transport.RoleTool, ToolCallID: "toolu_2", ToolName: "codemode", Text: "bad", IsError: true},
 		},
-		Tools: []providers.Tool{{
+		Tools: []transport.Tool{{
 			Name:        "codemode",
 			Description: "run js",
 			Parameters:  json.RawMessage(`{"type":"object","properties":{"code":{"type":"string"}}}`),
@@ -98,7 +100,7 @@ func TestShouldEncodeMessagesRequestWhenConversationHasToolCall(t *testing.T) {
 	}`)
 }
 
-func TestShouldOmitThinkingAndUseDefaultMaxTokensWhenMessagesModelIsNotReasoning(t *testing.T) {
+func TestShouldOmitReasoningAndUseDefaultMaxTokensWhenMessagesModelIsNotReasoning(t *testing.T) {
 	var gotBody []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
@@ -111,9 +113,9 @@ func TestShouldOmitThinkingAndUseDefaultMaxTokensWhenMessagesModelIsNotReasoning
 	defer server.Close()
 
 	temperature := 0.5
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:       providers.Model{ID: "claude-x"},
-		Messages:    []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:       transport.Model{ID: "claude-x"},
+		Messages:    []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 		Effort:      "high",
 		Temperature: &temperature,
 	})
@@ -131,7 +133,7 @@ func TestShouldOmitThinkingAndUseDefaultMaxTokensWhenMessagesModelIsNotReasoning
 	}`)
 }
 
-func TestShouldStreamTextAndThinkingWhenMessagesServerSendsBlocks(t *testing.T) {
+func TestShouldStreamTextAndReasoningWhenMessagesServerSendsBlocks(t *testing.T) {
 	server := sseServer(t, `event: message_start
 data: {"type":"message_start","message":{"id":"msg_1","model":"claude-x","usage":{"input_tokens":25,"output_tokens":1,"cache_read_input_tokens":5,"cache_creation_input_tokens":2}}}
 
@@ -168,9 +170,9 @@ data: {"type":"message_stop"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x", Reasoning: true},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x", Reasoning: true},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 		Effort:   "high",
 	})
 	if err != nil {
@@ -180,34 +182,34 @@ data: {"type":"message_stop"}
 	if len(events) != 4 {
 		t.Fatalf("events = %d, want 4: %+v", len(events), events)
 	}
-	if events[0].Type != providers.EventThinkingDelta || events[0].Delta != "Hmm" {
-		t.Errorf("event 0 = %+v, want thinking delta Hmm", events[0])
+	if events[0].Type != eventkeys.EventReasoningDelta || events[0].Delta != "Hmm" {
+		t.Errorf("event 0 = %+v, want reasoning delta Hmm", events[0])
 	}
-	if events[1].Type != providers.EventTextDelta || events[1].Delta != "Hi" {
+	if events[1].Type != eventkeys.EventTextDelta || events[1].Delta != "Hi" {
 		t.Errorf("event 1 = %+v, want text delta Hi", events[1])
 	}
-	if events[2].Type != providers.EventTextDelta || events[2].Delta != "!" {
+	if events[2].Type != eventkeys.EventTextDelta || events[2].Delta != "!" {
 		t.Errorf("event 2 = %+v, want text delta !", events[2])
 	}
 	done := events[3]
-	if done.Type != providers.EventDone || done.Message == nil {
+	if done.Type != eventkeys.EventDone || done.Message == nil {
 		t.Fatalf("event 3 = %+v, want done with message", done)
 	}
 	msg := done.Message
 	if msg.ID != "msg_1" || msg.Model != "claude-x" {
 		t.Errorf("message id/model = %q/%q, want msg_1/claude-x", msg.ID, msg.Model)
 	}
-	if msg.Thinking != "Hmm" || msg.ThinkingSignature != "sig-1" {
-		t.Errorf("Thinking/Signature = %q/%q, want Hmm/sig-1", msg.Thinking, msg.ThinkingSignature)
+	if msg.Reasoning != "Hmm" || msg.ReasoningSignature != "sig-1" {
+		t.Errorf("Reasoning/Signature = %q/%q, want Hmm/sig-1", msg.Reasoning, msg.ReasoningSignature)
 	}
 	if msg.Text != "Hi!" {
 		t.Errorf("Text = %q, want Hi!", msg.Text)
 	}
-	if msg.StopReason != providers.StopReasonStop {
+	if msg.StopReason != transport.StopReasonStop {
 		t.Errorf("StopReason = %q, want stop", msg.StopReason)
 	}
-	wantUsage := providers.Usage{Input: 25, Output: 7, CacheRead: 5, CacheWrite: 2, Total: 39}
-	if msg.Usage != wantUsage {
+	wantUsage := transport.Usage{Input: 25, Output: 7, CacheRead: 5, CacheWrite: 2, TotalTokens: 39}
+	if !reflect.DeepEqual(msg.Usage, wantUsage) {
 		t.Errorf("Usage = %+v, want %+v", msg.Usage, wantUsage)
 	}
 }
@@ -237,9 +239,9 @@ data: {"type":"message_stop"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
@@ -249,7 +251,7 @@ data: {"type":"message_stop"}
 		t.Fatalf("events = %d, want 2: %+v", len(events), events)
 	}
 	call := events[0]
-	if call.Type != providers.EventToolCall || call.ToolCall == nil {
+	if call.Type != eventkeys.EventToolCall || call.ToolCall == nil {
 		t.Fatalf("event 0 = %+v, want tool call", call)
 	}
 	if call.ToolCall.ID != "toolu_1" || call.ToolCall.Name != "codemode" {
@@ -262,10 +264,10 @@ data: {"type":"message_stop"}
 		t.Errorf("ArgumentsError = %q, want empty", call.ToolCall.ArgumentsError)
 	}
 	done := events[1]
-	if done.Type != providers.EventDone || done.Message == nil {
+	if done.Type != eventkeys.EventDone || done.Message == nil {
 		t.Fatalf("event 1 = %+v, want done with message", done)
 	}
-	if done.Message.StopReason != providers.StopReasonToolUse {
+	if done.Message.StopReason != transport.StopReasonToolUse {
 		t.Errorf("StopReason = %q, want toolUse", done.Message.StopReason)
 	}
 	if len(done.Message.ToolCalls) != 1 || string(done.Message.ToolCalls[0].Arguments) != `{"code":"1"}` {
@@ -273,7 +275,7 @@ data: {"type":"message_stop"}
 	}
 }
 
-func TestShouldEmitRedactedThinkingWhenMessagesServerSendsRedactedThinkingBlock(t *testing.T) {
+func TestShouldEmitRedactedReasoningWhenMessagesServerSendsRedactedReasoningBlock(t *testing.T) {
 	server := sseServer(t, `event: message_start
 data: {"type":"message_start","message":{"id":"msg_3","model":"claude-x","usage":{"input_tokens":5,"output_tokens":1}}}
 
@@ -292,26 +294,26 @@ data: {"type":"message_stop"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 1 || events[0].Type != providers.EventDone || events[0].Message == nil {
+	if len(events) != 1 || events[0].Type != eventkeys.EventDone || events[0].Message == nil {
 		t.Fatalf("events = %+v, want one done event", events)
 	}
 	msg := events[0].Message
-	if !msg.ThinkingRedacted {
-		t.Errorf("ThinkingRedacted = false, want true")
+	if !msg.ReasoningRedacted {
+		t.Errorf("ReasoningRedacted = false, want true")
 	}
-	if msg.ThinkingSignature != "opaque-data" {
-		t.Errorf("ThinkingSignature = %q, want opaque-data", msg.ThinkingSignature)
+	if msg.ReasoningSignature != "opaque-data" {
+		t.Errorf("ReasoningSignature = %q, want opaque-data", msg.ReasoningSignature)
 	}
-	if msg.Thinking != "[Reasoning redacted]" {
-		t.Errorf("Thinking = %q, want [Reasoning redacted]", msg.Thinking)
+	if msg.Reasoning != "[Reasoning redacted]" {
+		t.Errorf("Reasoning = %q, want [Reasoning redacted]", msg.Reasoning)
 	}
 }
 
@@ -322,21 +324,21 @@ data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 1 || events[0].Type != providers.EventError {
+	if len(events) != 1 || events[0].Type != eventkeys.EventError {
 		t.Fatalf("events = %+v, want one error event", events)
 	}
 	if events[0].Error != "Overloaded" {
 		t.Errorf("Error = %q, want Overloaded", events[0].Error)
 	}
-	if events[0].Message == nil || events[0].Message.StopReason != providers.StopReasonError {
+	if events[0].Message == nil || events[0].Message.StopReason != transport.StopReasonError {
 		t.Errorf("Message = %+v, want stop reason error", events[0].Message)
 	}
 }
@@ -348,13 +350,13 @@ func TestShouldReturnAPIErrorWhenMessagesServerRejectsRequest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	_, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
-	var apiErr *providers.APIError
+	var apiErr *transport.APIError
 	if !errors.As(err, &apiErr) {
-		t.Fatalf("error = %v, want *providers.APIError", err)
+		t.Fatalf("error = %v, want *transport.APIError", err)
 	}
 	if apiErr.StatusCode != http.StatusUnauthorized || apiErr.Body != "invalid key" {
 		t.Errorf("APIError = %+v, want 401 invalid key", *apiErr)
@@ -368,38 +370,38 @@ data: {"type":"message_start","message":{"id":"msg_4","model":"claude-x","usage"
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
 	}
 	defer func() { _ = stream.Close() }()
 	_, err = stream.Next()
-	if !errors.Is(err, providers.ErrStreamIncomplete) {
+	if !errors.Is(err, transport.ErrStreamIncomplete) {
 		t.Errorf("Next error = %v, want ErrStreamIncomplete", err)
 	}
 }
 
 func TestShouldReturnMissingAPIKeyWhenMessagesClientHasNoAuth(t *testing.T) {
-	client := New(providers.ClientConfig{BaseURL: "http://example.invalid"})
-	_, err := client.StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	client := New(transport.ClientConfig{BaseURL: "http://example.invalid"})
+	_, err := client.StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
-	if !errors.Is(err, providers.ErrMissingAPIKey) {
+	if !errors.Is(err, transport.ErrMissingAPIKey) {
 		t.Errorf("error = %v, want ErrMissingAPIKey", err)
 	}
 }
 
 func TestShouldReturnMissingBaseURLWhenMessagesBaseURLIsEmpty(t *testing.T) {
-	client := New(providers.ClientConfig{APIKey: "sk-ant"})
-	_, err := client.StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	client := New(transport.ClientConfig{APIKey: "sk-ant"})
+	_, err := client.StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
-	if !errors.Is(err, providers.ErrMissingBaseURL) {
+	if !errors.Is(err, transport.ErrMissingBaseURL) {
 		t.Errorf("error = %v, want ErrMissingBaseURL", err)
 	}
 }
@@ -411,13 +413,13 @@ func TestShouldAllowHeaderAuthWhenMessagesAPIKeyIsEmpty(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := New(providers.ClientConfig{
+	client := New(transport.ClientConfig{
 		BaseURL: server.URL,
 		Headers: map[string]string{"Authorization": "Bearer header-token"},
 	})
-	stream, err := client.StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := client.StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
@@ -441,18 +443,18 @@ data: {"type":"message_stop"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 1 || events[0].Type != providers.EventDone || events[0].Message == nil {
+	if len(events) != 1 || events[0].Type != eventkeys.EventDone || events[0].Message == nil {
 		t.Fatalf("events = %+v, want one done event", events)
 	}
-	if events[0].Message.StopReason != providers.StopReasonLength {
+	if events[0].Message.StopReason != transport.StopReasonLength {
 		t.Errorf("StopReason = %q, want length", events[0].Message.StopReason)
 	}
 }
@@ -470,21 +472,21 @@ data: {"type":"message_stop"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 1 || events[0].Type != providers.EventError {
+	if len(events) != 1 || events[0].Type != eventkeys.EventError {
 		t.Fatalf("events = %+v, want one error event", events)
 	}
 	if events[0].Error != "unsupported stop reason: refusal" {
 		t.Errorf("Error = %q, want unsupported stop reason: refusal", events[0].Error)
 	}
-	if events[0].Message == nil || events[0].Message.StopReason != providers.StopReasonError {
+	if events[0].Message == nil || events[0].Message.StopReason != transport.StopReasonError {
 		t.Errorf("Message = %+v, want stop reason error", events[0].Message)
 	}
 }
@@ -511,15 +513,15 @@ data: {"type":"message_stop"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &providers.Request{
-		Model:    providers.Model{ID: "claude-x"},
-		Messages: []providers.Message{{Role: providers.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x"},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 2 || events[0].Type != providers.EventToolCall || events[0].ToolCall == nil {
+	if len(events) != 2 || events[0].Type != eventkeys.EventToolCall || events[0].ToolCall == nil {
 		t.Fatalf("events = %+v, want tool call then done", events)
 	}
 	if string(events[0].ToolCall.Arguments) != `{}` {
@@ -527,6 +529,54 @@ data: {"type":"message_stop"}
 	}
 	if events[0].ToolCall.ArgumentsError != "invalid tool call arguments: not json" {
 		t.Errorf("ArgumentsError = %q, want invalid tool call arguments: not json", events[0].ToolCall.ArgumentsError)
+	}
+}
+
+func TestShouldMapCacheWrite1hAndReasoningWhenMessagesUsageHasSplits(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_8","model":"claude-x","usage":{"input_tokens":25,"output_tokens":1,"cache_read_input_tokens":5,"cache_creation_input_tokens":2,"cache_creation":{"ephemeral_1h_input_tokens":1},"output_tokens_details":{"thinking_tokens":3}}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7,"output_tokens_details":{"thinking_tokens":6}}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
+		Model:    transport.Model{ID: "claude-x", Reasoning: true},
+		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+		Effort:   "high",
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	events := collectEvents(t, stream)
+	done := events[len(events)-1]
+	cacheWrite1h := 1
+	reasoning := 6
+	wantUsage := transport.Usage{
+		Input:        25,
+		Output:       7,
+		CacheRead:    5,
+		CacheWrite:   2,
+		CacheWrite1h: &cacheWrite1h,
+		Reasoning:    &reasoning,
+		TotalTokens:  39,
+	}
+	if done.Message == nil || !reflect.DeepEqual(done.Message.Usage, wantUsage) {
+		t.Errorf("Usage = %+v, want %+v", done.Message.Usage, wantUsage)
 	}
 }
 

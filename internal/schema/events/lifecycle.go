@@ -23,4 +23,9 @@ const (
 	EventToolCallEnd          = "app.tool_call_end"
 	EventTurnEnd              = "app.turn_end"
 	EventSessionEnd           = "app.session_end"
+	EventTextDelta            = "app.text_delta"
+	EventReasoningDelta       = "app.reasoning_delta"
+	EventToolCall             = "app.tool_call"
+	EventDone                 = "app.done"
+	EventError                = "app.error"
 )
