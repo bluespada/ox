@@ -1,4 +1,3 @@
-// Package cli is a small stdlib-only command framework shaped like cobra.
 package cli
 
 import (
@@ -12,7 +11,6 @@ import (
 	"unicode/utf8"
 )
 
-// Options holds the parsed root flags for ox.
 type Options struct {
 	Model     string
 	Effort    string
@@ -23,10 +21,8 @@ type Options struct {
 	NoTools   bool
 }
 
-// NonInteractive reports whether ox runs once on Prompt instead of starting a TUI.
 func (o Options) NonInteractive() bool { return o.Prompt != "" }
 
-// Command is one node in a command tree.
 type Command struct {
 	Use     string
 	Short   string
@@ -45,14 +41,12 @@ type Command struct {
 	version  bool
 }
 
-// FlagSet registers flags with typed stdlib helpers and adds short names.
 type FlagSet struct {
 	fs      *flag.FlagSet
 	short   map[string]*flag.Flag
 	shortOf map[string]string
 }
 
-// NewFlagSet builds an empty flag set whose parse errors go to the caller.
 func NewFlagSet(name string) *FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -74,23 +68,19 @@ func (f *FlagSet) bindShort(short, long string) {
 	f.shortOf[long] = short
 }
 
-// StringVar registers a string flag without a short name.
 func (f *FlagSet) StringVar(p *string, name, value, usage string) {
 	f.StringVarP(p, name, "", value, usage)
 }
 
-// StringVarP registers a string flag with a one-letter short name.
 func (f *FlagSet) StringVarP(p *string, name, short, value, usage string) {
 	f.fs.StringVar(p, name, value, usage)
 	f.bindShort(short, name)
 }
 
-// BoolVar registers a bool flag without a short name.
 func (f *FlagSet) BoolVar(p *bool, name string, value bool, usage string) {
 	f.BoolVarP(p, name, "", value, usage)
 }
 
-// BoolVarP registers a bool flag with a one-letter short name.
 func (f *FlagSet) BoolVarP(p *bool, name, short string, value bool, usage string) {
 	f.fs.BoolVar(p, name, value, usage)
 	f.bindShort(short, name)
@@ -213,7 +203,6 @@ func (f *FlagSet) print(w io.Writer) {
 	}
 }
 
-// Name is the command's first word in Use.
 func (c *Command) Name() string {
 	fields := strings.Fields(c.Use)
 	if len(fields) == 0 {
@@ -222,7 +211,6 @@ func (c *Command) Name() string {
 	return fields[0]
 }
 
-// Flags returns the command's flag set.
 func (c *Command) Flags() *FlagSet {
 	if c.flags == nil {
 		c.flags = NewFlagSet(c.Name())
@@ -230,7 +218,6 @@ func (c *Command) Flags() *FlagSet {
 	return c.flags
 }
 
-// AddCommand attaches child commands.
 func (c *Command) AddCommand(cmds ...*Command) {
 	for _, sub := range cmds {
 		sub.parent = c
@@ -238,18 +225,15 @@ func (c *Command) AddCommand(cmds ...*Command) {
 	}
 }
 
-// SetArgs overrides the arguments Execute reads instead of os.Args[1:].
 func (c *Command) SetArgs(args []string) {
 	c.args = args
 	c.argsSet = true
 }
 
-// SetOut sets the writer the command prints to.
 func (c *Command) SetOut(w io.Writer) {
 	c.out = w
 }
 
-// SetErr sets the writer the command records errors to.
 func (c *Command) SetErr(w io.Writer) {
 	c.errOut = w
 }
@@ -261,7 +245,6 @@ func (c *Command) root() *Command {
 	return c
 }
 
-// Out returns the configured stdout writer, defaulting to os.Stdout.
 func (c *Command) Out() io.Writer {
 	if r := c.root(); r.out != nil {
 		return r.out
@@ -269,7 +252,6 @@ func (c *Command) Out() io.Writer {
 	return os.Stdout
 }
 
-// Err returns the configured stderr writer, defaulting to os.Stderr.
 func (c *Command) Err() io.Writer {
 	if r := c.root(); r.errOut != nil {
 		return r.errOut
@@ -314,12 +296,10 @@ func (c *Command) printHelp(w io.Writer) {
 	c.Flags().print(w)
 }
 
-// Execute parses os.Args[1:] (or SetArgs) and runs the resolved command.
 func (c *Command) Execute() error {
 	return c.ExecuteContext(context.Background())
 }
 
-// ExecuteContext runs the command with ctx.
 func (c *Command) ExecuteContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -360,7 +340,6 @@ func (c *Command) ExecuteContext(ctx context.Context) error {
 	return cmd.RunE(ctx, cmd, positional)
 }
 
-// New builds the ox root command with the supported flags.
 func New(version string, run func(ctx context.Context, cmd *Command, opts Options, args []string) error) *Command {
 	var opts Options
 	cmd := &Command{
