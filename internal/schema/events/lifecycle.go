@@ -1,0 +1,26 @@
+package events
+
+const (
+	EventSettingWrite         = "app.setting_write"
+	EventSettingChanged       = "app.setting_changed"
+	EventSettingLoad          = "app.setting_load"
+	EventSessionStart         = "app.session_start"
+	EventSessionCompactStart  = "app.session_compact_start"
+	EventSessionCompactErr    = "app.session_compact_error"
+	EventSessionCompactResult = "app.session_compact_result"
+	EventSessionCompact       = "app.session_compact_end"
+	EventResourceDiscovery    = "app.resource_discovery"
+	EventTurnStart            = "app.turn_start"
+	EventTurnCanceled         = "app.turn_canceled"
+	EventMessageStart         = "app.message_start"
+	EventMessageEnd           = "app.message_end"
+	EventAssitantStart        = "app.assitant_start"
+	EventAssitantEnd          = "app.assitant_end"
+	EventToolCallStart        = "app.tool_call_start"
+	EventToolCallCanceled     = "app.tool_call_canceled"
+	EventToolCallErr          = "app.tool_call_error"
+	EventToolCallResult       = "app.tool_call_result"
+	EventToolCallEnd          = "app.tool_call_end"
+	EventTurnEnd              = "app.turn_end"
+	EventSessionEnd           = "app.session_end"
+)
