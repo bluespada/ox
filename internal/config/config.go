@@ -1,0 +1,64 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/tailscale/hujson"
+)
+
+// Settings is the root of settings.json.
+type Settings struct {
+	DefaultModel  string `json:"defaultModel"`
+	DefaultEffort string `json:"defaultEffort,omitempty"`
+}
+
+func (s Settings) validate() error {
+	if s.DefaultModel == "" {
+		return nil
+	}
+	provider, model, ok := strings.Cut(s.DefaultModel, "/")
+	if !ok || provider == "" || model == "" {
+		return fmt.Errorf("%w: defaultModel %q must be <provider-id>/<model-id>", ErrInvalidSettings, s.DefaultModel)
+	}
+	return nil
+}
+
+// DecodeSettings parses a JSONC settings object.
+func DecodeSettings(data []byte) (*Settings, error) {
+	standard, err := hujson.Standardize(data)
+	if err != nil {
+		return nil, fmt.Errorf("settings: %w", err)
+	}
+	var s Settings
+	if err := json.Unmarshal(standard, &s); err != nil {
+		return nil, fmt.Errorf("settings: parse: %w", err)
+	}
+	if err := s.validate(); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// LoadSettings reads settings.json. A missing file is an empty Settings.
+func LoadSettings(path string) (*Settings, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &Settings{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("settings: read %s: %w", path, err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return &Settings{}, nil
+	}
+	settings, err := DecodeSettings(data)
+	if err != nil {
+		return nil, fmt.Errorf("settings: %s: %w", path, err)
+	}
+	return settings, nil
+}
