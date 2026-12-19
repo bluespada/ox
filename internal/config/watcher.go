@@ -13,19 +13,45 @@ import (
 // watched file changes. Invalid reloads are reported on Errors and never stop
 // the watcher.
 type Watcher struct {
-	fs     *fsnotify.Watcher
+	fs     eventSource
 	paths  LayerPaths
+	load   func(LayerPaths) (*Snapshot, error)
 	events chan *Snapshot
 	errs   chan error
 	done   chan struct{}
 	once   sync.Once
 }
 
+type eventSource interface {
+	Add(string) error
+	Close() error
+	Events() <-chan fsnotify.Event
+	Errors() <-chan error
+}
+
+type fsSource struct {
+	fw *fsnotify.Watcher
+}
+
+func (s fsSource) Add(path string) error         { return s.fw.Add(path) }
+func (s fsSource) Close() error                  { return s.fw.Close() }
+func (s fsSource) Events() <-chan fsnotify.Event { return s.fw.Events }
+func (s fsSource) Errors() <-chan error          { return s.fw.Errors }
+
 func NewWatcher(paths LayerPaths) (*Watcher, error) {
 	fw, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, fmt.Errorf("config: watch: %w", err)
 	}
+	w, err := newWatcher(paths, fsSource{fw: fw})
+	if err != nil {
+		_ = fw.Close()
+		return nil, err
+	}
+	return w, nil
+}
+
+func newWatcher(paths LayerPaths, source eventSource) (*Watcher, error) {
 	watched := make(map[string]bool)
 	for _, path := range []string{paths.GlobalSettings, paths.ProjectSettings, paths.GlobalModels, paths.ProjectModels} {
 		if path == "" {
@@ -36,18 +62,17 @@ func NewWatcher(paths LayerPaths) (*Watcher, error) {
 			continue
 		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			_ = fw.Close()
 			return nil, fmt.Errorf("config: watch %s: %w", path, err)
 		}
-		if err := fw.Add(dir); err != nil {
-			_ = fw.Close()
+		if err := source.Add(dir); err != nil {
 			return nil, fmt.Errorf("config: watch %s: %w", path, err)
 		}
 		watched[dir] = true
 	}
 	w := &Watcher{
-		fs:     fw,
+		fs:     source,
 		paths:  paths,
+		load:   LoadLayers,
 		events: make(chan *Snapshot, 1),
 		errs:   make(chan error, 1),
 		done:   make(chan struct{}),
@@ -77,7 +102,7 @@ func (w *Watcher) loop() {
 	defer close(w.errs)
 	for {
 		select {
-		case event, ok := <-w.fs.Events:
+		case event, ok := <-w.fs.Events():
 			if !ok {
 				return
 			}
@@ -88,7 +113,7 @@ func (w *Watcher) loop() {
 				continue
 			}
 			w.reload()
-		case err, ok := <-w.fs.Errors:
+		case err, ok := <-w.fs.Errors():
 			if !ok {
 				return
 			}
@@ -110,7 +135,7 @@ func (w *Watcher) matches(name string) bool {
 }
 
 func (w *Watcher) reload() {
-	snapshot, err := LoadLayers(w.paths)
+	snapshot, err := w.load(w.paths)
 	if err != nil {
 		pushError(w.errs, err)
 		return
