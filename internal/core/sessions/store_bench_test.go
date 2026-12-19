@@ -20,7 +20,7 @@ func BenchmarkWorkspaceSlug(b *testing.B) {
 
 func BenchmarkStoreAppend(b *testing.B) {
 	root := b.TempDir()
-	s, err := CreateStore(root, "/work/proj", StoreOptions{})
+	s, err := CreateStore(root, "/work/proj", testOptions())
 	if err != nil {
 		b.Fatalf("CreateStore() error = %v", err)
 	}
@@ -83,7 +83,7 @@ func BenchmarkUUIDv7(b *testing.B) {
 
 func BenchmarkOpenStore(b *testing.B) {
 	root := b.TempDir()
-	s, err := CreateStore(root, "/work/proj", StoreOptions{})
+	s, err := CreateStore(root, "/work/proj", testOptions())
 	if err != nil {
 		b.Fatalf("CreateStore() error = %v", err)
 	}
@@ -104,7 +104,7 @@ func BenchmarkOpenStore(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		reopened, err := OpenStore(root, id, StoreOptions{})
+		reopened, err := OpenStore(root, id, testOptions())
 		if err != nil {
 			b.Fatalf("OpenStore() error = %v", err)
 		}
