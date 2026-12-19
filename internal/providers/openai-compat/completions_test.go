@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 
 func TestShouldEncodeCompletionsRequestWhenConversationHasToolCall(t *testing.T) {
 	var gotBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %q, want POST", r.Method)
 		}
@@ -56,7 +55,7 @@ func TestShouldEncodeCompletionsRequestWhenConversationHasToolCall(t *testing.T)
 		Effort:      "high",
 		Temperature: &temperature,
 	}
-	stream, err := newTestClient(server.URL+"/api").StreamCompletions(context.Background(), req)
+	stream, err := newTestClient(server.URL.withPath("/api")).StreamCompletions(context.Background(), req)
 	if err != nil {
 		t.Fatalf("StreamCompletions error: %v", err)
 	}
@@ -275,7 +274,7 @@ func TestShouldReportErrorWhenCompletionsServerSendsErrorChunk(t *testing.T) {
 }
 
 func TestShouldReturnAPIErrorWhenCompletionsServerRejectsRequest(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, "upstream failed")
 	}))

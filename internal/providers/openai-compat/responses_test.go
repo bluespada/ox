@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 
 func TestShouldEncodeResponsesRequestWhenConversationHasToolCall(t *testing.T) {
 	var gotBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %q, want POST", r.Method)
 		}
@@ -39,9 +38,10 @@ func TestShouldEncodeResponsesRequestWhenConversationHasToolCall(t *testing.T) {
 	defer server.Close()
 
 	client := New(transport.ClientConfig{
-		BaseURL: server.URL + "/api",
-		APIKey:  "sk-test",
-		Headers: map[string]string{"X-Custom": "custom-value"},
+		BaseURL:    server.URL.withPath("/api").String(),
+		APIKey:     "sk-test",
+		Headers:    map[string]string{"X-Custom": "custom-value"},
+		HTTPClient: server.HTTPClient,
 	})
 	req := &transport.Request{
 		Model:  transport.Model{ID: "gpt-5", Reasoning: true, MaxOutput: 1000},
@@ -407,7 +407,7 @@ data: {"type":"response.failed","response":{"id":"resp_1","status":"failed","err
 }
 
 func TestShouldReturnAPIErrorWhenResponsesServerRejectsRequest(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(w, "rate limited")
 	}))
@@ -504,14 +504,15 @@ data: {"type":"response.completed","response":{"id":"resp_6","model":"gpt-5","st
 
 func TestShouldAllowHeaderAuthWhenResponsesAPIKeyIsEmpty(t *testing.T) {
 	gotAuth := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth <- r.Header.Get("Authorization")
 	}))
 	defer server.Close()
 
 	client := New(transport.ClientConfig{
-		BaseURL: server.URL,
-		Headers: map[string]string{"Authorization": "Bearer header-token"},
+		BaseURL:    server.URL.String(),
+		Headers:    map[string]string{"Authorization": "Bearer header-token"},
+		HTTPClient: server.HTTPClient,
 	})
 	stream, err := client.StreamResponses(context.Background(), &transport.Request{
 		Model:    transport.Model{ID: "gpt-5"},

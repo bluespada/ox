@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 
 func TestShouldEncodeMessagesRequestWhenConversationHasToolCall(t *testing.T) {
 	var gotBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %q, want POST", r.Method)
 		}
@@ -42,9 +41,10 @@ func TestShouldEncodeMessagesRequestWhenConversationHasToolCall(t *testing.T) {
 	defer server.Close()
 
 	client := New(transport.ClientConfig{
-		BaseURL: server.URL + "/api/v1",
-		APIKey:  "sk-ant",
-		Headers: map[string]string{"X-Custom": "custom-value"},
+		BaseURL:    server.URL.withPath("/api/v1").String(),
+		APIKey:     "sk-ant",
+		Headers:    map[string]string{"X-Custom": "custom-value"},
+		HTTPClient: server.HTTPClient,
 	})
 	req := &transport.Request{
 		Model:  transport.Model{ID: "claude-x", Reasoning: true, MaxOutput: 8000},
@@ -102,7 +102,7 @@ func TestShouldEncodeMessagesRequestWhenConversationHasToolCall(t *testing.T) {
 
 func TestShouldOmitReasoningAndUseDefaultMaxTokensWhenMessagesModelIsNotReasoning(t *testing.T) {
 	var gotBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read body: %v", err)
@@ -344,7 +344,7 @@ data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}
 }
 
 func TestShouldReturnAPIErrorWhenMessagesServerRejectsRequest(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, "invalid key")
 	}))
@@ -408,14 +408,15 @@ func TestShouldReturnMissingBaseURLWhenMessagesBaseURLIsEmpty(t *testing.T) {
 
 func TestShouldAllowHeaderAuthWhenMessagesAPIKeyIsEmpty(t *testing.T) {
 	gotAuth := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth <- r.Header.Get("Authorization")
 	}))
 	defer server.Close()
 
 	client := New(transport.ClientConfig{
-		BaseURL: server.URL,
-		Headers: map[string]string{"Authorization": "Bearer header-token"},
+		BaseURL:    server.URL.String(),
+		Headers:    map[string]string{"Authorization": "Bearer header-token"},
+		HTTPClient: server.HTTPClient,
 	})
 	stream, err := client.StreamMessages(context.Background(), &transport.Request{
 		Model:    transport.Model{ID: "claude-x"},

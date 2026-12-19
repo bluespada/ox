@@ -1,27 +1,97 @@
 package anthropiccompat
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 
 	"github.com/bluespada/ox/internal/schema/transport"
 )
 
-func sseServer(t *testing.T, body string) *httptest.Server {
+type testURL struct {
+	text   string
+	server *testServer
+}
+
+func (u testURL) String() string { return u.text }
+
+func (u testURL) withPath(path string) testURL {
+	return testURL{text: u.text + path, server: u.server}
+}
+
+type testServer struct {
+	URL        testURL
+	HTTPClient *http.Client
+}
+
+func newTestServer(t *testing.T, handler http.Handler) *testServer {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := &testServer{}
+	server.URL = testURL{text: "http://ox.test", server: server}
+	server.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		recorder := &testRecorder{header: make(http.Header)}
+		handler.ServeHTTP(recorder, req)
+		status := recorder.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		body := append([]byte(nil), recorder.body.Bytes()...)
+		return &http.Response{
+			StatusCode:    status,
+			Status:        fmt.Sprintf("%d %s", status, http.StatusText(status)),
+			Header:        recorder.header.Clone(),
+			Body:          io.NopCloser(bytes.NewReader(body)),
+			ContentLength: int64(len(body)),
+			Request:       req,
+		}, nil
+	})}
+	return server
+}
+
+func (s *testServer) Close() {}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+type testRecorder struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (r *testRecorder) Header() http.Header { return r.header }
+
+func (r *testRecorder) WriteHeader(code int) { r.status = code }
+
+func (r *testRecorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.body.Write(p)
+}
+
+func (r *testRecorder) Flush() {}
+
+func sseServer(t *testing.T, body string) *testServer {
+	t.Helper()
+	return newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "text/event-stream")
 		_, _ = io.WriteString(w, body)
 	}))
 }
 
-func newTestClient(baseURL string) *Client {
-	return New(transport.ClientConfig{BaseURL: baseURL, APIKey: "sk-ant"})
+func newTestClient(url testURL) *Client {
+	return New(transport.ClientConfig{
+		BaseURL:    url.text,
+		APIKey:     "sk-ant",
+		HTTPClient: url.server.HTTPClient,
+	})
 }
 
 func collectEvents(t *testing.T, stream transport.Stream) []transport.Event {
