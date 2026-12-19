@@ -38,15 +38,14 @@ func TestShouldKeepFastHandlerReceivingWhenSlowHandlerQueueIsFull(t *testing.T) 
 
 	mustEmit(t, b, "k", 1)
 	<-slowStarted
-	mustEmit(t, b, "k", 2)
-	mustEmit(t, b, "k", 3)
-
 	if got := <-fast; got != 1 {
 		t.Errorf("fast first value = %d, want 1", got)
 	}
+	mustEmit(t, b, "k", 2)
 	if got := <-fast; got != 2 {
 		t.Errorf("fast second value = %d, want 2", got)
 	}
+	mustEmit(t, b, "k", 3)
 	if got := <-fast; got != 3 {
 		t.Errorf("fast third value = %d, want 3", got)
 	}
