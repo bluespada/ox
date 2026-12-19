@@ -100,6 +100,7 @@ type Event struct {
 	Type     string
 	Delta    string
 	ToolCall *ToolCall
+	Result   string
 	Message  *AssistantMessage
 	Error    string
 }
