@@ -13,19 +13,19 @@ import (
 
 // Settings is the root of settings.json.
 type Settings struct {
-	DefaultModel  string `json:"defaultModel"`
-	DefaultEffort string `json:"defaultEffort,omitempty"`
+	DefaultModel  string   `json:"defaultModel"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
+	Runtime       *Runtime `json:"runtime,omitempty"`
 }
 
 func (s Settings) validate() error {
-	if s.DefaultModel == "" {
-		return nil
+	if s.DefaultModel != "" {
+		provider, model, ok := strings.Cut(s.DefaultModel, "/")
+		if !ok || provider == "" || model == "" {
+			return fmt.Errorf("%w: defaultModel %q must be <provider-id>/<model-id>", ErrInvalidSettings, s.DefaultModel)
+		}
 	}
-	provider, model, ok := strings.Cut(s.DefaultModel, "/")
-	if !ok || provider == "" || model == "" {
-		return fmt.Errorf("%w: defaultModel %q must be <provider-id>/<model-id>", ErrInvalidSettings, s.DefaultModel)
-	}
-	return nil
+	return s.Runtime.validate()
 }
 
 // DecodeSettings parses a JSONC settings object.
