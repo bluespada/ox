@@ -560,3 +560,57 @@ func TestShouldUseRequestModelWhenResponseModelEmpty(t *testing.T) {
 		t.Fatalf("steps = %#v, want model m", steps)
 	}
 }
+
+func TestShouldObserveEachCompletedStepWhenOnStepSet(t *testing.T) {
+	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)}
+	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]transport.Event{
+		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
+		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	}}
+	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	var observed []Step
+
+	_, err := New(Options{Tools: []Tool{tool}, OnStep: func(step Step) error {
+		observed = append(observed, step)
+		return nil
+	}}).Run(context.Background(), script.stream, base, nil)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(observed) != 3 {
+		t.Fatalf("observed steps = %d, want 3", len(observed))
+	}
+	if observed[0].Message.Role != transport.RoleAssistant || len(observed[0].Message.ToolCalls) != 1 {
+		t.Errorf("step 0 = %+v, want assistant tool call", observed[0].Message)
+	}
+	if !reflect.DeepEqual(observed[1].Message, transport.Message{Role: transport.RoleTool, ToolCallID: "c1", ToolName: "calc", Text: "42"}) {
+		t.Errorf("step 1 = %+v, want tool result 42", observed[1].Message)
+	}
+	if observed[2].Message.Text != "done" || observed[2].StopReason != transport.StopReasonStop {
+		t.Errorf("step 2 = %+v, want done with stop reason", observed[2])
+	}
+}
+
+func TestShouldAbortToolCallWhenOnStepFails(t *testing.T) {
+	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)}
+	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]transport.Event{
+		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
+	}}
+	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	boom := errors.New("stage failed")
+
+	steps, err := New(Options{Tools: []Tool{tool}, OnStep: func(Step) error {
+		return boom
+	}}).Run(context.Background(), script.stream, base, nil)
+	if !errors.Is(err, boom) {
+		t.Fatalf("Run() error = %v, want stage failed", err)
+	}
+	if steps != nil {
+		t.Errorf("steps = %#v, want nil", steps)
+	}
+	if len(tool.arguments) != 0 {
+		t.Errorf("tool arguments = %#v, want none", tool.arguments)
+	}
+}

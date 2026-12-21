@@ -27,12 +27,13 @@ type Step struct {
 
 // Agent runs provider streams and tool calls for one conversation.
 type Agent struct {
-	tools []Tool
+	tools  []Tool
+	onStep func(Step) error
 }
 
 // New builds an Agent with the given options.
 func New(opts Options) *Agent {
-	return &Agent{tools: append([]Tool(nil), opts.Tools...)}
+	return &Agent{tools: append([]Tool(nil), opts.Tools...), onStep: opts.OnStep}
 }
 
 // Run requests completions for base and runs requested tools until the model
@@ -66,13 +67,19 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 			ReasoningRedacted:  response.ReasoningRedacted,
 			ToolCalls:          response.ToolCalls,
 		}
-		steps = append(steps, Step{
+		step := Step{
 			Message:    assistant,
 			Model:      model,
 			StopReason: response.StopReason,
 			Error:      response.Error,
 			Usage:      &response.Usage,
-		})
+		}
+		steps = append(steps, step)
+		if a.onStep != nil {
+			if err := a.onStep(step); err != nil {
+				return nil, err
+			}
+		}
 		messages = append(messages, assistant)
 		if len(response.ToolCalls) == 0 {
 			return steps, nil
@@ -95,7 +102,13 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 					return nil, err
 				}
 			}
-			steps = append(steps, Step{Message: message})
+			step := Step{Message: message}
+			steps = append(steps, step)
+			if a.onStep != nil {
+				if err := a.onStep(step); err != nil {
+					return nil, err
+				}
+			}
 			messages = append(messages, message)
 		}
 	}
