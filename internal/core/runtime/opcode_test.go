@@ -58,6 +58,30 @@ func (failingTool) Call(context.Context, json.RawMessage) (any, error) {
 	return nil, errors.New("boom")
 }
 
+type proxyTool struct{}
+
+func (proxyTool) Definition() schematools.Tool {
+	return schematools.Tool{Name: "make_proxy", Returns: schemaruntime.Proxy()}
+}
+
+func (proxyTool) Call(context.Context, json.RawMessage) (any, error) {
+	value := &struct{ Name string }{Name: "opaque"}
+	return schemaruntime.ProxyValue{Value: value}, nil
+}
+
+func TestShouldReturnOpaqueProxyWhenToolReturnsProxyValue(t *testing.T) {
+	options := DefaultOptions()
+	tool := NewCodemodeTool(&options, nil, proxyTool{})
+
+	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"(await make_proxy()) instanceof QJS_PROXY_VALUE","status":"proxy"}`))
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if got != "true" {
+		t.Fatalf("Call() = %q, want true", got)
+	}
+}
+
 func TestShouldRejectPromiseWhenBoundToolFails(t *testing.T) {
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, failingTool{})
@@ -96,6 +120,32 @@ func TestShouldCallBoundToolWhenCodemodeInvokesOpcode(t *testing.T) {
 	tool := NewCodemodeTool(&options, nil, concatTool{})
 
 	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await concat(\"a\", \"b\")","status":"concat"}`))
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if got != "ab" {
+		t.Fatalf("Call() = %q, want ab", got)
+	}
+}
+
+func TestShouldMergeNamedOptionsObjectWhenPassedAsLastArgument(t *testing.T) {
+	options := DefaultOptions()
+	tool := NewCodemodeTool(&options, nil, concatTool{})
+
+	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await concat(\"a\", {right: \"b\"})","status":"named"}`))
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if got != "ab" {
+		t.Fatalf("Call() = %q, want ab", got)
+	}
+}
+
+func TestShouldMergeNamedOptionsObjectWhenPassedAsSingleObject(t *testing.T) {
+	options := DefaultOptions()
+	tool := NewCodemodeTool(&options, nil, concatTool{})
+
+	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await concat({left: \"a\", right: \"b\"})","status":"named"}`))
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}

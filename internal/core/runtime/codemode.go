@@ -14,6 +14,7 @@ import (
 
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
+	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
 	schematools "github.com/bluespada/ox/internal/schema/tools"
 	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tools"
@@ -240,10 +241,23 @@ func opcodeResult(ctx *qjs.Context, result any) (*qjs.Value, error) {
 	if text, ok := result.(string); ok {
 		return ctx.NewString(text), nil
 	}
+	switch proxy := result.(type) {
+	case schemaruntime.ProxyValue:
+		return ctx.NewProxyValue(proxy.Value), nil
+	case *schemaruntime.ProxyValue:
+		if proxy == nil {
+			return ctx.NewUndefined(), nil
+		}
+		return ctx.NewProxyValue(proxy.Value), nil
+	}
 	return qjs.ToJsValue(ctx, result)
 }
 
 func opcodeArguments(definition schematools.Tool, jsArgs []*qjs.Value) (json.RawMessage, error) {
+	names := make(map[string]struct{}, len(definition.Parameters))
+	for _, parameter := range definition.Parameters {
+		names[parameter.Name] = struct{}{}
+	}
 	values := make(map[string]any, len(definition.Parameters))
 	for index, parameter := range definition.Parameters {
 		if index >= len(jsArgs) {
@@ -261,7 +275,34 @@ func opcodeArguments(definition schematools.Tool, jsArgs []*qjs.Value) (json.Raw
 		if err := json.Unmarshal([]byte(rendered), &decoded); err != nil {
 			return nil, fmt.Errorf("runtime: decode argument %s: %w", parameter.Name, err)
 		}
+		if object, ok := decoded.(map[string]any); ok && !acceptsObject(parameter.Value.Kind) {
+			if mergeNamedArguments(values, object, names) {
+				continue
+			}
+		}
 		values[parameter.Name] = decoded
 	}
 	return json.Marshal(values)
+}
+
+// mergeNamedArguments copies object keys that match parameter names into the
+// named argument map. It reports whether any key matched.
+func mergeNamedArguments(values, object map[string]any, names map[string]struct{}) bool {
+	matched := false
+	for key, item := range object {
+		if _, ok := names[key]; ok {
+			values[key] = item
+			matched = true
+		}
+	}
+	return matched
+}
+
+func acceptsObject(kind schemaruntime.Kind) bool {
+	switch kind {
+	case schemaruntime.KindObject, schemaruntime.KindMap, schemaruntime.KindAny:
+		return true
+	default:
+		return false
+	}
 }
