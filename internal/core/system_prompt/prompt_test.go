@@ -1,6 +1,7 @@
 package system_prompt
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bluespada/ox/internal/core/skills"
@@ -12,7 +13,7 @@ func TestShouldRenderEverySectionWhenBuildingPrompt(t *testing.T) {
 		Tools: []Tool{{
 			Name:        "codemode",
 			Call:        "codemode({code, status, timeoutMs})",
-			Description: "Execute JavaScript and return the completion value.",
+			Description: "Execute JavaScript in an embedded QuickJS VM and return the completion value.",
 			Guidelines:  []string{"Set timeoutMs for long work."},
 		}},
 		Functions: []FunctionCall{{
@@ -54,7 +55,7 @@ You are ox.
 
 <tools>
 <tool name="codemode" call="codemode({code, status, timeoutMs})">
-Execute JavaScript and return the completion value.
+Execute JavaScript in an embedded QuickJS VM and return the completion value.
 - Set timeoutMs for long work.
 </tool>
 <available-function-call name="bash" call="bash({command, timeoutMs?})">
@@ -178,11 +179,12 @@ Instructions the person keeps for particular kinds of task, one file each. Read 
 
 func TestShouldDescribeCodemodeToolWhenCodemodeToolRequested(t *testing.T) {
 	got := CodemodeTool()
-	if got.Name != "codemode" || got.Call != "codemode({code, status, timeoutMs})" {
+	if got.Name != "codemode" || got.Call != "codemode({code, status, timeoutMs?})" {
 		t.Errorf("CodemodeTool() = %+v, want codemode call signature", got)
 	}
-	if got.Description != "Execute JavaScript and return the completion value." {
-		t.Errorf("Description = %q, want completion value description", got.Description)
+	description := strings.ToLower(got.Description)
+	if !strings.Contains(description, "quickjs") || !strings.Contains(description, "vm") {
+		t.Errorf("Description = %q, want QuickJS VM mentioned", got.Description)
 	}
 	if len(got.Guidelines) == 0 {
 		t.Error("Guidelines empty, want prompt guidance")
