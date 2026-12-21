@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package sessions
 
@@ -9,11 +9,7 @@ type fileLock struct {
 	f *os.File
 }
 
-func acquireLock(path string) (*fileLock, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
+func lockFile(f *os.File) (*fileLock, error) {
 	return &fileLock{f: f}, nil
 }
 
@@ -22,4 +18,5 @@ func (l *fileLock) release() {
 		return
 	}
 	_ = l.f.Close()
+	l.f = nil
 }

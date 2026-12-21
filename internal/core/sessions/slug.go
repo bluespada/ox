@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -10,11 +9,11 @@ import (
 // such as --home-user-proj--. Path separators and colons become dashes.
 func WorkspaceSlug(cwd string) (string, error) {
 	if cwd == "" {
-		return "", fmt.Errorf("sessions: working directory is required")
+		return "", newError(msgWorkingDirRequired)
 	}
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
-		return "", fmt.Errorf("sessions: resolve cwd: %w", err)
+		return "", newError(msgResolveCWD, err)
 	}
 	cleaned := filepath.ToSlash(filepath.Clean(abs))
 	trimmed := strings.TrimPrefix(cleaned, "/")

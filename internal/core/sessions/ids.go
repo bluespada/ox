@@ -14,7 +14,7 @@ const uuidFormatBytes = 16
 func newSessionID(now time.Time, r io.Reader) (string, error) {
 	var b [uuidFormatBytes]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return "", fmt.Errorf("sessions: random session id: %w", err)
+		return "", newError(msgRandSessionID, err)
 	}
 	ms := uint64(now.UTC().UnixMilli())
 	b[0] = byte(ms >> 40)
@@ -26,15 +26,6 @@ func newSessionID(now time.Time, r io.Reader) (string, error) {
 	b[6] = (b[6] & 0x0f) | 0x70
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
-}
-
-// newEntryID builds a short random hex identifier for one tree entry.
-func newEntryID(r io.Reader) (string, error) {
-	var b [8]byte
-	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return "", fmt.Errorf("sessions: random entry id: %w", err)
-	}
-	return fmt.Sprintf("%x", b[:]), nil
 }
 
 func defaultRand() io.Reader {

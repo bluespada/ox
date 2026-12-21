@@ -1,13 +1,14 @@
 package sessions
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tailscale/hujson"
@@ -16,8 +17,10 @@ import (
 	"github.com/bluespada/ox/internal/util/resolve"
 )
 
-// StoreVersion is the snapshot schema version.
-const StoreVersion = 1
+const (
+	lockFileName    = "session.lock"
+	sessionMetaKind = "ox.session"
+)
 
 // DefaultRoot returns ~/.ox/sessions.
 func DefaultRoot() (string, error) {
@@ -28,59 +31,12 @@ func DefaultRoot() (string, error) {
 	return resolver.SessionsDir(), nil
 }
 
-// EntryKind identifies one tree entry.
-type EntryKind string
-
-const (
-	KindMessage EntryKind = "message"
-	KindCursor  EntryKind = "cursor"
-)
-
-// Entry is one immutable session tree node, shared by snapshot and journal.
-type Entry struct {
-	ID         string               `json:"id"`
-	Seq        int64                `json:"seq"`
-	ParentID   string               `json:"parentId,omitempty"`
-	Kind       EntryKind            `json:"kind"`
-	Time       string               `json:"time"`
-	Message    *transport.Message   `json:"message,omitempty"`
-	Model      string               `json:"model,omitempty"`
-	StopReason transport.StopReason `json:"stopReason,omitempty"`
-	Error      string               `json:"error,omitempty"`
-	Usage      *transport.Usage     `json:"usage,omitempty"`
-	Target     string               `json:"target,omitempty"`
-}
-
-// MessageMeta holds assistant metadata stored beside a message.
-type MessageMeta struct {
-	Model      string
-	StopReason transport.StopReason
-	Error      string
-	Usage      *transport.Usage
-}
-
-// Parent links a forked session to the session and entry it forked from.
-type Parent struct {
-	SessionID string `json:"sessionId"`
-	EntryID   string `json:"entryId"`
-}
-
-type document struct {
-	Version    int     `json:"version"`
-	ID         string  `json:"id"`
-	Generation int     `json:"generation"`
-	CWD        string  `json:"cwd"`
-	CreatedAt  string  `json:"createdAt"`
-	Parent     *Parent `json:"parent,omitempty"`
-	LastSeq    int64   `json:"lastSeq"`
-	LeafID     string  `json:"leafId,omitempty"`
-	Entries    []Entry `json:"entries"`
-}
-
-// StoreOptions injects time and randomness. Zero fields use production values.
+// StoreOptions injects time and randomness and selects storage durability.
 type StoreOptions struct {
-	Clock func() time.Time
-	Rand  io.Reader
+	Clock    func() time.Time
+	Rand     io.Reader
+	Fsync    bool
+	ReadOnly bool
 }
 
 func (o StoreOptions) clock() time.Time {
@@ -97,416 +53,286 @@ func (o StoreOptions) rand() io.Reader {
 	return defaultRand()
 }
 
-// Store is one durable session: a JSONC snapshot plus an append-only journal.
-// It is not safe for concurrent use; the actor serializes calls.
-type Store struct {
-	path       string
-	dir        string
-	id         string
-	cwd        string
-	createdAt  string
-	parent     *Parent
-	generation int
-	lastSeq    int64
-	leafID     string
-	entries    []Entry
-	byID       map[string]Entry
-	log        *os.File
-	logPath    string
-	lock       *fileLock
-	clock      func() time.Time
-	rand       io.Reader
-	closed     bool
+type messageData struct {
+	Timestamp  string               `json:"timestamp,omitempty"`
+	Model      string               `json:"model,omitempty"`
+	StopReason transport.StopReason `json:"stopReason,omitempty"`
+	Error      string               `json:"error,omitempty"`
+	Usage      *transport.Usage     `json:"usage,omitempty"`
 }
 
-// ErrCorrupt reports an unreadable snapshot or journal record.
-var ErrCorrupt = errors.New("sessions: corrupt session file")
+var sessionMetaDefinition = &DocDefinition{
+	Kind:    sessionMetaKind,
+	Version: 1,
+	Scope:   "session",
+	Initial: func(any) (JSONObject, error) { return JSONObject{}, nil },
+}
 
-// ErrLocked reports that another store holds the session lock.
-var ErrLocked = errors.New("sessions: session is locked")
+// Store is one durable session directory with a root conversation.
+type Store struct {
+	root      string
+	dir       string
+	path      string
+	id        string
+	cwd       string
+	createdAt string
+	parent    string
 
-// ErrClosed reports a call on a closed store.
-var ErrClosed = errors.New("sessions: store is closed")
+	storage *JSONLStorage
+	session *Session
+	lock    *fileLock
+	opts    StoreOptions
 
-// ErrEntryNotFound reports a rewind or fork target missing from the tree.
-var ErrEntryNotFound = errors.New("sessions: entry not found")
+	conversationID ConversationID
+	pending        []pendingMessage
+}
 
-// ErrInvalidTarget reports a rewind or fork target that is not a message.
-var ErrInvalidTarget = errors.New("sessions: target is not a message entry")
+type pendingMessage struct {
+	message transport.Message
+	meta    MessageMeta
+}
 
-// ErrSessionNotFound reports a session ID with no snapshot under root.
-var ErrSessionNotFound = errors.New("sessions: session not found")
-
-// CreateStore creates a session under root for cwd and opens its journal.
+// CreateStore creates a new durable session under root for cwd.
 func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 	if root == "" {
-		return nil, fmt.Errorf("sessions: root is required")
+		return nil, newError(msgRootRequired)
+	}
+	if opts.ReadOnly {
+		return nil, newError(msgCannotCreateReadOnly, ErrReadOnly)
 	}
 	absCWD, err := filepath.Abs(cwd)
 	if err != nil {
-		return nil, fmt.Errorf("sessions: resolve cwd: %w", err)
+		return nil, newError(msgResolveCWD, err)
 	}
 	absCWD = filepath.Clean(absCWD)
 	slug, err := WorkspaceSlug(absCWD)
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(root, slug)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("sessions: create directory: %w", err)
-	}
-	id, err := newSessionID(opts.clock(), opts.rand())
+	now := opts.clock()
+	id, err := newSessionID(now, opts.rand())
 	if err != nil {
 		return nil, err
 	}
-	lock, err := acquireLock(filepath.Join(dir, id+".lock"))
+	createdAt := now.UTC().Format(time.RFC3339Nano)
+	base := filepath.Join(root, slug, sessionDirName(createdAt, id))
+	if err := os.MkdirAll(filepath.Dir(base), 0o700); err != nil {
+		return nil, newError(msgCreateWorkspaceDir, err)
+	}
+	if err := os.Mkdir(base, 0o700); err != nil {
+		return nil, newError(msgCreateSessionDir, err)
+	}
+	lock, err := acquireLock(filepath.Join(base, lockFileName))
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, id+".jsonc")
-	doc := document{
-		Version:    StoreVersion,
-		ID:         id,
-		Generation: 0,
-		CWD:        absCWD,
-		CreatedAt:  opts.clock().UTC().Format(time.RFC3339Nano),
-		Entries:    []Entry{},
-	}
-	if err := writeSnapshot(path, &doc); err != nil {
+	storage, err := OpenJSONL(base, JSONLOptions{Fsync: opts.Fsync})
+	if err != nil {
 		lock.release()
 		return nil, err
 	}
-	s := &Store{
-		path:      path,
-		dir:       dir,
-		id:        id,
-		cwd:       absCWD,
-		createdAt: doc.CreatedAt,
-		byID:      make(map[string]Entry),
-		clock:     opts.clock,
-		rand:      opts.rand(),
-		lock:      lock,
+	store := &Store{
+		root:           root,
+		dir:            base,
+		path:           filepath.Join(base, mainFileName),
+		id:             id,
+		cwd:            absCWD,
+		createdAt:      createdAt,
+		storage:        storage,
+		session:        NewSession(storage, SessionOptions{Now: opts.clock}),
+		lock:           lock,
+		opts:           opts,
+		conversationID: RootConversationID,
 	}
-	if err := s.openLog(0); err != nil {
+	err = store.session.Commit(context.Background(), func(tx *Tx) error {
+		if _, err := tx.CreateRootConversation(); err != nil {
+			return err
+		}
+		doc, err := tx.SessionDoc(sessionMetaDefinition, "", nil)
+		if err != nil {
+			return err
+		}
+		doc.Value["id"] = id
+		doc.Value["cwd"] = absCWD
+		doc.Value["createdAt"] = createdAt
+		doc.Value["conversationId"] = float64(RootConversationID)
+		return nil
+	})
+	if err != nil {
+		_ = store.session.Close(context.Background())
 		lock.release()
 		return nil, err
 	}
-	return s, nil
+	return store, nil
 }
 
-// OpenStore opens an existing session by ID, replays its journal, and repairs
-// a torn trailing line.
+// OpenStore opens an existing session by ID and the requested access mode.
 func OpenStore(root, sessionID string, opts StoreOptions) (*Store, error) {
 	if sessionID == "" {
-		return nil, fmt.Errorf("sessions: session id is required")
+		return nil, newError(msgSessionIDRequired)
 	}
-	path, err := findSessionPath(root, sessionID)
+	dir, legacyPath, err := findSessionDir(root, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	doc, err := readSnapshot(path)
-	if err != nil {
-		return nil, err
+	if dir == "" && legacyPath != "" {
+		if opts.ReadOnly {
+			return nil, newError(msgLegacyReadOnly, sessionID)
+		}
+		migrated, err := migrateLegacySession(root, legacyPath, opts)
+		if err != nil {
+			return nil, err
+		}
+		dir = migrated
 	}
-	if doc.Version != StoreVersion {
-		return nil, fmt.Errorf("%w: unsupported version %d", ErrCorrupt, doc.Version)
-	}
-	if doc.ID != sessionID {
-		return nil, fmt.Errorf("%w: id %q does not match file %q", ErrCorrupt, doc.ID, sessionID)
-	}
-	dir := filepath.Dir(path)
-	lock, err := acquireLock(filepath.Join(dir, sessionID+".lock"))
-	if err != nil {
-		return nil, err
-	}
-	s := &Store{
-		path:       path,
-		dir:        dir,
-		id:         sessionID,
-		cwd:        doc.CWD,
-		createdAt:  doc.CreatedAt,
-		parent:     doc.Parent,
-		generation: doc.Generation,
-		byID:       make(map[string]Entry, len(doc.Entries)),
-		clock:      opts.clock,
-		rand:       opts.rand(),
-		lock:       lock,
-	}
-	for i := range doc.Entries {
-		if err := s.apply(&doc.Entries[i]); err != nil {
-			lock.release()
+	var lock *fileLock
+	if !opts.ReadOnly {
+		lock, err = acquireLock(filepath.Join(dir, lockFileName))
+		if err != nil {
 			return nil, err
 		}
 	}
-	if s.lastSeq != doc.LastSeq || s.leafID != doc.LeafID {
-		lock.release()
-		return nil, fmt.Errorf("%w: snapshot header does not match entries", ErrCorrupt)
-	}
-	if err := s.replayLog(); err != nil {
-		lock.release()
+	storage, err := OpenJSONL(dir, JSONLOptions{Fsync: opts.Fsync, ReadOnly: opts.ReadOnly})
+	if err != nil {
+		if lock != nil {
+			lock.release()
+		}
 		return nil, err
 	}
-	if err := s.openLog(doc.Generation); err != nil {
-		lock.release()
+	session := NewSession(storage, SessionOptions{Now: opts.clock})
+	store := &Store{
+		root:           root,
+		dir:            dir,
+		path:           filepath.Join(dir, mainFileName),
+		id:             sessionID,
+		storage:        storage,
+		session:        session,
+		lock:           lock,
+		opts:           opts,
+		conversationID: RootConversationID,
+	}
+	meta, err := store.readMeta()
+	if err != nil {
+		_ = session.Close(context.Background())
+		if lock != nil {
+			lock.release()
+		}
 		return nil, err
 	}
-	return s, nil
+	if meta["id"] != nil && meta["id"] != sessionID {
+		_ = session.Close(context.Background())
+		if lock != nil {
+			lock.release()
+		}
+		return nil, newError(msgIDMismatch, ErrCorrupt, meta["id"], sessionID)
+	}
+	if value, ok := meta["cwd"].(string); ok {
+		store.cwd = value
+	}
+	if value, ok := meta["createdAt"].(string); ok {
+		store.createdAt = value
+	}
+	if value, ok := meta["parentSession"].(string); ok {
+		store.parent = value
+	}
+	if value, ok := meta["conversationId"]; ok {
+		switch typed := value.(type) {
+		case json.Number:
+			idValue, err := strconv.ParseUint(typed.String(), 10, 64)
+			if err == nil && idValue > 0 {
+				store.conversationID = ConversationID(idValue)
+			}
+		case float64:
+			if typed > 0 {
+				store.conversationID = ConversationID(uint64(typed))
+			}
+		}
+	}
+	return store, nil
 }
 
-func findSessionPath(root, sessionID string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(root, "*", sessionID+".jsonc"))
+func (s *Store) readMeta() (JSONObject, error) {
+	document, err := s.session.Snapshot(context.Background(), sessionMetaDefinition, DocAddress{
+		Kind:  sessionMetaKind,
+		Scope: DocumentScope{Kind: "session"},
+	})
 	if err != nil {
-		return "", fmt.Errorf("sessions: find session: %w", err)
+		return nil, err
 	}
-	switch len(matches) {
+	if document == nil {
+		return JSONObject{}, nil
+	}
+	return document, nil
+}
+
+func sessionDirName(timestamp, sessionID string) string {
+	fileTimestamp := strings.NewReplacer(":", "-", ".", "-").Replace(timestamp)
+	return "session-" + fileTimestamp + "_" + sessionID
+}
+
+func findSessionDir(root, sessionID string) (dir string, legacyPath string, err error) {
+	dirMatches, err := filepath.Glob(filepath.Join(root, "*", "session-*_"+sessionID))
+	if err != nil {
+		return "", "", newError(msgFindSession, err)
+	}
+	var dirs []string
+	for _, match := range dirMatches {
+		if info, statErr := os.Stat(match); statErr == nil && info.IsDir() {
+			if _, mainErr := os.Stat(filepath.Join(match, mainFileName)); mainErr == nil {
+				dirs = append(dirs, match)
+			}
+		}
+	}
+	if len(dirs) > 1 {
+		return "", "", newError(msgSessionMultipleWorkspaces, ErrCorrupt, sessionID)
+	}
+	if len(dirs) == 1 {
+		return dirs[0], "", nil
+	}
+	legacyMatches, err := filepath.Glob(filepath.Join(root, "*", "*_"+sessionID+".jsonc"))
+	if err != nil {
+		return "", "", newError(msgFindSession, err)
+	}
+	switch len(legacyMatches) {
 	case 0:
-		return "", fmt.Errorf("%w: %s", ErrSessionNotFound, sessionID)
+		return "", "", newError(msgSessionNotFound, ErrSessionNotFound, sessionID)
 	case 1:
-		return matches[0], nil
+		return "", legacyMatches[0], nil
 	default:
-		return "", fmt.Errorf("%w: session %s exists in multiple workspaces", ErrCorrupt, sessionID)
+		return "", "", newError(msgSessionMultipleWorkspaces, ErrCorrupt, sessionID)
 	}
-}
-
-func readSnapshot(path string) (document, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return document{}, fmt.Errorf("sessions: read snapshot: %w", err)
-	}
-	standard, err := hujson.Standardize(raw)
-	if err != nil {
-		return document{}, fmt.Errorf("%w: %w", ErrCorrupt, err)
-	}
-	var doc document
-	if err := json.Unmarshal(standard, &doc); err != nil {
-		return document{}, fmt.Errorf("%w: %w", ErrCorrupt, err)
-	}
-	if doc.Generation < 0 {
-		return document{}, fmt.Errorf("%w: negative generation", ErrCorrupt)
-	}
-	return doc, nil
 }
 
 // ID returns the session's UUIDv7.
 func (s *Store) ID() string { return s.id }
 
-// Path returns the snapshot file path.
+// Path returns the session's main.jsonl path.
 func (s *Store) Path() string { return s.path }
 
-// Generation returns the current snapshot generation.
-func (s *Store) Generation() int { return s.generation }
+// Dir returns the session directory.
+func (s *Store) Dir() string { return s.dir }
 
-// Parent returns the fork origin, or nil for a root session.
-func (s *Store) Parent() *Parent { return s.parent }
+// CWD returns the session working directory.
+func (s *Store) CWD() string { return s.cwd }
 
-// LeafID returns the current leaf entry ID.
-func (s *Store) LeafID() string { return s.leafID }
+// CreatedAt returns the session creation timestamp.
+func (s *Store) CreatedAt() string { return s.createdAt }
 
-// Entries returns a copy of every entry in the tree.
-func (s *Store) Entries() []Entry {
-	entries := make([]Entry, len(s.entries))
-	for i := range s.entries {
-		entries[i] = cloneEntry(&s.entries[i])
-	}
-	return entries
-}
+// ParentSession returns the forked-from session path, or "".
+func (s *Store) ParentSession() string { return s.parent }
 
-// Transcript returns the messages along the path from the leaf to the root.
-func (s *Store) Transcript() []transport.Message {
-	var rev []transport.Message
-	for id := s.leafID; id != ""; {
-		e, ok := s.byID[id]
-		if !ok {
-			break
-		}
-		if e.Kind == KindMessage && e.Message != nil {
-			rev = append(rev, *cloneMessage(e.Message))
-		}
-		id = e.ParentID
-	}
-	if len(rev) == 0 {
-		return nil
-	}
-	messages := make([]transport.Message, len(rev))
-	for i := range rev {
-		messages[i] = rev[len(rev)-1-i]
-	}
-	return messages
-}
+// ConversationID returns the active conversation identity.
+func (s *Store) ConversationID() ConversationID { return s.conversationID }
 
-// AppendMessage writes one message to the journal, then publishes it in memory.
-func (s *Store) AppendMessage(msg *transport.Message, meta MessageMeta) (Entry, error) {
-	if s.closed {
-		return Entry{}, ErrClosed
-	}
-	entry, err := s.buildEntry(s.lastSeq+1, KindMessage, s.leafID, "")
-	if err != nil {
-		return Entry{}, err
-	}
-	entry.Message = normalizeMessage(msg)
-	entry.Model = meta.Model
-	entry.StopReason = meta.StopReason
-	entry.Error = meta.Error
-	entry.Usage = meta.Usage
-	if err := validateMessage(&entry); err != nil {
-		return Entry{}, err
-	}
-	if err := s.appendEntries(entry); err != nil {
-		return Entry{}, err
-	}
-	if err := s.apply(&entry); err != nil {
-		return Entry{}, err
-	}
-	return cloneEntry(&entry), nil
-}
+// Session exposes the durable session kernel.
+func (s *Store) Session() *Session { return s.session }
 
-// Rewind appends a cursor that points the leaf at an earlier message.
-func (s *Store) Rewind(entryID string) error {
-	if s.closed {
-		return ErrClosed
-	}
-	target, ok := s.byID[entryID]
-	if !ok {
-		return ErrEntryNotFound
-	}
-	if target.Kind != KindMessage {
-		return ErrInvalidTarget
-	}
-	cursor, err := s.buildEntry(s.lastSeq+1, KindCursor, s.leafID, entryID)
-	if err != nil {
-		return err
-	}
-	if err := s.appendEntries(cursor); err != nil {
-		return err
-	}
-	return s.apply(&cursor)
-}
+// Storage exposes the durable storage backend.
+func (s *Store) Storage() Storage { return s.storage }
 
-// Fork writes a new session containing only the path to entryID and links it
-// to this session. The source store is unchanged.
-func (s *Store) Fork(entryID string) (*Store, error) {
-	if s.closed {
-		return nil, ErrClosed
-	}
-	target, ok := s.byID[entryID]
-	if !ok {
-		return nil, ErrEntryNotFound
-	}
-	if target.Kind != KindMessage {
-		return nil, ErrInvalidTarget
-	}
-	path := s.pathToLeaf(entryID)
-	id, err := newSessionID(s.clock(), s.rand)
-	if err != nil {
-		return nil, err
-	}
-	lock, err := acquireLock(filepath.Join(s.dir, id+".lock"))
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]Entry, len(path))
-	for i := range path {
-		copied := cloneEntry(&path[i])
-		copied.Seq = int64(i + 1)
-		entries[i] = copied
-	}
-	forkPath := filepath.Join(s.dir, id+".jsonc")
-	doc := document{
-		Version:    StoreVersion,
-		ID:         id,
-		Generation: 0,
-		CWD:        s.cwd,
-		CreatedAt:  s.clock().UTC().Format(time.RFC3339Nano),
-		Parent:     &Parent{SessionID: s.id, EntryID: entryID},
-		LastSeq:    int64(len(entries)),
-		LeafID:     entryID,
-		Entries:    entries,
-	}
-	if err := writeSnapshot(forkPath, &doc); err != nil {
-		lock.release()
-		return nil, err
-	}
-	fork := &Store{
-		path:      forkPath,
-		dir:       s.dir,
-		id:        id,
-		cwd:       s.cwd,
-		createdAt: doc.CreatedAt,
-		parent:    doc.Parent,
-		byID:      make(map[string]Entry, len(entries)),
-		clock:     s.clock,
-		rand:      s.rand,
-		lock:      lock,
-	}
-	for i := range entries {
-		if err := fork.apply(&entries[i]); err != nil {
-			lock.release()
-			return nil, err
-		}
-	}
-	if err := fork.openLog(0); err != nil {
-		lock.release()
-		return nil, err
-	}
-	return fork, nil
-}
-
-// Compact rotates the journal: it writes a new snapshot generation holding the
-// full tree, opens the next journal, then removes the old one.
-func (s *Store) Compact() error {
-	if s.closed {
-		return ErrClosed
-	}
-	next := s.generation + 1
-	doc := document{
-		Version:    StoreVersion,
-		ID:         s.id,
-		Generation: next,
-		CWD:        s.cwd,
-		CreatedAt:  s.createdAt,
-		Parent:     s.parent,
-		LastSeq:    s.lastSeq,
-		LeafID:     s.leafID,
-		Entries:    append([]Entry(nil), s.entries...),
-	}
-	if err := writeSnapshot(s.path, &doc); err != nil {
-		return err
-	}
-	newLogPath := logPath(s.dir, s.id, next)
-	newLog, err := os.OpenFile(newLogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("sessions: open journal: %w", err)
-	}
-	if err := syncDir(s.dir); err != nil {
-		_ = newLog.Close()
-		return err
-	}
-	oldLog := s.log
-	oldPath := s.logPath
-	s.log = newLog
-	s.logPath = newLogPath
-	s.generation = next
-	if oldLog != nil {
-		_ = oldLog.Close()
-	}
-	if oldPath != "" {
-		_ = os.Remove(oldPath)
-	}
-	return nil
-}
-
-// Close closes the journal and releases the session lock. It is idempotent.
+// Close closes storage and releases the exclusive lock.
 func (s *Store) Close() error {
-	if s.closed {
-		return nil
-	}
-	s.closed = true
-	var err error
-	if s.log != nil {
-		if cerr := s.log.Close(); cerr != nil && !errors.Is(cerr, os.ErrClosed) {
-			err = cerr
-		}
-	}
+	err := s.session.Close(context.Background())
 	if s.lock != nil {
 		s.lock.release()
 		s.lock = nil
@@ -514,278 +340,721 @@ func (s *Store) Close() error {
 	return err
 }
 
-func normalizeMessage(msg *transport.Message) *transport.Message {
-	copied := *msg
-	if len(msg.ToolCalls) == 0 {
-		return &copied
+// AppendMessage commits one message entry immediately.
+func (s *Store) AppendMessage(message *transport.Message, meta MessageMeta) (Entry, error) {
+	entry, err := s.appendMessage(message, meta)
+	if err != nil {
+		return Entry{}, err
 	}
-	copied.ToolCalls = make([]transport.ToolCall, len(msg.ToolCalls))
-	for i := range msg.ToolCalls {
-		call := msg.ToolCalls[i]
-		if len(call.Arguments) > 0 {
-			if !json.Valid(call.Arguments) {
-				if call.ArgumentsError == "" {
-					call.ArgumentsError = "invalid tool call arguments"
-				}
-				call.Arguments = json.RawMessage(`{}`)
-			} else {
-				call.Arguments = append(json.RawMessage(nil), call.Arguments...)
-			}
-		}
-		copied.ToolCalls[i] = call
-	}
-	return &copied
+	return entryProjection(entry), nil
 }
 
-func cloneUsage(u *transport.Usage) *transport.Usage {
-	if u == nil {
+func (s *Store) appendMessage(message *transport.Message, meta MessageMeta) (EntryRecord, error) {
+	if message == nil {
+		return EntryRecord{}, newError(msgMessageRequired)
+	}
+	normalized, err := normalizeMessage(message)
+	if err != nil {
+		return EntryRecord{}, err
+	}
+	if err := validateTransportMessage(normalized); err != nil {
+		return EntryRecord{}, err
+	}
+	data := s.encodeMessageData(meta)
+	var record EntryRecord
+	err = s.session.Commit(context.Background(), func(tx *Tx) error {
+		appended, err := tx.AppendEntry(s.conversationID, EntryDraft{
+			Kind:  "message",
+			Model: []transport.Message{*normalized},
+			Data:  data,
+		})
+		if err != nil {
+			return err
+		}
+		record = *appended
+		return nil
+	})
+	if err != nil {
+		return EntryRecord{}, err
+	}
+	return record, nil
+}
+
+// StageMessage buffers one message for the next CommitTurn. Nothing is written
+// until CommitTurn, so a crash or DiscardTurn leaves the session unchanged.
+func (s *Store) StageMessage(message *transport.Message, meta MessageMeta) (Entry, error) {
+	if message == nil {
+		return Entry{}, newError(msgMessageRequired)
+	}
+	normalized, err := normalizeMessage(message)
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := validateTransportMessage(normalized); err != nil {
+		return Entry{}, err
+	}
+	s.pending = append(s.pending, pendingMessage{message: *normalized, meta: meta})
+	copied := cloneMessages([]transport.Message{*normalized})[0]
+	return Entry{
+		Type:       KindMessage,
+		Message:    &copied,
+		Model:      meta.Model,
+		StopReason: meta.StopReason,
+		Error:      meta.Error,
+		Usage:      cloneUsagePointer(meta.Usage),
+	}, nil
+}
+
+// CommitTurn commits every staged message as one atomic batch.
+func (s *Store) CommitTurn() error {
+	if len(s.pending) == 0 {
 		return nil
 	}
-	copied := *u
-	if u.CacheWrite1h != nil {
-		value := *u.CacheWrite1h
+	pending := append([]pendingMessage(nil), s.pending...)
+	if err := s.session.Commit(context.Background(), func(tx *Tx) error {
+		for i := range pending {
+			message := pending[i].message
+			if err := validateTransportMessage(&message); err != nil {
+				return err
+			}
+			if _, err := tx.AppendEntry(s.conversationID, EntryDraft{
+				Kind:  "message",
+				Model: []transport.Message{message},
+				Data:  s.encodeMessageData(pending[i].meta),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.pending = nil
+	return nil
+}
+
+// DiscardTurn drops staged messages, restoring the pre-turn state.
+func (s *Store) DiscardTurn() error {
+	s.pending = nil
+	return nil
+}
+
+// Entries returns all visible committed entries of the active conversation.
+func (s *Store) Entries() []Entry {
+	records, err := s.visibleEntries()
+	if err != nil {
+		return nil
+	}
+	entries := make([]Entry, 0, len(records))
+	for _, record := range records {
+		entries = append(entries, entryProjection(record))
+	}
+	return entries
+}
+
+// Transcript returns the model messages of the active context.
+func (s *Store) Transcript() []transport.Message {
+	messages, err := s.contextMessages()
+	if err != nil {
+		return nil
+	}
+	return messages
+}
+
+func (s *Store) visibleEntries() ([]EntryRecord, error) {
+	var values []EntryRecord
+	var cursor *Cursor
+	for {
+		page, err := s.storage.ScanEntries(context.Background(), EntryQuery{
+			ConversationID: s.conversationID,
+			Order:          Ascending,
+		}, 256, cursor)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, page.Items...)
+		if page.Next == nil {
+			break
+		}
+		cursor = page.Next
+	}
+	return values, nil
+}
+
+func (s *Store) contextMessages() ([]transport.Message, error) {
+	marker, err := s.storage.FindLatestHeadMarker(context.Background(), s.conversationID, nil)
+	if err != nil {
+		return nil, err
+	}
+	var entries []EntryRecord
+	if marker == nil {
+		entries, err = s.visibleEntries()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		query := EntryQuery{ConversationID: s.conversationID, MinEntryID: marker.Head, Order: Ascending}
+		var pageEntries []EntryRecord
+		var cursor *Cursor
+		for {
+			page, scanErr := s.storage.ScanEntries(context.Background(), query, 256, cursor)
+			if scanErr != nil {
+				return nil, scanErr
+			}
+			pageEntries = append(pageEntries, page.Items...)
+			if page.Next == nil {
+				break
+			}
+			cursor = page.Next
+		}
+		active := make([]EntryRecord, 0, len(pageEntries))
+		active = append(active, *marker)
+		for _, entry := range pageEntries {
+			if entry.Head == nil {
+				active = append(active, entry)
+			}
+		}
+		entries = active
+	}
+	edits := map[EntryID]ContextEdit{}
+	for _, entry := range entries {
+		for _, edit := range entry.Edits {
+			edits[edit.Target] = edit
+		}
+	}
+	var messages []transport.Message
+	for _, entry := range entries {
+		if edit, ok := edits[entry.ID]; ok {
+			switch edit.Action {
+			case "omit":
+				continue
+			case "replace":
+				messages = append(messages, cloneMessages(edit.Messages)...)
+				continue
+			}
+		}
+		messages = append(messages, cloneMessages(entry.Model)...)
+	}
+	return messages, nil
+}
+
+// LeafID returns the newest visible entry ID of the active conversation.
+func (s *Store) LeafID() string {
+	page, err := s.storage.ScanEntries(context.Background(), EntryQuery{
+		ConversationID: s.conversationID,
+		Order:          Descending,
+	}, 1, nil)
+	if err != nil || len(page.Items) == 0 {
+		return ""
+	}
+	return strconv.FormatUint(uint64(page.Items[0].ID), 10)
+}
+
+// Rewind forks the active conversation at one visible entry and makes the fork
+// active. The next append becomes a child of that point; the old branch stays.
+func (s *Store) Rewind(entryID string) error {
+	idValue, err := strconv.ParseUint(entryID, 10, 64)
+	if err != nil {
+		return ErrEntryNotFound
+	}
+	at := EntryID(idValue)
+	stored, err := s.storage.VisibleEntry(context.Background(), s.conversationID, at)
+	if err != nil {
+		return err
+	}
+	if stored == nil {
+		return ErrEntryNotFound
+	}
+	var childID ConversationID
+	if err := s.session.Commit(context.Background(), func(tx *Tx) error {
+		child, err := tx.ForkConversation(s.conversationID, at, ConversationOwnership{Kind: "ownerless"})
+		if err != nil {
+			return err
+		}
+		childID = child.ID
+		return s.updateMetaConversation(tx, child.ID)
+	}); err != nil {
+		return err
+	}
+	s.conversationID = childID
+	return nil
+}
+
+func (s *Store) updateMetaConversation(tx *Tx, conversationID ConversationID) error {
+	doc, err := tx.SessionDoc(sessionMetaDefinition, "", nil)
+	if err != nil {
+		return err
+	}
+	if doc.Value == nil {
+		doc.Value = JSONObject{}
+	}
+	doc.Value["conversationId"] = float64(conversationID)
+	return nil
+}
+
+// Fork creates a new session with the visible history up to entryID.
+func (s *Store) Fork(entryID string) (*Store, error) {
+	if len(s.pending) > 0 {
+		return nil, ErrTurnActive
+	}
+	idValue, err := strconv.ParseUint(entryID, 10, 64)
+	if err != nil {
+		return nil, ErrEntryNotFound
+	}
+	at := EntryID(idValue)
+	target, err := s.storage.VisibleEntry(context.Background(), s.conversationID, at)
+	if err != nil {
+		return nil, err
+	}
+	if target == nil {
+		return nil, ErrEntryNotFound
+	}
+	records, err := s.visibleEntries()
+	if err != nil {
+		return nil, err
+	}
+	path := make([]EntryRecord, 0, len(records))
+	for _, record := range records {
+		path = append(path, record)
+		if record.ID == at {
+			break
+		}
+	}
+	fork, err := createForkStore(s, path)
+	if err != nil {
+		return nil, err
+	}
+	return fork, nil
+}
+
+func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
+	now := source.opts.clock()
+	id, err := newSessionID(now, source.opts.rand())
+	if err != nil {
+		return nil, err
+	}
+	createdAt := now.UTC().Format(time.RFC3339Nano)
+	slug, err := WorkspaceSlug(source.cwd)
+	if err != nil {
+		return nil, err
+	}
+	base := filepath.Join(source.root, slug, sessionDirName(createdAt, id))
+	if err := os.MkdirAll(filepath.Dir(base), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(base, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := acquireLock(filepath.Join(base, lockFileName))
+	if err != nil {
+		return nil, err
+	}
+	storage, err := OpenJSONL(base, JSONLOptions{Fsync: source.opts.Fsync})
+	if err != nil {
+		lock.release()
+		return nil, err
+	}
+	fork := &Store{
+		root:           source.root,
+		dir:            base,
+		path:           filepath.Join(base, mainFileName),
+		id:             id,
+		cwd:            source.cwd,
+		createdAt:      createdAt,
+		parent:         source.path,
+		storage:        storage,
+		session:        NewSession(storage, SessionOptions{Now: source.opts.clock}),
+		lock:           lock,
+		opts:           source.opts,
+		conversationID: RootConversationID,
+	}
+	err = fork.session.Commit(context.Background(), func(tx *Tx) error {
+		if _, err := tx.CreateRootConversation(); err != nil {
+			return err
+		}
+		idMap := map[EntryID]EntryID{}
+		for _, old := range path {
+			draft := EntryDraft{Kind: old.Kind, Model: cloneMessages(old.Model), Data: cloneRaw(old.Data)}
+			if old.Head != nil {
+				if *old.Head == old.ID {
+					draft.HeadSelf = true
+				} else if mapped, ok := idMap[*old.Head]; ok {
+					draft.Head = &mapped
+				}
+			}
+			if len(old.Edits) > 0 {
+				for _, edit := range old.Edits {
+					if mapped, ok := idMap[edit.Target]; ok {
+						draft.Edits = append(draft.Edits, ContextEdit{Target: mapped, Action: edit.Action, Messages: cloneMessages(edit.Messages)})
+					}
+				}
+			}
+			appended, err := tx.AppendEntry(RootConversationID, draft)
+			if err != nil {
+				return err
+			}
+			idMap[old.ID] = appended.ID
+		}
+		doc, err := tx.SessionDoc(sessionMetaDefinition, "", nil)
+		if err != nil {
+			return err
+		}
+		doc.Value["id"] = id
+		doc.Value["cwd"] = source.cwd
+		doc.Value["createdAt"] = createdAt
+		doc.Value["parentSession"] = source.path
+		doc.Value["conversationId"] = float64(RootConversationID)
+		return nil
+	})
+	if err != nil {
+		_ = fork.session.Close(context.Background())
+		lock.release()
+		return nil, err
+	}
+	return fork, nil
+}
+
+// List returns session summaries under root ordered oldest first.
+func List(root string) ([]Summary, error) {
+	matches, err := filepath.Glob(filepath.Join(root, "*", "session-*"))
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]Summary, 0, len(matches))
+	for _, dir := range matches {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		base := filepath.Base(dir)
+		underscore := strings.LastIndexByte(base, '_')
+		if underscore < 0 {
+			continue
+		}
+		id := base[underscore+1:]
+		store, err := OpenStoreReadOnly(dir, id)
+		if err != nil {
+			continue
+		}
+		summary := Summary{
+			ID:        store.id,
+			Path:      store.path,
+			CWD:       store.cwd,
+			CreatedAt: store.createdAt,
+			Parent:    store.parent,
+		}
+		entries, _ := store.visibleEntries()
+		summary.Entries = len(entries)
+		for i := len(entries) - 1; i >= 0; i-- {
+			if len(entries[i].Model) > 0 && entries[i].Model[0].Role == transport.RoleUser {
+				summary.Preview = entries[i].Model[0].Text
+				break
+			}
+		}
+		_ = store.Close()
+		summaries = append(summaries, summary)
+	}
+	sort.Slice(summaries, func(i, j int) bool { return summaries[i].CreatedAt < summaries[j].CreatedAt })
+	return summaries, nil
+}
+
+// Summary describes one session for listing.
+type Summary struct {
+	ID        string
+	Path      string
+	CWD       string
+	CreatedAt string
+	Parent    string
+	Entries   int
+	Preview   string
+}
+
+// OpenStoreReadOnly opens a session directory directly without acquiring a lock.
+func OpenStoreReadOnly(dir, sessionID string) (*Store, error) {
+	storage, err := OpenJSONL(dir, JSONLOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	session := NewSession(storage, SessionOptions{})
+	store := &Store{
+		dir:            dir,
+		path:           filepath.Join(dir, mainFileName),
+		id:             sessionID,
+		storage:        storage,
+		session:        session,
+		opts:           StoreOptions{ReadOnly: true},
+		conversationID: RootConversationID,
+	}
+	meta, err := store.readMeta()
+	if err != nil {
+		_ = session.Close(context.Background())
+		return nil, err
+	}
+	if value, ok := meta["cwd"].(string); ok {
+		store.cwd = value
+	}
+	if value, ok := meta["createdAt"].(string); ok {
+		store.createdAt = value
+	}
+	if value, ok := meta["parentSession"].(string); ok {
+		store.parent = value
+	}
+	if value, ok := meta["conversationId"]; ok {
+		switch typed := value.(type) {
+		case json.Number:
+			idValue, err := strconv.ParseUint(typed.String(), 10, 64)
+			if err == nil && idValue > 0 {
+				store.conversationID = ConversationID(idValue)
+			}
+		case float64:
+			if typed > 0 {
+				store.conversationID = ConversationID(uint64(typed))
+			}
+		}
+	}
+	return store, nil
+}
+
+func entryProjection(record EntryRecord) Entry {
+	var message *transport.Message
+	if len(record.Model) > 0 {
+		copied := cloneMessages(record.Model[:1])[0]
+		message = &copied
+	}
+	var data messageData
+	if len(record.Data) > 0 {
+		_ = json.Unmarshal(record.Data, &data)
+	}
+	return Entry{
+		ID:         strconv.FormatUint(uint64(record.ID), 10),
+		Type:       EntryType(record.Kind),
+		Timestamp:  data.Timestamp,
+		Message:    message,
+		Model:      data.Model,
+		StopReason: data.StopReason,
+		Error:      data.Error,
+		Usage:      cloneUsagePointer(data.Usage),
+	}
+}
+
+func (s *Store) encodeMessageData(meta MessageMeta) json.RawMessage {
+	return encodeMessageDataAt(meta, s.opts.clock())
+}
+
+func encodeMessageDataAt(meta MessageMeta, now time.Time) json.RawMessage {
+	data := messageData{
+		Timestamp:  now.UTC().Format(time.RFC3339Nano),
+		Model:      meta.Model,
+		StopReason: meta.StopReason,
+		Error:      meta.Error,
+		Usage:      cloneUsagePointer(meta.Usage),
+	}
+	encoded, _ := json.Marshal(data)
+	return encoded
+}
+
+func cloneUsagePointer(usage *transport.Usage) *transport.Usage {
+	if usage == nil {
+		return nil
+	}
+	copied := *usage
+	if usage.CacheWrite1h != nil {
+		value := *usage.CacheWrite1h
 		copied.CacheWrite1h = &value
 	}
-	if u.Reasoning != nil {
-		value := *u.Reasoning
+	if usage.Reasoning != nil {
+		value := *usage.Reasoning
 		copied.Reasoning = &value
 	}
 	return &copied
 }
 
-func cloneMessage(m *transport.Message) *transport.Message {
-	if m == nil {
-		return nil
-	}
-	copied := *m
-	if m.ToolCalls != nil {
-		copied.ToolCalls = make([]transport.ToolCall, len(m.ToolCalls))
-		for i, call := range m.ToolCalls {
-			copied.ToolCalls[i] = call
-			if call.Arguments != nil {
-				copied.ToolCalls[i].Arguments = append(json.RawMessage(nil), call.Arguments...)
+func normalizeMessage(message *transport.Message) (*transport.Message, error) {
+	copied := *message
+	if len(message.ToolCalls) > 0 {
+		copied.ToolCalls = make([]transport.ToolCall, len(message.ToolCalls))
+		for i := range message.ToolCalls {
+			call := message.ToolCalls[i]
+			if len(call.Arguments) > 0 {
+				if !json.Valid(call.Arguments) {
+					if call.ArgumentsError == "" {
+						call.ArgumentsError = "invalid tool call arguments"
+					}
+					call.Arguments = json.RawMessage(`{}`)
+				} else {
+					call.Arguments = append(json.RawMessage(nil), call.Arguments...)
+				}
 			}
+			copied.ToolCalls[i] = call
 		}
 	}
-	return &copied
+	return &copied, nil
 }
 
-func cloneEntry(e *Entry) Entry {
-	copied := *e
-	copied.Message = cloneMessage(e.Message)
-	copied.Usage = cloneUsage(e.Usage)
-	return copied
-}
-
-func (s *Store) buildEntry(seq int64, kind EntryKind, parentID, target string) (Entry, error) {
-	id, err := newEntryID(s.rand)
-	if err != nil {
-		return Entry{}, err
-	}
-	return Entry{
-		ID:       id,
-		Seq:      seq,
-		ParentID: parentID,
-		Kind:     kind,
-		Time:     s.clock().UTC().Format(time.RFC3339Nano),
-		Target:   target,
-	}, nil
-}
-
-func (s *Store) appendEntries(entries ...Entry) error {
-	var buf bytes.Buffer
-	for i := range entries {
-		line, err := json.Marshal(&entries[i])
-		if err != nil {
-			return fmt.Errorf("sessions: encode entry: %w", err)
-		}
-		buf.Write(line)
-		buf.WriteByte('\n')
-	}
-	if _, err := s.log.Write(buf.Bytes()); err != nil {
-		return fmt.Errorf("sessions: write journal: %w", err)
-	}
-	if err := s.log.Sync(); err != nil {
-		return fmt.Errorf("sessions: sync journal: %w", err)
-	}
-	return nil
-}
-
-func (s *Store) apply(e *Entry) error {
-	if e.ID == "" {
-		return fmt.Errorf("%w: empty entry id", ErrCorrupt)
-	}
-	if _, exists := s.byID[e.ID]; exists {
-		return fmt.Errorf("%w: duplicate entry id %q", ErrCorrupt, e.ID)
-	}
-	if e.Seq != s.lastSeq+1 {
-		return fmt.Errorf("%w: entry %q seq %d, want %d", ErrCorrupt, e.ID, e.Seq, s.lastSeq+1)
-	}
-	if e.ParentID != "" {
-		if _, ok := s.byID[e.ParentID]; !ok {
-			return fmt.Errorf("%w: entry %q has unknown parent %q", ErrCorrupt, e.ID, e.ParentID)
-		}
-	}
-	switch e.Kind {
-	case KindMessage:
-		if err := validateMessage(e); err != nil {
-			return err
-		}
-		s.leafID = e.ID
-	case KindCursor:
-		target, ok := s.byID[e.Target]
-		if !ok || target.Kind != KindMessage {
-			return fmt.Errorf("%w: cursor %q targets %q", ErrCorrupt, e.ID, e.Target)
-		}
-		s.leafID = e.Target
-	default:
-		return fmt.Errorf("%w: entry %q has kind %q", ErrCorrupt, e.ID, e.Kind)
-	}
-	s.entries = append(s.entries, *e)
-	s.byID[e.ID] = *e
-	s.lastSeq = e.Seq
-	return nil
-}
-
-func validateMessage(e *Entry) error {
-	if e.Message == nil {
-		return fmt.Errorf("%w: entry %q has no message", ErrCorrupt, e.ID)
-	}
-	switch e.Message.Role {
+func validateTransportMessage(message *transport.Message) error {
+	switch message.Role {
 	case transport.RoleUser, transport.RoleAssistant:
 	case transport.RoleTool:
-		if e.Message.ToolCallID == "" || e.Message.ToolName == "" {
-			return fmt.Errorf("%w: tool entry %q missing call id or name", ErrCorrupt, e.ID)
+		if message.ToolCallID == "" || message.ToolName == "" {
+			return newError(msgToolEntryMissing, ErrCorrupt)
 		}
 	default:
-		return fmt.Errorf("%w: entry %q has role %q", ErrCorrupt, e.ID, e.Message.Role)
+		return newError(msgEntryRole, ErrCorrupt, message.Role)
 	}
-	for _, call := range e.Message.ToolCalls {
+	for _, call := range message.ToolCalls {
 		if call.ID == "" || call.Name == "" {
-			return fmt.Errorf("%w: entry %q has tool call without id or name", ErrCorrupt, e.ID)
+			return newError(msgToolCallMissing, ErrCorrupt)
 		}
 		if len(call.Arguments) > 0 && !json.Valid(call.Arguments) {
-			return fmt.Errorf("%w: entry %q has invalid tool arguments", ErrCorrupt, e.ID)
+			return newError(msgInvalidToolArgs, ErrCorrupt)
 		}
 	}
 	return nil
 }
 
-func (s *Store) pathToLeaf(leafID string) []Entry {
-	var rev []Entry
-	for id := leafID; id != ""; {
-		e, ok := s.byID[id]
-		if !ok {
-			break
-		}
-		if e.Kind == KindMessage {
-			rev = append(rev, e)
-		}
-		id = e.ParentID
-	}
-	path := make([]Entry, len(rev))
-	for i := range rev {
-		path[i] = rev[len(rev)-1-i]
-	}
-	return path
+// legacyImport mirrors the old single-document jsonc format.
+type legacyImport struct {
+	Type          string `json:"type"`
+	Version       int    `json:"version"`
+	ID            string `json:"id"`
+	Timestamp     string `json:"timestamp"`
+	CWD           string `json:"cwd"`
+	ParentSession string `json:"parentSession,omitempty"`
+	Entries       []struct {
+		ID         string               `json:"id"`
+		Type       string               `json:"type"`
+		Message    *transport.Message   `json:"message"`
+		Model      string               `json:"model"`
+		StopReason transport.StopReason `json:"stopReason"`
+		Error      string               `json:"error"`
+		Usage      *transport.Usage     `json:"usage"`
+	} `json:"entries"`
+	Snapshots []struct {
+		ID         string               `json:"id"`
+		Type       string               `json:"type"`
+		Message    *transport.Message   `json:"message"`
+		Model      string               `json:"model"`
+		StopReason transport.StopReason `json:"stopReason"`
+		Error      string               `json:"error"`
+		Usage      *transport.Usage     `json:"usage"`
+	} `json:"snapshots"`
 }
 
-func (s *Store) replayLog() error {
-	path := logPath(s.dir, s.id, s.generation)
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+func migrateLegacySession(root, legacyPath string, opts StoreOptions) (string, error) {
+	data, err := os.ReadFile(legacyPath)
 	if err != nil {
-		return fmt.Errorf("sessions: read journal: %w", err)
+		return "", newError(msgReadLegacy, err)
 	}
-	good := 0
-	for off := 0; off < len(data); {
-		end := bytes.IndexByte(data[off:], '\n')
-		if end < 0 {
+	standard, err := hujson.Standardize(data)
+	if err != nil {
+		return "", newError(msgCorruptCause, ErrCorrupt, err)
+	}
+	var document legacyImport
+	if err := json.Unmarshal(standard, &document); err != nil {
+		return "", newError(msgCorruptCause, ErrCorrupt, err)
+	}
+	if document.Type != "session" || document.Version != 1 || document.ID == "" {
+		return "", newError(msgInvalidLegacy, ErrCorrupt)
+	}
+	slug, err := WorkspaceSlug(document.CWD)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, slug, sessionDirName(document.Timestamp, document.ID))
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", newError(msgCreateMigratedDir, err)
+	}
+	lock, err := acquireLock(filepath.Join(dir, lockFileName))
+	if err != nil {
+		return "", err
+	}
+	storage, err := OpenJSONL(dir, JSONLOptions{Fsync: opts.Fsync})
+	if err != nil {
+		lock.release()
+		return "", err
+	}
+	session := NewSession(storage, SessionOptions{Now: opts.clock})
+	allEntries := make([]struct {
+		Message    *transport.Message
+		Model      string
+		StopReason transport.StopReason
+		Error      string
+		Usage      *transport.Usage
+	}, 0, len(document.Entries)+len(document.Snapshots))
+	for _, entry := range document.Entries {
+		allEntries = append(allEntries, struct {
+			Message    *transport.Message
+			Model      string
+			StopReason transport.StopReason
+			Error      string
+			Usage      *transport.Usage
+		}{entry.Message, entry.Model, entry.StopReason, entry.Error, entry.Usage})
+	}
+	for _, entry := range document.Snapshots {
+		if entry.Message == nil {
 			break
 		}
-		line := data[off : off+end]
-		off += end + 1
-		good = off
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
+		if err := validateTransportMessage(entry.Message); err != nil {
+			break
 		}
-		var e Entry
-		if err := json.Unmarshal(line, &e); err != nil {
-			return fmt.Errorf("%w: journal line: %w", ErrCorrupt, err)
-		}
-		if e.Seq <= s.lastSeq {
-			continue
-		}
-		if err := s.apply(&e); err != nil {
+		allEntries = append(allEntries, struct {
+			Message    *transport.Message
+			Model      string
+			StopReason transport.StopReason
+			Error      string
+			Usage      *transport.Usage
+		}{entry.Message, entry.Model, entry.StopReason, entry.Error, entry.Usage})
+	}
+	err = session.Commit(context.Background(), func(tx *Tx) error {
+		if _, err := tx.CreateRootConversation(); err != nil {
 			return err
 		}
-	}
-	if good < len(data) {
-		if err := os.Truncate(path, int64(good)); err != nil {
-			return fmt.Errorf("sessions: truncate journal: %w", err)
+		for _, entry := range allEntries {
+			if entry.Message == nil {
+				continue
+			}
+			message := *entry.Message
+			if err := validateTransportMessage(&message); err != nil {
+				return err
+			}
+			if _, err := tx.AppendEntry(RootConversationID, EntryDraft{
+				Kind:  "message",
+				Model: []transport.Message{message},
+				Data: encodeMessageDataAt(MessageMeta{
+					Model:      entry.Model,
+					StopReason: entry.StopReason,
+					Error:      entry.Error,
+					Usage:      entry.Usage,
+				}, opts.clock()),
+			}); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
-}
-
-func (s *Store) openLog(generation int) error {
-	path := logPath(s.dir, s.id, generation)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		doc, err := tx.SessionDoc(sessionMetaDefinition, "", nil)
+		if err != nil {
+			return err
+		}
+		doc.Value["id"] = document.ID
+		doc.Value["cwd"] = document.CWD
+		doc.Value["createdAt"] = document.Timestamp
+		if document.ParentSession != "" {
+			doc.Value["parentSession"] = document.ParentSession
+		}
+		doc.Value["conversationId"] = float64(RootConversationID)
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("sessions: open journal: %w", err)
+		_ = session.Close(context.Background())
+		lock.release()
+		return "", err
 	}
-	s.log = f
-	s.logPath = path
-	s.generation = generation
-	return nil
-}
-
-func logPath(dir, id string, generation int) string {
-	return filepath.Join(dir, fmt.Sprintf("%s.g%d.log", id, generation))
-}
-
-func writeSnapshot(path string, doc *document) error {
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return fmt.Errorf("sessions: encode snapshot: %w", err)
+	if err := session.Close(context.Background()); err != nil {
+		lock.release()
+		return "", err
 	}
-	data = append(data, '\n')
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return fmt.Errorf("sessions: write snapshot: %w", err)
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("sessions: write snapshot: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("sessions: sync snapshot: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("sessions: close snapshot: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("sessions: replace snapshot: %w", err)
-	}
-	return syncDir(filepath.Dir(path))
-}
-
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("sessions: open directory: %w", err)
-	}
-	defer f.Close()
-	if err := f.Sync(); err != nil {
-		return fmt.Errorf("sessions: sync directory: %w", err)
-	}
-	return nil
+	lock.release()
+	return dir, nil
 }

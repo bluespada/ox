@@ -8,18 +8,13 @@ import (
 	"syscall"
 )
 
-// fileLock is an exclusive advisory lock held for the store's lifetime.
+// fileLock is an exclusive advisory lock held on the session lock file.
 type fileLock struct {
 	f *os.File
 }
 
-func acquireLock(path string) (*fileLock, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
+func lockFile(f *os.File) (*fileLock, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
 			return nil, ErrLocked
 		}
@@ -34,4 +29,5 @@ func (l *fileLock) release() {
 	}
 	_ = syscall.Flock(int(l.f.Fd()), syscall.LOCK_UN)
 	_ = l.f.Close()
+	l.f = nil
 }

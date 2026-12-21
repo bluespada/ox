@@ -1,9 +1,6 @@
 package sessions
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,50 +17,37 @@ func BenchmarkWorkspaceSlug(b *testing.B) {
 
 func BenchmarkStoreAppend(b *testing.B) {
 	root := b.TempDir()
-	s, err := CreateStore(root, "/work/proj", testOptions())
+	store, err := CreateStore(root, "/work/proj", testOptions())
 	if err != nil {
 		b.Fatalf("CreateStore() error = %v", err)
 	}
-	b.Cleanup(func() { _ = s.Close() })
+	b.Cleanup(func() { _ = store.Close() })
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		msg := transport.Message{Role: transport.RoleUser, Text: "hi"}
-		if _, err := s.AppendMessage(&msg, MessageMeta{}); err != nil {
+		message := transport.Message{Role: transport.RoleUser, Text: "hi"}
+		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
 			b.Fatalf("AppendMessage() error = %v", err)
 		}
 	}
 }
 
 func BenchmarkStoreTranscript(b *testing.B) {
-	s := &Store{
-		entries: make([]Entry, 0, 1000),
-		byID:    make(map[string]Entry, 1000),
+	store, err := CreateStore(b.TempDir(), "/work/proj", testOptions())
+	if err != nil {
+		b.Fatalf("CreateStore() error = %v", err)
 	}
-	for i := range 500 {
-		parent := ""
-		if i > 0 {
-			parent = fmt.Sprintf("e-%d", i)
-		}
+	b.Cleanup(func() { _ = store.Close() })
+	for range 500 {
 		message := transport.Message{Role: transport.RoleUser, Text: "hi"}
-		if i%2 == 1 {
-			message.Role = transport.RoleAssistant
-		}
-		entry := Entry{
-			ID:       fmt.Sprintf("e-%d", i+1),
-			Seq:      int64(i + 1),
-			ParentID: parent,
-			Kind:     KindMessage,
-			Message:  &message,
-		}
-		if err := s.apply(&entry); err != nil {
-			b.Fatalf("apply() error = %v", err)
+		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
+			b.Fatalf("AppendMessage() error = %v", err)
 		}
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if got := len(s.Transcript()); got != 500 {
+		if got := len(store.Transcript()); got != 500 {
 			b.Fatalf("transcript len = %d, want 500", got)
 		}
 	}
@@ -71,7 +55,7 @@ func BenchmarkStoreTranscript(b *testing.B) {
 
 func BenchmarkUUIDv7(b *testing.B) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	rand := &fixedReader{}
+	rand := fixedRand{bytes: []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
@@ -83,23 +67,19 @@ func BenchmarkUUIDv7(b *testing.B) {
 
 func BenchmarkOpenStore(b *testing.B) {
 	root := b.TempDir()
-	s, err := CreateStore(root, "/work/proj", testOptions())
+	store, err := CreateStore(root, "/work/proj", testOptions())
 	if err != nil {
 		b.Fatalf("CreateStore() error = %v", err)
 	}
 	for range 100 {
-		msg := transport.Message{Role: transport.RoleUser, Text: "hi"}
-		if _, err := s.AppendMessage(&msg, MessageMeta{}); err != nil {
+		message := transport.Message{Role: transport.RoleUser, Text: "hi"}
+		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
 			b.Fatalf("AppendMessage() error = %v", err)
 		}
 	}
-	id := s.ID()
-	if err := s.Close(); err != nil {
+	id := store.ID()
+	if err := store.Close(); err != nil {
 		b.Fatalf("Close() error = %v", err)
-	}
-	dir := filepath.Join(root, "--work-proj--")
-	if _, err := os.Stat(dir); err != nil {
-		b.Fatalf("stat directory error = %v", err)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
