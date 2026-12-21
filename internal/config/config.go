@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/tailscale/hujson"
@@ -15,6 +16,7 @@ import (
 type Settings struct {
 	DefaultModel  string   `json:"defaultModel"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
+	DefaultShell  string   `json:"defaultShell,omitempty"`
 	Runtime       *Runtime `json:"runtime,omitempty"`
 }
 
@@ -24,6 +26,9 @@ func (s Settings) validate() error {
 		if !ok || provider == "" || model == "" {
 			return fmt.Errorf("%w: defaultModel %q must be <provider-id>/<model-id>", ErrInvalidSettings, s.DefaultModel)
 		}
+	}
+	if s.DefaultShell != "" && !filepath.IsAbs(s.DefaultShell) {
+		return fmt.Errorf("%w: defaultShell %q must be an absolute path", ErrInvalidSettings, s.DefaultShell)
 	}
 	return s.Runtime.validate()
 }
