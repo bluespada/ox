@@ -5,8 +5,8 @@ import (
 
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/runtime"
-	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/schema/events"
+	"github.com/bluespada/ox/internal/schema/sessions"
 	"github.com/bluespada/ox/internal/schema/transport"
 )
 
@@ -24,6 +24,12 @@ func (a *App) runTurn(ctx context.Context, text string) error {
 		return err
 	}
 	request := a.buildRequest(&selected, text, system)
+	if a.store != nil {
+		user := transport.Message{Role: transport.RoleUser, Text: text}
+		if _, err := a.store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
+			return err
+		}
+	}
 	printed := false
 	onEvent := func(ev transport.Event) error {
 		if ev.Type != "" {
@@ -67,19 +73,43 @@ func (a *App) runTurn(ctx context.Context, text string) error {
 		}
 		return nil
 	}
-	steps, err := a.buildAgent().Run(ctx, streamFn, request, onEvent)
+	onStep := func(step agent.Step) error {
+		if a.store == nil {
+			return nil
+		}
+		meta := sessions.MessageMeta{
+			Model:      step.Model,
+			StopReason: step.StopReason,
+			Error:      step.Error,
+			Usage:      step.Usage,
+		}
+		_, err := a.store.AppendMessage(&step.Message, meta)
+		return err
+	}
+	steps, err := a.buildAgent(onStep).Run(ctx, streamFn, request, onEvent)
 	if err != nil {
 		if printed {
 			_ = a.term.WriteLine("")
 		}
 		return err
 	}
-	return a.persistTurn(text, steps)
+	if a.store != nil {
+		return nil
+	}
+	user := transport.Message{Role: transport.RoleUser, Text: text}
+	a.history = append(a.history, user)
+	for i := range steps {
+		a.history = append(a.history, steps[i].Message)
+	}
+	return nil
 }
 
-func (a *App) buildAgent() *agent.Agent {
+func (a *App) buildAgent(onStep func(agent.Step) error) *agent.Agent {
 	options := a.runtimeOptions()
-	return agent.New(agent.Options{Tools: []agent.Tool{runtime.NewCodemodeTool(&options, a.out)}})
+	return agent.New(agent.Options{
+		Tools:  []agent.Tool{runtime.NewCodemodeTool(&options, a.out)},
+		OnStep: onStep,
+	})
 }
 
 // runtimeOptions applies runtime settings over sandboxed defaults.
@@ -130,33 +160,6 @@ func (a *App) buildRequest(selected *selection, text, system string) *transport.
 		Messages: messages,
 		Effort:   a.effort(),
 	}
-}
-
-func (a *App) persistTurn(text string, steps []agent.Step) error {
-	user := transport.Message{Role: transport.RoleUser, Text: text}
-	if a.store == nil {
-		a.history = append(a.history, user)
-		for i := range steps {
-			a.history = append(a.history, steps[i].Message)
-		}
-		return nil
-	}
-	if _, err := a.store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
-		return err
-	}
-	for i := range steps {
-		step := &steps[i]
-		meta := sessions.MessageMeta{
-			Model:      step.Model,
-			StopReason: step.StopReason,
-			Error:      step.Error,
-			Usage:      step.Usage,
-		}
-		if _, err := a.store.AppendMessage(&step.Message, meta); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (a *App) messages() []transport.Message {

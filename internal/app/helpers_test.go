@@ -16,7 +16,8 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/config"
-	"github.com/bluespada/ox/internal/core/sessions"
+	coreSessions "github.com/bluespada/ox/internal/core/sessions"
+	"github.com/bluespada/ox/internal/schema/sessions"
 	"github.com/bluespada/ox/internal/schema/transport"
 )
 
@@ -294,18 +295,31 @@ func runTest(env *testEnv, server *testServer, opts Options, in io.Reader, out, 
 	return run(context.Background(), opts, in, out, errOut, env.deps(server, watcher))
 }
 
+func sessionFilePaths(t *testing.T, env *testEnv) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(env.sessionsRoot, "*", "session-*"))
+	if err != nil {
+		t.Fatalf("Glob sessions error: %v", err)
+	}
+	return matches
+}
+
 func sessionState(t *testing.T, env *testEnv) ([]transport.Message, []sessions.Entry) {
 	t.Helper()
 	root := env.sessionsRoot
-	matches, err := filepath.Glob(filepath.Join(root, "*", "*.jsonc"))
-	if err != nil {
-		t.Fatalf("Glob sessions error: %v", err)
+	matches := sessionFilePaths(t, env)
+	if len(matches) == 0 {
+		return nil, nil
 	}
 	if len(matches) != 1 {
 		t.Fatalf("session files = %d, want 1", len(matches))
 	}
-	id := strings.TrimSuffix(filepath.Base(matches[0]), ".jsonc")
-	store, err := sessions.OpenStore(root, id, sessions.StoreOptions{})
+	base := strings.TrimPrefix(filepath.Base(matches[0]), "session-")
+	parts := strings.SplitN(base, "_", 2)
+	if len(parts) != 2 {
+		t.Fatalf("session directory name = %q, want session-timestamp_id", base)
+	}
+	store, err := coreSessions.OpenStore(root, parts[1], coreSessions.StoreOptions{})
 	if err != nil {
 		t.Fatalf("OpenStore() error: %v", err)
 	}

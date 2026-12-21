@@ -56,7 +56,7 @@ func TestShouldReturnEnvNotSetErrorWhenProviderHeaderEnvMissing(t *testing.T) {
 	}
 }
 
-func TestShouldLeaveSessionEmptyWhenProviderRejectsRequest(t *testing.T) {
+func TestShouldPersistUserMessageWhenProviderRejectsRequest(t *testing.T) {
 	server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":{"message":"boom"}}`, http.StatusInternalServerError)
 	}))
@@ -69,7 +69,10 @@ func TestShouldLeaveSessionEmptyWhenProviderRejectsRequest(t *testing.T) {
 		t.Fatalf("Run() error = %v, want *transport.APIError with status 500", err)
 	}
 	transcript, entries := sessionState(t, env)
-	if len(transcript) != 0 || len(entries) != 0 {
-		t.Errorf("session transcript/entries = %d/%d, want 0/0", len(transcript), len(entries))
+	if len(transcript) != 1 || len(entries) != 1 {
+		t.Errorf("session transcript/entries = %d/%d, want 1/1", len(transcript), len(entries))
+	}
+	if files := sessionFilePaths(t, env); len(files) != 1 {
+		t.Errorf("session files = %v, want one session file", files)
 	}
 }

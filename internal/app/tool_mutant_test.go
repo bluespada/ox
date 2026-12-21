@@ -19,7 +19,7 @@ data: [DONE]
 
 `
 
-func TestShouldLeaveSessionEmptyWhenFollowUpRequestRejectsAfterToolCall(t *testing.T) {
+func TestShouldPersistCompletedStepsWhenFollowUpRequestRejectsAfterToolCall(t *testing.T) {
 	server, _ := newScriptedServer(t,
 		scriptedResponse{body: completionsToolCallSSE},
 		scriptedResponse{status: http.StatusInternalServerError, body: `{"error":{"message":"boom"}}`},
@@ -36,8 +36,11 @@ func TestShouldLeaveSessionEmptyWhenFollowUpRequestRejectsAfterToolCall(t *testi
 		t.Errorf("out = %q, want %q", got, want)
 	}
 	transcript, entries := sessionState(t, env)
-	if len(transcript) != 0 || len(entries) != 0 {
-		t.Errorf("session transcript/entries = %d/%d, want 0/0", len(transcript), len(entries))
+	if len(transcript) != 3 || len(entries) != 3 {
+		t.Errorf("session transcript/entries = %d/%d, want 3/3", len(transcript), len(entries))
+	}
+	if files := sessionFilePaths(t, env); len(files) != 1 {
+		t.Errorf("session files = %v, want one session file", files)
 	}
 }
 
