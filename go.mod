@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
-	github.com/bluespada/qjs v0.1.5
+	github.com/bluespada/qjs v0.1.8
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/openai/openai-go/v3 v3.111.0
 	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af

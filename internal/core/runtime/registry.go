@@ -42,6 +42,7 @@ func newDefaultRegistry() *Registry {
 		{Kind: schemaruntime.KindBytes, TypeScript: "ArrayBuffer", Scalar: true},
 		{Kind: schemaruntime.KindBigInt, TypeScript: "bigint", Scalar: true},
 		{Kind: schemaruntime.KindFunction, TypeScript: "Function", Scalar: true},
+		{Kind: schemaruntime.KindProxy, TypeScript: "unknown", Scalar: true},
 	} {
 		if err := r.Register(spec); err != nil {
 			panic(err)

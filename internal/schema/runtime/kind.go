@@ -19,6 +19,7 @@ const (
 	KindBytes    Kind = "bytes"
 	KindBigInt   Kind = "bigint"
 	KindFunction Kind = "function"
+	KindProxy    Kind = "proxy"
 )
 
 // Spec describes one Kind for validation and declaration rendering.

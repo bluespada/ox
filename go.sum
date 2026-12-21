@@ -44,6 +44,8 @@ github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPn
 github.com/bahlo/generic-list-go v0.2.0/go.mod h1:2KvAjgMlE5NNynlg/5iLrrCCZ2+5xWbdbCW3pNTGyYg=
 github.com/bluespada/qjs v0.1.5 h1:74oa5iNibv97LC/+7DPTiUB15HI9fL5bkgMXk+Fjisg=
 github.com/bluespada/qjs v0.1.5/go.mod h1:sz+MAnPMg/2aylGOaEPR08Y3bN6DPGvoAlY02tQFBiY=
+github.com/bluespada/qjs v0.1.8 h1:HRAXSpWCkdyjd+A/OTTnX9O7J1d2UJ4uLlUZUfrJwRU=
+github.com/bluespada/qjs v0.1.8/go.mod h1:sz+MAnPMg/2aylGOaEPR08Y3bN6DPGvoAlY02tQFBiY=
 github.com/buger/jsonparser v1.1.2 h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJk=
 github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx27UK13J/0=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=

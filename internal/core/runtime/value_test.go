@@ -142,6 +142,7 @@ func TestShouldRenderScalarTypeScriptWhenValueIsScalar(t *testing.T) {
 		{name: "integer", value: schemaruntime.Integer(), want: "number"},
 		{name: "string", value: schemaruntime.String(), want: "string"},
 		{name: "any", value: schemaruntime.Any(), want: "unknown"},
+		{name: "proxy", value: schemaruntime.Proxy(), want: "unknown"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

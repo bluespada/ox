@@ -39,18 +39,20 @@
 //
 // # Conversion notes
 //
-// The Go types behind these kinds are the ones qjs converts in both directions:
+// The Go types behind these kinds are the ones qjs v0.1.8 converts in both
+// directions:
 //
 //   - nil maps, slices, and pointers become JavaScript null; non-nil empty
-//     values become [] and {}.
-//   - JavaScript undefined and null both decode to Go nil or zero values, so
-//     an omitted optional value is indistinguishable from null. Optional
-//     presence is expressed by the property's Required flag, not by the value
-//     kind.
-//   - JavaScript numbers are float64. Integers stay exact only within
-//     ±2^53; larger values need the bigint kind.
-//   - json.RawMessage is not a qjs kind: a named []byte converts as a slice
-//     of byte numbers, not as embedded JSON.
-//   - ProxyValue wrappers from qjs.Context.NewProxyValue are opaque
-//     pass-through handles, not a schema kind.
+//     values become [] and {}. qjs.Undefined is the only Go sentinel that
+//     becomes JavaScript undefined, and qjs.Optional tracks whether a struct
+//     field was present.
+//   - JavaScript numbers are float64. Integers stay exact only within ±2^53;
+//     larger values need the bigint kind (or qjs's LargeIntsAsBigInt option).
+//   - json.RawMessage is parsed into the JavaScript value it contains.
+//   - qjs.Symbol, qjs.GoSet, qjs.Union, and channel wrappers map to their
+//     JavaScript counterparts.
+//   - unsafe.Pointer is rejected by direct conversion; pass it as a
+//     [ProxyValue] so it crosses through qjs.Context.NewProxyValue as an
+//     opaque pass-through handle. Proxy wrappers expose only proxyId and
+//     toString to JavaScript.
 package runtime
