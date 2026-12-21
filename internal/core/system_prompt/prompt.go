@@ -74,6 +74,7 @@ func CodemodeTool() Tool {
 		Description: runtime.CodemodeDescription,
 		Guidelines: []string{
 			"Use timeoutMs to bound code that may run long.",
+			"Tool functions are async and return promises; await every call.",
 			"The last expression is the result: strings verbatim, other values JSON.",
 		},
 	}

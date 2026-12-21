@@ -6,11 +6,13 @@ import (
 	goruntime "runtime"
 	"time"
 
+	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/core/runtime"
 	"github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/core/system_prompt"
 )
 
-func (a *App) buildSystemPrompt(selected *selection) (string, error) {
+func (a *App) buildSystemPrompt(selected *selection, skillRegistry *skills.Registry) (string, error) {
 	global, err := system_prompt.LoadGlobalInstructions(a.home)
 	if err != nil {
 		return "", err
@@ -19,14 +21,13 @@ func (a *App) buildSystemPrompt(selected *selection) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var list []skills.Skill
-	if !a.opts.NoSkills {
-		registry := skills.New()
-		registry.Load(skills.Dirs(a.home, a.cwd)...)
-		list = registry.Invocable()
+	var skillList []skills.Skill
+	if skillRegistry != nil {
+		skillList = skillRegistry.Invocable()
 	}
 	return system_prompt.Build(&system_prompt.Input{
-		Tools: []system_prompt.Tool{system_prompt.CodemodeTool()},
+		Tools:     []system_prompt.Tool{system_prompt.CodemodeTool()},
+		Functions: functionCalls(),
 		Environment: system_prompt.Environment{
 			CWD:      a.cwd,
 			OS:       goruntime.GOOS + " (" + goruntime.GOARCH + ")",
@@ -39,20 +40,50 @@ func (a *App) buildSystemPrompt(selected *selection) (string, error) {
 		},
 		GlobalContext:  global,
 		ProjectContext: project,
-		Skills:         list,
+		Skills:         skillList,
 	}), nil
 }
 
-func (a *App) shellName() string {
+// functionCalls renders the built-in tool discovery entry for the system
+// prompt. Other tools are discovered through tools_search instead of being
+// listed, so adding many tools does not grow the prompt.
+func functionCalls() []system_prompt.FunctionCall {
+	definition := runtime.ToolsSearchDefinition()
+	return []system_prompt.FunctionCall{{
+		Name:        definition.Name,
+		Call:        runtime.ToolSignature(definition),
+		Description: definition.Description,
+	}}
+}
+
+// skillRegistry loads the skill registry unless skills are disabled.
+func (a *App) skillRegistry() *skills.Registry {
+	registry := skills.New()
+	if a.opts.NoSkills {
+		return registry
+	}
+	registry.Load(skills.Dirs(a.home, a.cwd)...)
+	return registry
+}
+
+// shellPath returns the configured shell, else $SHELL, else the platform
+// default.
+func (a *App) shellPath() string {
+	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings != nil && snapshot.Settings.DefaultShell != "" {
+		return snapshot.Settings.DefaultShell
+	}
 	lookup := a.lookupEnv
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	value, _ := lookup("SHELL")
-	if value == "" {
-		return "sh"
+	if value, _ := lookup("SHELL"); value != "" {
+		return value
 	}
-	return filepath.Base(value)
+	return config.DefaultShell()
+}
+
+func (a *App) shellName() string {
+	return filepath.Base(a.shellPath())
 }
 
 func (a *App) now() time.Time {

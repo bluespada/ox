@@ -5,9 +5,16 @@ import (
 
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/runtime"
+	coreskills "github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/sessions"
 	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/tools"
+	"github.com/bluespada/ox/internal/tools/edit"
+	"github.com/bluespada/ox/internal/tools/read"
+	"github.com/bluespada/ox/internal/tools/shell"
+	skilltools "github.com/bluespada/ox/internal/tools/skills"
+	"github.com/bluespada/ox/internal/tools/write"
 )
 
 func (a *App) runTurn(ctx context.Context, text string) error {
@@ -19,7 +26,9 @@ func (a *App) runTurn(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
-	system, err := a.buildSystemPrompt(&selected)
+	skillRegistry := a.skillRegistry()
+	list := a.buildTools(skillRegistry)
+	system, err := a.buildSystemPrompt(&selected, skillRegistry)
 	if err != nil {
 		return err
 	}
@@ -86,7 +95,7 @@ func (a *App) runTurn(ctx context.Context, text string) error {
 		_, err := a.store.AppendMessage(&step.Message, meta)
 		return err
 	}
-	steps, err := a.buildAgent(onStep).Run(ctx, streamFn, request, onEvent)
+	steps, err := a.buildAgent(onStep, list).Run(ctx, streamFn, request, onEvent)
 	if err != nil {
 		if printed {
 			_ = a.term.WriteLine("")
@@ -104,12 +113,24 @@ func (a *App) runTurn(ctx context.Context, text string) error {
 	return nil
 }
 
-func (a *App) buildAgent(onStep func(agent.Step) error) *agent.Agent {
+func (a *App) buildAgent(onStep func(agent.Step) error, list []tools.Tool) *agent.Agent {
 	options := a.runtimeOptions()
 	return agent.New(agent.Options{
-		Tools:  []agent.Tool{runtime.NewCodemodeTool(&options, a.out)},
+		Tools:  []agent.Tool{runtime.NewCodemodeTool(&options, a.out, list...)},
 		OnStep: onStep,
 	})
+}
+
+// buildTools returns the tools bound as codemode opcodes for one turn.
+func (a *App) buildTools(skillRegistry *coreskills.Registry) []tools.Tool {
+	shellPath := a.shellPath()
+	var list []tools.Tool
+	list = append(list, shell.New(a.cwd, shellPath)...)
+	list = append(list, read.New(a.cwd)...)
+	list = append(list, write.New(a.cwd)...)
+	list = append(list, edit.New(a.cwd)...)
+	list = append(list, skilltools.New(skillRegistry)...)
+	return list
 }
 
 // runtimeOptions applies runtime settings over sandboxed defaults.
@@ -118,6 +139,7 @@ func (a *App) runtimeOptions() runtime.Options {
 	opts.CWD = a.cwd
 	opts.Stdout = a.out
 	opts.Stderr = a.errOut
+	opts.Bus = a.bus
 	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings != nil && snapshot.Settings.Runtime != nil {
 		settings := snapshot.Settings.Runtime
 		if settings.MemoryLimit > 0 {
