@@ -5,8 +5,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/bluespada/ox/internal/util/bm25"
 )
 
 const (
@@ -28,6 +31,7 @@ type Skill struct {
 // Registry holds discovered skills keyed by name.
 type Registry struct {
 	byName map[string]Skill
+	index  *bm25.Index
 }
 
 // New returns an empty registry.
@@ -41,6 +45,7 @@ func (r *Registry) Load(dirs ...string) {
 	if r.byName == nil {
 		r.byName = map[string]Skill{}
 	}
+	r.index = nil
 	for _, dir := range dirs {
 		matches, err := filepath.Glob(filepath.Join(dir, "*", skillFileName))
 		if err != nil {
@@ -133,7 +138,7 @@ func (r *Registry) List() []Skill {
 	for _, skill := range r.byName {
 		out = append(out, skill)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	slices.SortFunc(out, func(a, b Skill) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
@@ -150,6 +155,64 @@ func (r *Registry) Invocable() []Skill {
 		return nil
 	}
 	return out
+}
+
+// Search returns skills matching query ordered by BM25 relevance, capped at
+// limit. The name and description are indexed; an empty query or non-positive
+// limit returns nil.
+func (r *Registry) Search(query string, limit int) []Skill {
+	if r == nil || limit <= 0 || len(r.byName) == 0 {
+		return nil
+	}
+	if r.index == nil {
+		r.rebuildIndex()
+	}
+	if r.index == nil {
+		return nil
+	}
+	results := r.index.Search(query, limit)
+	if len(results) == 0 {
+		return nil
+	}
+	out := make([]Skill, 0, len(results))
+	for _, result := range results {
+		if skill, ok := r.byName[result.ID]; ok {
+			out = append(out, skill)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (r *Registry) rebuildIndex() {
+	list := r.List()
+	total := 0
+	for i := range list {
+		total += len(list[i].Name) + 1 + len(list[i].Description)
+	}
+	var text strings.Builder
+	text.Grow(total)
+	for i := range list {
+		text.WriteString(list[i].Name)
+		text.WriteByte(' ')
+		text.WriteString(list[i].Description)
+	}
+	all := text.String()
+	docs := make([]bm25.Document, len(list))
+	offset := 0
+	for i := range list {
+		start := offset
+		offset += len(list[i].Name) + 1 + len(list[i].Description)
+		docs[i] = bm25.Document{ID: list[i].Name, Text: all[start:offset]}
+	}
+	idx, err := bm25.New(docs, bm25.DefaultOptions())
+	if err != nil {
+		r.index = nil
+		return
+	}
+	r.index = idx
 }
 
 // Lookup returns one skill by name.

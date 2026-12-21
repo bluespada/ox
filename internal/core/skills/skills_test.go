@@ -209,3 +209,128 @@ func TestShouldDeduplicateDirsWhenCWDIsProjectRoot(t *testing.T) {
 		}
 	}
 }
+
+func skillNames(skills []Skill) []string {
+	names := make([]string, len(skills))
+	for i := range skills {
+		names[i] = skills[i].Name
+	}
+	return names
+}
+
+func TestShouldSearchSkillsByBm25RelevanceWhenQueryProvided(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "cooking", "---\nname: cooking\ndescription: Bake bread\n---\n")
+	writeSkill(t, dir, "deploy", "---\nname: deploy\ndescription: Deploy services to kubernetes clusters\n---\n")
+	writeSkill(t, dir, "kubernetes", "---\nname: kubernetes\ndescription: Kubernetes helper\n---\n")
+	registry := New()
+	registry.Load(dir)
+
+	got := registry.Search("kubernetes", 10)
+	want := []string{"kubernetes", "deploy"}
+	if names := skillNames(got); !equalStrings(names, want) {
+		t.Fatalf("Search() = %#v, want names %#v", names, want)
+	}
+}
+
+func TestShouldSearchSkillsByDescriptionWhenQueryMatchesDescription(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "cooking", "---\nname: cooking\ndescription: Bake bread\n---\n")
+	writeSkill(t, dir, "deploy", "---\nname: deploy\ndescription: Deploy services\n---\n")
+	registry := New()
+	registry.Load(dir)
+
+	got := registry.Search("bread", 10)
+	if names := skillNames(got); !equalStrings(names, []string{"cooking"}) {
+		t.Fatalf("Search() = %#v, want cooking", names)
+	}
+}
+
+func TestShouldLimitSkillSearchResultsWhenLimitSet(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "deploy", "---\nname: deploy\ndescription: Deploy services to kubernetes clusters\n---\n")
+	writeSkill(t, dir, "kubernetes", "---\nname: kubernetes\ndescription: Kubernetes helper\n---\n")
+	registry := New()
+	registry.Load(dir)
+
+	got := registry.Search("kubernetes", 1)
+	if names := skillNames(got); !equalStrings(names, []string{"kubernetes"}) {
+		t.Fatalf("Search(limit=1) = %#v, want kubernetes", names)
+	}
+}
+
+func TestShouldReturnNilWhenSkillSearchHasNoMatchesOrLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "deploy", "---\nname: deploy\ndescription: Deploy services\n---\n")
+	registry := New()
+	registry.Load(dir)
+
+	if got := registry.Search("missing", 10); got != nil {
+		t.Fatalf("Search(unknown) = %#v, want nil", got)
+	}
+	if got := registry.Search("", 10); got != nil {
+		t.Fatalf("Search(empty) = %#v, want nil", got)
+	}
+	if got := registry.Search("deploy", 0); got != nil {
+		t.Fatalf("Search(limit=0) = %#v, want nil", got)
+	}
+	if got := registry.Search("deploy", -1); got != nil {
+		t.Fatalf("Search(limit=-1) = %#v, want nil", got)
+	}
+}
+
+func TestShouldReturnNilWhenSkillSearchOnEmptyOrNilRegistry(t *testing.T) {
+	empty := New()
+	if got := empty.Search("deploy", 10); got != nil {
+		t.Fatalf("empty.Search() = %#v, want nil", got)
+	}
+	var nilRegistry *Registry
+	if got := nilRegistry.Search("deploy", 10); got != nil {
+		t.Fatalf("nil.Search() = %#v, want nil", got)
+	}
+}
+
+func TestShouldIncludeDisabledSkillsWhenSearching(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "hidden", "---\nname: hidden\ndescription: Secret deployment runbook\ndisable-model-invocation: true\n---\n")
+	registry := New()
+	registry.Load(dir)
+
+	got := registry.Search("runbook", 10)
+	if names := skillNames(got); !equalStrings(names, []string{"hidden"}) {
+		t.Fatalf("Search() = %#v, want hidden", names)
+	}
+}
+
+func TestShouldRefreshSkillSearchIndexWhenRegistryLoadReplacesSkill(t *testing.T) {
+	first := t.TempDir()
+	second := t.TempDir()
+	writeSkill(t, first, "alpha", "---\nname: alpha\ndescription: Oldword helper\n---\n")
+	secondPath := writeSkill(t, second, "alpha", "---\nname: alpha\ndescription: Newword helper\n---\n")
+	registry := New()
+	registry.Load(first)
+	if got := registry.Search("oldword", 10); len(got) != 1 || got[0].Name != "alpha" {
+		t.Fatalf("Search(oldword) before reload = %#v, want alpha", got)
+	}
+
+	registry.Load(second)
+	if got := registry.Search("oldword", 10); got != nil {
+		t.Fatalf("Search(oldword) after reload = %#v, want nil", got)
+	}
+	got := registry.Search("newword", 10)
+	if len(got) != 1 || got[0].Path != secondPath {
+		t.Fatalf("Search(newword) after reload = %#v, want alpha at %q", got, secondPath)
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
