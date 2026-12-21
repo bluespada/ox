@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"reflect"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,24 +34,43 @@ func TestShouldDescribeCodemodeToolWhenDefinitionRequested(t *testing.T) {
 	if got.Name != "codemode" {
 		t.Errorf("Name = %q, want codemode", got.Name)
 	}
-	if got.Description != "Execute JavaScript and return the completion value." {
-		t.Errorf("Description = %q, want Execute JavaScript and return the completion value.", got.Description)
+	description := strings.ToLower(got.Description)
+	if !strings.Contains(description, "quickjs") || !strings.Contains(description, "vm") {
+		t.Errorf("Description = %q, want QuickJS VM mentioned", got.Description)
 	}
-	var parameters any
+	var parameters struct {
+		Type       string `json:"type"`
+		Properties map[string]struct {
+			Type        string `json:"type"`
+			Description string `json:"description"`
+			Minimum     *int   `json:"minimum"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
 	if err := json.Unmarshal(got.Parameters, &parameters); err != nil {
 		t.Fatalf("Parameters unmarshal error: %v", err)
 	}
-	want := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"code":      map[string]any{"type": "string", "description": "JavaScript source to execute."},
-			"status":    map[string]any{"type": "string", "description": "Short status describing what the code does."},
-			"timeoutMs": map[string]any{"type": "integer", "description": "Optional execution timeout in milliseconds."},
-		},
-		"required": []any{"code", "status"},
+	if parameters.Type != "object" || len(parameters.Properties) != 3 {
+		t.Fatalf("Parameters = %+v, want object with 3 properties", parameters)
 	}
-	if !reflect.DeepEqual(parameters, want) {
-		t.Errorf("Parameters = %#v, want %#v", parameters, want)
+	if len(parameters.Required) != 2 || parameters.Required[0] != "code" || parameters.Required[1] != "status" {
+		t.Errorf("Required = %v, want [code status]", parameters.Required)
+	}
+	if got := parameters.Properties["code"].Type; got != "string" {
+		t.Errorf("code type = %q, want string", got)
+	}
+	if got := strings.ToLower(parameters.Properties["code"].Description); !strings.Contains(got, "quickjs") {
+		t.Errorf("code description = %q, want QuickJS mentioned", parameters.Properties["code"].Description)
+	}
+	if got := parameters.Properties["status"].Type; got != "string" {
+		t.Errorf("status type = %q, want string", got)
+	}
+	if got := parameters.Properties["timeoutMs"].Type; got != "integer" {
+		t.Errorf("timeoutMs type = %q, want integer", got)
+	}
+	minimum := parameters.Properties["timeoutMs"].Minimum
+	if minimum == nil || *minimum != 0 {
+		t.Errorf("timeoutMs minimum = %v, want 0", minimum)
 	}
 }
 
@@ -214,5 +234,25 @@ func TestShouldEvaluateCodeWhenCodemodeWriterNil(t *testing.T) {
 	}
 	if result != "1" {
 		t.Errorf("result = %q, want 1", result)
+	}
+}
+
+func TestShouldReturnRuntimeCreateErrorWhenCodemodeCacheDirIsFile(t *testing.T) {
+	dir := t.TempDir()
+	cachePath := filepath.Join(dir, "cache")
+	if err := os.WriteFile(cachePath, []byte("file"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	options := DefaultOptions()
+	options.DisableBuildCache = false
+	options.CacheDir = cachePath
+	tool := NewCodemodeTool(&options, nil)
+
+	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"1","status":"s"}`))
+	if err == nil || !strings.Contains(err.Error(), "runtime: create:") {
+		t.Fatalf("Call() error = %v, want runtime create error", err)
+	}
+	if result != "" {
+		t.Fatalf("result = %q, want empty", result)
 	}
 }

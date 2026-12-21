@@ -48,7 +48,7 @@ func TestShouldSendSystemPromptWithContextFilesAndSkillsWhenRunningTurn(t *testi
 	wantLines := []string{
 		"<system>",
 		"</system>",
-		`<tool name="codemode" call="codemode({code, status, timeoutMs})">`,
+		`<tool name="codemode" call="codemode({code, status, timeoutMs?})">`,
 		`<context cwd="` + env.cwd + `">`,
 		"provider: test",
 		"model: m",

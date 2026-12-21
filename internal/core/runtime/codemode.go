@@ -16,17 +16,17 @@ import (
 // CodemodeDescription is the model-facing codemode description.
 const (
 	CodemodeName        = "codemode"
-	CodemodeCall        = "codemode({code, status, timeoutMs})"
-	CodemodeDescription = "Execute JavaScript and return the completion value."
+	CodemodeCall        = "codemode({code, status, timeoutMs?})"
+	CodemodeDescription = "Execute JavaScript in an isolated QuickJS VM and return the script's completion value. Strings return verbatim, other values as JSON, and undefined or null return empty. Each call starts a new VM, so variables do not persist between calls."
 )
 
 // codemodeParameters is the JSON Schema advertised for codemode arguments.
 const codemodeParameters = `{
   "type": "object",
   "properties": {
-    "code": {"type": "string", "description": "JavaScript source to execute."},
+    "code": {"type": "string", "description": "JavaScript source evaluated as a global script in the QuickJS VM."},
     "status": {"type": "string", "description": "Short status describing what the code does."},
-    "timeoutMs": {"type": "integer", "description": "Optional execution timeout in milliseconds."}
+    "timeoutMs": {"type": "integer", "minimum": 0, "description": "Optional timeout in milliseconds. Omit to use the configured limit."}
   },
   "required": ["code", "status"]
 }`
