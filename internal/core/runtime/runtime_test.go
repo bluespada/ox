@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -94,8 +96,8 @@ func TestShouldReturnEvalErrorWhenScriptThrows(t *testing.T) {
 	rt := testRuntime(t, DefaultOptions)
 
 	_, err := rt.Eval("throw.js", `throw new Error("boom")`)
-	if err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("Eval() error = %v, want error containing boom", err)
+	if err == nil || !strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "throw.js") {
+		t.Fatalf("Eval() error = %v, want error with file and boom", err)
 	}
 }
 
@@ -152,4 +154,47 @@ func TestShouldReturnClosedErrorWhenEvaluatingClosedRuntime(t *testing.T) {
 func TestShouldAllowClosingNilRuntime(t *testing.T) {
 	var rt *Runtime
 	rt.Close()
+}
+
+func TestShouldReturnClosedErrorWhenEvaluatingNilRuntime(t *testing.T) {
+	var rt *Runtime
+
+	got, err := rt.Eval("test.js", `1`)
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("Eval() error = %v, want ErrClosed", err)
+	}
+	if got != "" {
+		t.Fatalf("Eval() = %q, want empty", got)
+	}
+}
+
+func TestShouldReturnEncodeErrorWhenResultCannotBeJSONStringified(t *testing.T) {
+	rt := testRuntime(t, DefaultOptions)
+
+	got, err := rt.Eval("cycle.js", `(() => { const a = {}; a.self = a; return a })()`)
+	if err == nil || !strings.Contains(err.Error(), "encode result of cycle.js") {
+		t.Fatalf("Eval() error = %v, want encode result of cycle.js", err)
+	}
+	if got != "" {
+		t.Fatalf("Eval() = %q, want empty", got)
+	}
+}
+
+func TestShouldReturnCreateErrorWhenCacheDirIsFile(t *testing.T) {
+	dir := t.TempDir()
+	cachePath := filepath.Join(dir, "cache")
+	if err := os.WriteFile(cachePath, []byte("file"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	options := DefaultOptions()
+	options.DisableBuildCache = false
+	options.CacheDir = cachePath
+
+	rt, err := New(&options)
+	if err == nil || !strings.Contains(err.Error(), "runtime: create:") {
+		t.Fatalf("New() error = %v, want runtime create error", err)
+	}
+	if rt != nil {
+		t.Fatalf("New() runtime = %v, want nil", rt)
+	}
 }

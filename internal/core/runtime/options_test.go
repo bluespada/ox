@@ -68,6 +68,15 @@ func TestShouldFillZeroLimitsWhenApplyingDefaults(t *testing.T) {
 	}
 }
 
+func TestShouldNotMutateReceiverWhenApplyingDefaults(t *testing.T) {
+	options := Options{}
+
+	_ = options.withDefaults()
+	if options.MemoryLimit != 0 || options.MaxStackSize != 0 || options.MaxExecutionTime != 0 {
+		t.Fatalf("receiver after defaults = %+v, want unchanged zero limits", options)
+	}
+}
+
 func TestShouldKeepExplicitLimitsWhenApplyingDefaults(t *testing.T) {
 	options := Options{MemoryLimit: 10, MaxStackSize: 20, MaxExecutionTime: 30, DisableFS: true}
 
