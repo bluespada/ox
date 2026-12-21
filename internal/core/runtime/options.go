@@ -5,6 +5,8 @@ import (
 	"io"
 
 	"github.com/bluespada/qjs"
+
+	"github.com/bluespada/ox/internal/core/bus"
 )
 
 // Default runtime limits.
@@ -29,6 +31,15 @@ type Options struct {
 	CWD                string
 	DisableFS          bool
 	DisableClock       bool
+	// MaxOutputChars bounds each tool result returned to the model. Zero uses
+	// DefaultMaxOutputChars.
+	MaxOutputChars int
+	// Bus receives tool lifecycle events and cancellation signals. Nil
+	// disables bus integration.
+	Bus *bus.Bus
+	// Middleware observes tool calls around execution. Nil uses no custom
+	// middleware; bus event hooks are still added when Bus is set.
+	Middleware *ToolMiddleware
 }
 
 // DefaultOptions returns bounded sandboxed runtime defaults.
@@ -53,6 +64,9 @@ func (o *Options) withDefaults() Options {
 	}
 	if opts.MaxExecutionTime == 0 {
 		opts.MaxExecutionTime = DefaultMaxExecutionTime
+	}
+	if opts.MaxOutputChars == 0 {
+		opts.MaxOutputChars = DefaultMaxOutputChars
 	}
 	return opts
 }
