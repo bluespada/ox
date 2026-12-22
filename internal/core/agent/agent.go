@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/bluespada/ox/internal/core/runtime"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/transport"
 )
+
+// ErrCanceled reports a turn stopped by Agent.Cancel.
+var ErrCanceled = errors.New("agent: canceled")
 
 // StreamFunc opens a provider stream for one request.
 type StreamFunc func(ctx context.Context, req *transport.Request) (transport.Stream, error)
@@ -31,6 +35,13 @@ type Agent struct {
 	tools          []Tool
 	onStep         func(Step) error
 	maxOutputChars int
+	steering       *Queue
+	followUp       *Queue
+	onDelivered    func(mode, text string)
+
+	mu       sync.Mutex
+	turnStop context.CancelFunc
+	canceled bool
 }
 
 // New builds an Agent with the given options.
@@ -43,26 +54,73 @@ func New(opts Options) *Agent {
 		tools:          append([]Tool(nil), opts.Tools...),
 		onStep:         opts.OnStep,
 		maxOutputChars: maxOutputChars,
+		steering:       opts.Steering,
+		followUp:       opts.FollowUp,
+		onDelivered:    opts.OnDelivered,
+	}
+}
+
+// Cancel stops the running turn: the current stream and any later request
+// end, and Run returns ErrCanceled.
+func (a *Agent) Cancel() {
+	a.mu.Lock()
+	a.canceled = true
+	turnStop := a.turnStop
+	a.mu.Unlock()
+	if turnStop != nil {
+		turnStop()
 	}
 }
 
 // Run requests completions for base and runs requested tools until the model
 // replies without tool calls. base carries model, system, effort, and the
 // transcript including the user input; Run replaces Tools and appends each
-// assistant and tool message. It returns the completed steps after the user
-// input, and no steps when the turn fails so the session stays unchanged.
+// assistant and tool message.
+//
+// The loop follows pi's delivery boundaries. Steering messages drain before
+// every provider request, so a steer queued while a reply streams or a tool
+// runs enters the transcript after that step's assistant message and tool
+// results, before the next request. A reply is never cut short by steering.
+// Follow-up messages drain only when the loop would otherwise stop: with no
+// tool calls left and no steering queued.
+//
+// Run returns the completed steps after the user input, and no steps when the
+// turn fails so the session stays unchanged.
 func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Request, onEvent EventFunc) ([]Step, error) {
 	request := *base
 	request.Tools = a.toolDefinitions()
 	messages := append([]transport.Message(nil), base.Messages...)
 	var steps []Step
+	pending := a.drainSteering()
+
+	turnCtx, turnStop := context.WithCancel(ctx)
+	a.mu.Lock()
+	a.turnStop = turnStop
+	a.canceled = false
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.turnStop = nil
+		a.mu.Unlock()
+		turnStop()
+	}()
+
 	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if err := turnCtx.Err(); err != nil {
+			return nil, a.turnError(ctx, err)
+		}
+		if len(pending) > 0 {
+			messages = append(messages, pending...)
 		}
 		request.Messages = limitToolMessages(messages, a.maxOutputChars)
-		response, err := complete(ctx, stream, &request, onEvent)
+		response, err := complete(turnCtx, stream, &request, onEvent)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if a.wasCanceled() {
+				return nil, ErrCanceled
+			}
 			return nil, err
 		}
 		model := response.Model
@@ -91,9 +149,6 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 			}
 		}
 		messages = append(messages, assistant)
-		if len(response.ToolCalls) == 0 {
-			return steps, nil
-		}
 		for i := range response.ToolCalls {
 			call := response.ToolCalls[i]
 			if onEvent != nil {
@@ -101,13 +156,13 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 					return nil, err
 				}
 			}
-			message, err := a.callTool(ctx, call)
+			message, err := a.callTool(turnCtx, call)
 			end := transport.Event{Type: events.EventToolCallEnd, ToolCall: &call, Result: message.Text}
 			if message.IsError {
 				end.Result = ""
 				end.Error = message.Text
 			}
-			if err != nil && canceled(ctx, err) {
+			if err != nil && canceled(turnCtx, err) {
 				end.Type = events.EventToolCallCanceled
 			}
 			if onEvent != nil {
@@ -124,7 +179,62 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 			}
 			messages = append(messages, message)
 		}
+		pending = a.drainSteering()
+		if len(pending) > 0 || len(response.ToolCalls) > 0 {
+			continue
+		}
+		followUp := a.drainFollowUp()
+		if len(followUp) == 0 {
+			return steps, nil
+		}
+		pending = followUp
 	}
+}
+
+func (a *Agent) wasCanceled() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.canceled
+}
+
+func (a *Agent) turnError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if a.wasCanceled() {
+		return ErrCanceled
+	}
+	return err
+}
+
+// drainSteering removes the steering due now and returns them as user messages.
+func (a *Agent) drainSteering() []transport.Message {
+	if a.steering == nil {
+		return nil
+	}
+	return a.delivered("steer", a.steering.Drain())
+}
+
+// drainFollowUp removes the follow-up due now and returns them as user messages.
+func (a *Agent) drainFollowUp() []transport.Message {
+	if a.followUp == nil {
+		return nil
+	}
+	return a.delivered("followup", a.followUp.Drain())
+}
+
+func (a *Agent) delivered(mode string, texts []string) []transport.Message {
+	if len(texts) == 0 {
+		return nil
+	}
+	out := make([]transport.Message, 0, len(texts))
+	for _, text := range texts {
+		out = append(out, transport.Message{Role: transport.RoleUser, Text: text})
+		if a.onDelivered != nil {
+			a.onDelivered(mode, text)
+		}
+	}
+	return out
 }
 
 func (a *Agent) toolDefinitions() []transport.Tool {

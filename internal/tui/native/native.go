@@ -2,13 +2,15 @@
 package native
 
 import (
+	"github.com/bluespada/ranch"
+
 	"github.com/bluespada/ox/internal/tui/features/composer"
 	"github.com/bluespada/ox/internal/tui/features/footer"
 	"github.com/bluespada/ox/internal/tui/features/loading"
+	"github.com/bluespada/ox/internal/tui/features/queue"
 	"github.com/bluespada/ox/internal/tui/features/transcript"
 	"github.com/bluespada/ox/internal/tui/features/widget"
 	"github.com/bluespada/ox/internal/tui/registry"
-	"github.com/bluespada/ranch"
 )
 
 // Register adds the built-in components to their shell slots.
@@ -18,7 +20,7 @@ func Register(r *registry.Registry) error {
 			Name: "transcript",
 			Slot: registry.SlotTranscript,
 			Build: func(deps registry.Deps) ranch.Component {
-				return &transcript.Component{Store: deps.Store}
+				return &transcript.Component{Store: deps.Store, Chrome: deps.Chrome}
 			},
 		},
 		{
@@ -39,7 +41,15 @@ func Register(r *registry.Registry) error {
 			Name: "composer",
 			Slot: registry.SlotComposer,
 			Build: func(deps registry.Deps) ranch.Component {
-				return &composer.Component{Store: deps.Store, OnSubmit: deps.Submit, OnQuit: deps.Quit}
+				return &composer.Component{Store: deps.Store, OnSubmit: deps.Submit, OnFlush: deps.Flush, OnCancel: deps.Cancel, OnQuit: deps.Quit}
+			},
+		},
+		{
+			Name:  "queue",
+			Slot:  registry.SlotWidget,
+			Order: -1,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &queue.Component{Store: deps.Store}
 			},
 		},
 		{

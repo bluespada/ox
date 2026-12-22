@@ -8,8 +8,9 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/bluespada/ox/internal/tui/state"
 	"github.com/bluespada/ranch"
+
+	"github.com/bluespada/ox/internal/tui/state"
 )
 
 var (
@@ -44,11 +45,19 @@ func (s Slot) valid() bool {
 	return false
 }
 
-// Deps is what the shell hands a component when it builds it.
+// Deps is what the shell hands a component when it builds it. Submit receives
+// a prompt; Flush returns every queued message to restore to the draft;
+// Cancel stops the running turn.
 type Deps struct {
 	Store  *state.Store
 	Submit func(prompt string)
+	Flush  func() (string, bool)
+	Cancel func()
 	Quit   func()
+	// Chrome reports the rows the shell draws outside the transcript on the
+	// current frame, so a component bounding a viewport subtracts the real
+	// height instead of a fixed estimate. It is nil outside the shell.
+	Chrome func() int
 }
 
 // Entry is one registered native component. Build runs once, before the first

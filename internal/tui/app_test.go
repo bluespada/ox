@@ -5,10 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluespada/ox/internal/tui/registry"
-	"github.com/bluespada/ox/internal/tui/state"
 	"github.com/bluespada/ranch"
 	"github.com/bluespada/ranch/pkg/rentest"
+
+	"github.com/bluespada/ox/internal/tui/registry"
+	"github.com/bluespada/ox/internal/tui/state"
 )
 
 func newTestApp(t *testing.T, opts Options) *App {
@@ -50,11 +51,12 @@ func TestAppSubmitsPromptOnEnter(t *testing.T) {
 	}
 }
 
-func TestAppIgnoresSubmitWhileBusy(t *testing.T) {
+func TestAppForwardsEveryEnterSubmitWhileBusy(t *testing.T) {
 	app := newTestApp(t, Options{})
 	store := app.Store
 	prompts := make(chan string, 2)
 	app.OnSubmit = func(prompt string) {
+		state.Submit(store, prompt)
 		prompts <- prompt
 	}
 	h := renderScreen(t, app, 60, 12)
@@ -62,7 +64,7 @@ func TestAppIgnoresSubmitWhileBusy(t *testing.T) {
 	h.Type("first")
 	h.Key(ranch.KeyEnter)
 	if got := <-prompts; got != "first" {
-		t.Fatalf("first prompt = %q, want first", got)
+		t.Fatalf("first submit = %q, want first", got)
 	}
 	if !h.WaitText("Working...") {
 		t.Fatalf("screen = %q, want the loading indicator", h.Text())
@@ -70,15 +72,28 @@ func TestAppIgnoresSubmitWhileBusy(t *testing.T) {
 
 	h.Type("second")
 	h.Key(ranch.KeyEnter)
-	select {
-	case got := <-prompts:
-		t.Fatalf("submitted %q while busy", got)
-	default:
-	}
-	if count := strings.Count(store.Get().Draft, "second"); count != 1 {
-		t.Fatalf("draft = %q, want the typed text still in the composer", store.Get().Draft)
+	if got := <-prompts; got != "second" {
+		t.Fatalf("second submit = %q, want second while busy", got)
 	}
 	state.FinishTurn(store, "")
+}
+
+func TestQueueWidgetRendersWhenNonEmptyAndHidesWhenEmpty(t *testing.T) {
+	app := newTestApp(t, Options{})
+	store := app.Store
+	h := renderScreen(t, app, 60, 16)
+
+	if strings.Contains(h.Text(), "⏎") {
+		t.Fatalf("screen = %q, want no queue rows while the queue is empty", h.Text())
+	}
+	state.Enqueue(store, "queued text", "steer")
+	if !h.WaitText("queued text") || !strings.Contains(h.Text(), "⏎ queued text") {
+		t.Fatalf("screen = %q, want the queued row with its steer tag", h.Text())
+	}
+	state.ClearQueue(store)
+	if !h.WaitFor(func() bool { return !strings.Contains(h.Text(), "queued text") }) {
+		t.Fatalf("screen = %q, want the queue row removed after clear", h.Text())
+	}
 }
 
 func TestTranscriptRendersStreamedReply(t *testing.T) {
@@ -206,13 +221,18 @@ func TestCtrlCClearsDraftThenQuitsWhenIdle(t *testing.T) {
 	}
 }
 
-func TestCtrlCIgnoresBusyComposer(t *testing.T) {
+func TestCtrlCClearsDraftThenCancelsBusyTurn(t *testing.T) {
 	app := newTestApp(t, Options{})
 	store := app.Store
 	quits := 0
+	cancels := 0
 	app.quit = func() { quits++ }
+	app.OnCancel = func() { cancels++ }
 	prompts := make(chan string, 1)
-	app.OnSubmit = func(prompt string) { prompts <- prompt }
+	app.OnSubmit = func(prompt string) {
+		state.Submit(store, prompt)
+		prompts <- prompt
+	}
 	h := renderScreen(t, app, 60, 12)
 
 	h.Type("hello")
@@ -228,6 +248,9 @@ func TestCtrlCIgnoresBusyComposer(t *testing.T) {
 		t.Fatalf("draft = %q, want cleared while busy", got)
 	}
 	h.Press(ranch.Key{Code: ranch.KeyC, Mods: ranch.ModCtrl})
+	if cancels != 1 {
+		t.Fatalf("cancels = %d, want one after ctrl+c on an empty, busy composer", cancels)
+	}
 	if quits != 0 {
 		t.Fatalf("quits = %d, want none while a turn was busy", quits)
 	}

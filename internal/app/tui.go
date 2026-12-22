@@ -7,13 +7,14 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/bluespada/ranch"
+	uikit "github.com/bluespada/ranch-ui-kit"
+
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/tui"
 	"github.com/bluespada/ox/internal/tui/state"
 	tuitheme "github.com/bluespada/ox/internal/tui/theme"
-	"github.com/bluespada/ranch"
-	uikit "github.com/bluespada/ranch-ui-kit"
 )
 
 // isScreenTerminal reports whether both streams are terminals, so the ranch
@@ -78,13 +79,10 @@ func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error 
 	if err != nil {
 		return err
 	}
-	screen.OnSubmit = func(prompt string) {
-		ranch.Go(func() {
-			// The screen listens on the bus; the output only owns the tool
-			// runtime's raw writer, which the structured rows make redundant.
-			_ = a.runTurnTo(ctx, prompt, discardTurnOutput{})
-		})
-	}
+	controls := newTurnController(ctx, a, screen.Store)
+	screen.OnSubmit = controls.submit
+	screen.OnFlush = controls.flush
+	screen.OnCancel = controls.cancel
 	// Inline drawing delegates scrolling to the terminal scrollback. Mouse
 	// reporting must be off there, or wheel events are captured by the app and
 	// the terminal never scrolls its own buffer.

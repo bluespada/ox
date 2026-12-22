@@ -28,4 +28,9 @@ const (
 	EventToolCall             = "app.tool_call"
 	EventDone                 = "app.done"
 	EventError                = "app.error"
+	EventInputSubmit          = "app.input_submit"
+	EventQueueEnqueued        = "app.queue_enqueued"
+	EventQueueDelivered       = "app.queue_delivered"
+	EventQueueDropped         = "app.queue_dropped"
+	EventQueueCleared         = "app.queue_cleared"
 )

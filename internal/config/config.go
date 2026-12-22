@@ -19,6 +19,7 @@ type Settings struct {
 	DefaultShell   string   `json:"defaultShell,omitempty"`
 	FullScreenMode bool     `json:"fullScreenMode,omitempty"`
 	Runtime        *Runtime `json:"runtime,omitempty"`
+	Queue          *Queue   `json:"queue,omitempty"`
 }
 
 func (s Settings) validate() error {
@@ -31,7 +32,10 @@ func (s Settings) validate() error {
 	if s.DefaultShell != "" && !filepath.IsAbs(s.DefaultShell) {
 		return fmt.Errorf("%w: defaultShell %q must be an absolute path", ErrInvalidSettings, s.DefaultShell)
 	}
-	return s.Runtime.validate()
+	if err := s.Runtime.validate(); err != nil {
+		return err
+	}
+	return s.Queue.validate()
 }
 
 // DecodeSettings parses a JSONC settings object.

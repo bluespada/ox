@@ -3,8 +3,9 @@
 package widget
 
 import (
-	"github.com/bluespada/ox/internal/tui/state"
 	"github.com/bluespada/ranch"
+
+	"github.com/bluespada/ox/internal/tui/state"
 )
 
 // Component renders the widget slot. It is empty until widgets are designed.

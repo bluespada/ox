@@ -1,13 +1,14 @@
-// Package composer renders the prompt input and owns its submit key.
+// Package composer renders the prompt input and owns its submit keys.
 package composer
 
 import (
 	"errors"
 	"strings"
 
-	"github.com/bluespada/ox/internal/tui/state"
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
+
+	"github.com/bluespada/ox/internal/tui/state"
 )
 
 const composerMaxLines = 6
@@ -17,10 +18,15 @@ const composerMaxLines = 6
 var errNotCursorKey = errors.New("composer: not a cursor key")
 
 // Component draws the rule-bordered prompt box, like the Claude Code shell.
-// OnSubmit receives the trimmed prompt once the store recorded it.
+// OnSubmit receives the trimmed prompt. The controller decides whether it
+// starts a turn or queues it as steering while a turn runs, matching pi:
+// Enter always steers during a turn, there is no separate follow-up key.
+// OnFlush moves every queued message back into the draft.
 type Component struct {
 	Store    *state.Store
 	OnSubmit func(prompt string)
+	OnFlush  func() (text string, ok bool)
+	OnCancel func()
 	OnQuit   func()
 }
 
@@ -63,17 +69,16 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 			return 0, 0, errNotCursorKey
 		}
 		if key.Code == ranch.KeyEnter && key.Mods == 0 {
-			c.Submit()
+			c.submit()
 			return x, y, nil
 		}
 		return 0, 0, errNotCursorKey
 	}
 }
 
-// OnKey implements ranch.KeyHandler. Plain Enter submits for paths that reach
-// the component handler instead of the input, and Control-C clears the draft
-// instead of quitting; it quits only when the composer is empty and no turn is
-// busy.
+// OnKey implements ranch.KeyHandler. Plain Enter submits, Ctrl+Down flushes
+// the queue into the draft, Escape cancels a busy turn, and Control-C clears
+// the draft, then cancels a busy turn, then quits.
 func (c *Component) OnKey(key ranch.Key) bool {
 	if key.Kind == ranch.KeyRelease {
 		return false
@@ -82,10 +87,23 @@ func (c *Component) OnKey(key ranch.Key) bool {
 		c.ctrlC()
 		return true
 	}
-	if key.Mods != 0 || key.Code != ranch.KeyEnter {
+	if key.Code == ranch.KeyEsc && key.Mods == 0 {
+		if c.Store.Get().Status.Busy {
+			if c.OnCancel != nil {
+				c.OnCancel()
+			}
+			return true
+		}
 		return false
 	}
-	c.Submit()
+	if key.Code == ranch.KeyDown && key.Mods == ranch.ModCtrl {
+		c.flush()
+		return true
+	}
+	if key.Code != ranch.KeyEnter || key.Mods != 0 {
+		return false
+	}
+	c.submit()
 	return true
 }
 
@@ -95,7 +113,7 @@ func isCtrlC(key ranch.Key) bool {
 	return key.Code == 0x03 || (key.Code == ranch.KeyC && key.Mods.Contains(ranch.ModCtrl))
 }
 
-// ctrlC clears a non-empty draft; otherwise it quits unless a turn is busy.
+// ctrlC clears a non-empty draft, else cancels a busy turn, else quits.
 func (c *Component) ctrlC() {
 	current := c.Store.Get()
 	if current.Draft != "" {
@@ -104,6 +122,9 @@ func (c *Component) ctrlC() {
 		return
 	}
 	if current.Status.Busy {
+		if c.OnCancel != nil {
+			c.OnCancel()
+		}
 		return
 	}
 	if c.OnQuit != nil {
@@ -111,14 +132,26 @@ func (c *Component) ctrlC() {
 	}
 }
 
-// Submit sends the current draft when it is non-empty and no turn is busy.
-func (c *Component) Submit() {
-	current := c.Store.Get()
-	prompt := strings.TrimSpace(current.Draft)
-	if prompt == "" || current.Status.Busy {
+// flush moves every queued message back into the draft.
+func (c *Component) flush() {
+	if c.OnFlush == nil {
 		return
 	}
-	state.Submit(c.Store, prompt)
+	text, ok := c.OnFlush()
+	if !ok {
+		return
+	}
+	state.SetDraft(c.Store, text)
+	state.SetCursor(c.Store, ranch.InputCursor{})
+}
+
+// submit hands the trimmed draft to OnSubmit. The controller clears the draft
+// once it accepts the message.
+func (c *Component) submit() {
+	prompt := strings.TrimSpace(c.Store.Get().Draft)
+	if prompt == "" {
+		return
+	}
 	if c.OnSubmit != nil {
 		c.OnSubmit(prompt)
 	}

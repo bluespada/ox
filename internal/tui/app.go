@@ -5,14 +5,15 @@ package tui
 import (
 	"errors"
 
+	"github.com/bluespada/ranch"
+	uikit "github.com/bluespada/ranch-ui-kit"
+	"github.com/bluespada/ranch-ui-kit/themes"
+
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/tui/native"
 	"github.com/bluespada/ox/internal/tui/registry"
 	"github.com/bluespada/ox/internal/tui/state"
 	tuitheme "github.com/bluespada/ox/internal/tui/theme"
-	"github.com/bluespada/ranch"
-	uikit "github.com/bluespada/ranch-ui-kit"
-	"github.com/bluespada/ranch-ui-kit/themes"
 )
 
 // Options configures New.
@@ -22,8 +23,13 @@ type Options struct {
 	Inline bool
 	// Status seeds the status bar.
 	Status state.Status
-	// OnSubmit receives a submitted prompt.
+	// OnSubmit receives a submitted prompt. The controller decides whether it
+	// starts a turn or queues it as steering while a turn runs.
 	OnSubmit func(prompt string)
+	// OnFlush returns every queued message to restore to the draft.
+	OnFlush func() (string, bool)
+	// OnCancel stops the running turn.
+	OnCancel func()
 	// Theme is the active theme. Nil uses the theme generated from the
 	// terminal colors.
 	Theme uikit.Theme
@@ -44,6 +50,8 @@ var ErrNoListener = errors.New("tui: listen failed")
 type App struct {
 	Store      *state.Store
 	OnSubmit   func(prompt string)
+	OnFlush    func() (string, bool)
+	OnCancel   func()
 	Components *registry.Registry
 
 	theme uikit.Theme
@@ -64,6 +72,8 @@ func New(opts Options) (*App, error) {
 	app := &App{
 		Store:      store,
 		OnSubmit:   opts.OnSubmit,
+		OnFlush:    opts.OnFlush,
+		OnCancel:   opts.OnCancel,
 		Components: registry.New(),
 		theme:      active,
 		quit:       func() { ranch.Quit() },
@@ -74,12 +84,17 @@ func New(opts Options) (*App, error) {
 	if err := native.Register(app.Components); err != nil {
 		return nil, err
 	}
-	app.shell = NewShell(store, app.Components, app.submit, func() {
-		if app.quit != nil {
-			app.quit()
-			return
-		}
-		ranch.Quit()
+	app.shell = NewShell(store, app.Components, registry.Deps{
+		Submit: app.submit,
+		Flush:  app.flush,
+		Cancel: app.cancel,
+		Quit: func() {
+			if app.quit != nil {
+				app.quit()
+				return
+			}
+			ranch.Quit()
+		},
 	})
 	if opts.Listen != nil {
 		reducer := state.NewReducer(store)
@@ -95,8 +110,22 @@ func (a *App) submit(prompt string) {
 		a.OnSubmit(prompt)
 		return
 	}
+	state.Submit(a.Store, prompt)
 	state.AssistantDelta(a.Store, "echo: "+prompt)
 	state.FinishTurn(a.Store, "")
+}
+
+func (a *App) flush() (string, bool) {
+	if a.OnFlush == nil {
+		return "", false
+	}
+	return a.OnFlush()
+}
+
+func (a *App) cancel() {
+	if a.OnCancel != nil {
+		a.OnCancel()
+	}
 }
 
 // Render implements ranch.Component.

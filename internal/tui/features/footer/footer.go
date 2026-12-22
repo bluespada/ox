@@ -2,9 +2,10 @@
 package footer
 
 import (
-	"github.com/bluespada/ox/internal/tui/state"
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
+
+	"github.com/bluespada/ox/internal/tui/state"
 )
 
 // Component draws the model, effort, and active theme.
@@ -32,7 +33,12 @@ func (c *Component) Render() ranch.Element {
 	}
 	add(themeName, colors.Muted)
 	add("·", colors.Muted)
-	add("enter send · ctrl+c clear", colors.Muted)
+	busy := ranch.Use(c.Store, func(s *state.State) bool { return s.Status.Busy })
+	if busy {
+		add("enter steer · ctrl+down flush queue · esc cancel", colors.Muted)
+	} else {
+		add("enter send · ctrl+down flush queue · ctrl+c quit", colors.Muted)
+	}
 
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},

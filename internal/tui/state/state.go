@@ -5,10 +5,12 @@ package state
 
 import (
 	"encoding/json"
+	"sync"
+
+	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
-	"github.com/bluespada/ranch"
 )
 
 // Role marks who produced a transcript entry.
@@ -46,11 +48,19 @@ type Status struct {
 	Activity string
 }
 
+// Queued is one message waiting in the steering or follow-up queue. Mode is
+// "steer" or "followup".
+type Queued struct {
+	Text string
+	Mode string
+}
+
 // State is the whole screen state. Inline is true when the shell draws inline
 // instead of on the alternate screen: the transcript then keeps its natural
 // height instead of filling the viewport.
 type State struct {
 	Entries []Entry
+	Queue   []Queued
 	Draft   string
 	Cursor  ranch.InputCursor
 	Status  Status
@@ -65,17 +75,68 @@ type Store = ranch.Store[State]
 func New(initial State) *Store { return ranch.NewStore(initial) }
 
 // Submit records prompt as a user entry, appends a pending assistant
-// placeholder, and clears the draft and busy state of the composer.
+// placeholder, clears the draft, and marks the turn busy. It is called when
+// a turn starts, not when a message is queued.
 func Submit(s *Store, prompt string) {
 	s.Update(func(st *State) {
-		st.Entries = append(st.Entries,
-			Entry{Role: RoleUser, Text: prompt},
-			Entry{Role: RoleAssistant, Pending: true},
-		)
+		recordUser(st, prompt)
 		st.Draft = ""
 		st.Cursor = ranch.InputCursor{}
-		st.Status.Busy = true
 	})
+}
+
+func recordUser(st *State, prompt string) {
+	st.Entries = append(st.Entries,
+		Entry{Role: RoleUser, Text: prompt},
+		Entry{Role: RoleAssistant, Pending: true},
+	)
+	st.Status.Busy = true
+}
+
+// Enqueue appends a message to the visible queue and clears the draft. It
+// writes a fresh slice so a reader holding the previous one keeps it intact.
+func Enqueue(s *Store, text, mode string) {
+	s.Update(func(st *State) {
+		next := make([]Queued, len(st.Queue), len(st.Queue)+1)
+		copy(next, st.Queue)
+		st.Queue = append(next, Queued{Text: text, Mode: mode})
+		st.Draft = ""
+		st.Cursor = ranch.InputCursor{}
+	})
+}
+
+// DeliverQueued removes the oldest queued message matching text and records
+// it as a user entry, so a queued message enters the transcript only when
+// the runtime delivers it.
+func DeliverQueued(s *Store, text string) bool {
+	found := false
+	s.Update(func(st *State) {
+		for i, item := range st.Queue {
+			if item.Text != text {
+				continue
+			}
+			next := make([]Queued, 0, len(st.Queue)-1)
+			next = append(next, st.Queue[:i]...)
+			next = append(next, st.Queue[i+1:]...)
+			st.Queue = next
+			found = true
+			break
+		}
+		recordUser(st, text)
+	})
+	return found
+}
+
+// Note appends a system entry, used for queue rejections and drop reasons.
+func Note(s *Store, text string) {
+	s.Update(func(st *State) {
+		st.Entries = append(st.Entries, Entry{Role: RoleSystem, Text: text})
+	})
+}
+
+// ClearQueue empties the visible queue.
+func ClearQueue(s *Store) {
+	s.Update(func(st *State) { st.Queue = nil })
 }
 
 // AssistantDelta appends streamed assistant text. The text goes to the
@@ -221,10 +282,11 @@ func SetStatus(s *Store, status Status) {
 // expected sequence number.
 type Reducer struct {
 	store *Store
-	tools []int
 
-	next uint64
-	held map[uint64]payload.TurnEvent
+	mu    sync.Mutex
+	tools []int
+	next  uint64
+	held  map[uint64]payload.TurnEvent
 }
 
 // NewReducer returns a reducer writing to s.
@@ -235,6 +297,8 @@ func NewReducer(s *Store) *Reducer {
 // Apply buffers ev until every earlier sequence number has been applied, then
 // folds the ready run into the store.
 func (r *Reducer) Apply(ev payload.TurnEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if ev.Seq == 0 {
 		r.fold(ev)
 		return
@@ -267,8 +331,6 @@ func (r *Reducer) fold(ev payload.TurnEvent) {
 		CancelTool(r.store, r.pop())
 	case events.EventTurnEnd, events.EventTurnCanceled:
 		r.tools = r.tools[:0]
-		r.held = map[uint64]payload.TurnEvent{}
-		r.next = 1
 		FinishTurn(r.store, ev.Error)
 	case events.EventDone, events.EventError:
 		// Numbered so the sequence stays contiguous; the turn end settles

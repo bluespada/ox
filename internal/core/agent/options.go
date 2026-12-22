@@ -9,4 +9,13 @@ type Options struct {
 	// MaxOutputChars bounds the text of one tool result sent to the provider.
 	// Zero uses DefaultMaxOutputChars; negative disables the limit.
 	MaxOutputChars int
+	// Steering holds messages injected before the next provider request. Nil
+	// disables steering.
+	Steering *Queue
+	// FollowUp holds messages delivered when the loop would otherwise stop.
+	// Nil disables follow-up.
+	FollowUp *Queue
+	// OnDelivered reports each queued message the loop injected, with mode
+	// "steer" or "followup".
+	OnDelivered func(mode, text string)
 }

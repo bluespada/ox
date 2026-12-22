@@ -1,9 +1,10 @@
 package tui
 
 import (
+	"github.com/bluespada/ranch"
+
 	"github.com/bluespada/ox/internal/tui/registry"
 	"github.com/bluespada/ox/internal/tui/state"
-	"github.com/bluespada/ranch"
 )
 
 // Shell lays out the components registered in registry top to bottom:
@@ -13,20 +14,24 @@ import (
 type Shell struct {
 	store      *state.Store
 	components *registry.Registry
-	submit     func(prompt string)
-	quit       func()
+	deps       registry.Deps
 	built      map[registry.Slot][]ranch.Component
+	chrome     int
 }
 
 // NewShell returns a shell over store that renders the components registered
-// in components. submit is handed to components that start turns.
-func NewShell(store *state.Store, components *registry.Registry, submit func(prompt string), quit func()) *Shell {
-	return &Shell{store: store, components: components, submit: submit, quit: quit}
+// in components. deps carries the callbacks handed to built components.
+func NewShell(store *state.Store, components *registry.Registry, deps registry.Deps) *Shell {
+	shell := &Shell{store: store, components: components}
+	deps.Store = store
+	deps.Chrome = func() int { return shell.chrome }
+	shell.deps = deps
+	return shell
 }
 
 func (s *Shell) build() map[registry.Slot][]ranch.Component {
 	if s.built == nil {
-		s.built = s.components.Build(registry.Deps{Store: s.store, Submit: s.submit, Quit: s.quit})
+		s.built = s.components.Build(s.deps)
 	}
 	return s.built
 }
@@ -38,9 +43,34 @@ func (s *Shell) Render() ranch.Element {
 	size := ranch.TerminalSize()
 	inline := ranch.Use(s.store, func(st *state.State) bool { return st.Inline })
 	built := s.build()
+
+	// Render the slots around the transcript first and measure them, so the
+	// transcript knows the rows the chrome takes on this frame.
+	chrome := 0
+	below := make(map[registry.Slot][]ranch.Element)
+	for _, slot := range registry.Slots {
+		if slot == registry.SlotTranscript {
+			continue
+		}
+		elements := renderSlot(built[slot])
+		if len(elements) == 0 {
+			continue
+		}
+		below[slot] = elements
+		for _, element := range elements {
+			chrome += element.Measure(ranch.Constraints{MaxWidth: size.Width}).Height
+		}
+	}
+	s.chrome = chrome
+
 	children := make([]ranch.Element, 0, len(registry.Slots))
 	for _, slot := range registry.Slots {
-		elements := renderSlot(built[slot])
+		var elements []ranch.Element
+		if slot == registry.SlotTranscript {
+			elements = renderSlot(built[slot])
+		} else {
+			elements = below[slot]
+		}
 		if len(elements) == 0 {
 			continue
 		}

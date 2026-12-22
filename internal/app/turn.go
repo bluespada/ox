@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sync/atomic"
 
@@ -71,11 +72,28 @@ func (o lineTurnOutput) ToolCancel(name string) error {
 	return o.term.WriteLine("tool_call_canceled: " + name)
 }
 
+// turnHooks connects a turn to the steering and follow-up queues. Nil fields
+// disable the hook.
+type turnHooks struct {
+	Steering    *agent.Queue
+	FollowUp    *agent.Queue
+	OnDelivered func(mode, text string)
+	OnAgent     func(*agent.Agent)
+	// Seq numbers the turn's events. A controller shares one across turns so
+	// the screen reducer never sees sequence numbers restart while it still
+	// buffers the previous turn's tail.
+	Seq *turnSeq
+}
+
 func (a *App) runTurn(ctx context.Context, text string) error {
 	return a.runTurnTo(ctx, text, lineTurnOutput{term: a.term, out: a.out})
 }
 
 func (a *App) runTurnTo(ctx context.Context, text string, out turnOutput) error {
+	return a.runTurnWith(ctx, text, out, turnHooks{})
+}
+
+func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hooks turnHooks) error {
 	selected, err := a.selectCurrentModel()
 	if err != nil {
 		return err
@@ -97,7 +115,10 @@ func (a *App) runTurnTo(ctx context.Context, text string, out turnOutput) error 
 			return err
 		}
 	}
-	seq := &turnSeq{}
+	seq := hooks.Seq
+	if seq == nil {
+		seq = &turnSeq{}
+	}
 	publish := func(ev payload.TurnEvent) {
 		ev.Seq = seq.next()
 		_ = a.bus.Emit(ev.Type, ev)
@@ -164,9 +185,17 @@ func (a *App) runTurnTo(ctx context.Context, text string, out turnOutput) error 
 	}
 	codemode := a.buildCodemode(list, out.Writer())
 	defer codemode.Close()
-	steps, err := a.buildAgent(onStep, codemode).Run(ctx, streamFn, request, onEvent)
+	built := a.buildAgent(onStep, codemode, hooks)
+	if hooks.OnAgent != nil {
+		hooks.OnAgent(built)
+	}
+	steps, err := built.Run(ctx, streamFn, request, onEvent)
 	if err != nil {
-		publish(payload.TurnEvent{Type: events.EventTurnEnd, Error: err.Error()})
+		if errors.Is(err, agent.ErrCanceled) {
+			publish(payload.TurnEvent{Type: events.EventTurnCanceled, Error: "canceled"})
+		} else {
+			publish(payload.TurnEvent{Type: events.EventTurnEnd, Error: err.Error()})
+		}
 		if printed {
 			_ = out.Newline()
 		}
@@ -191,10 +220,13 @@ func (a *App) buildCodemode(list []tools.Tool, out io.Writer) *runtime.CodemodeT
 	return runtime.NewCodemodeTool(&options, out, list...)
 }
 
-func (a *App) buildAgent(onStep func(agent.Step) error, codemode *runtime.CodemodeTool) *agent.Agent {
+func (a *App) buildAgent(onStep func(agent.Step) error, codemode *runtime.CodemodeTool, hooks turnHooks) *agent.Agent {
 	return agent.New(agent.Options{
-		Tools:  []agent.Tool{codemode},
-		OnStep: onStep,
+		Tools:       []agent.Tool{codemode},
+		OnStep:      onStep,
+		Steering:    hooks.Steering,
+		FollowUp:    hooks.FollowUp,
+		OnDelivered: hooks.OnDelivered,
 	})
 }
 

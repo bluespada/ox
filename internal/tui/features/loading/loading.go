@@ -2,10 +2,11 @@
 package loading
 
 import (
-	"github.com/bluespada/ox/internal/tui/state"
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/components"
+
+	"github.com/bluespada/ox/internal/tui/state"
 )
 
 // Component draws a spinner and label while a turn is running, and an empty row

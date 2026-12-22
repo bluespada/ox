@@ -11,10 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bluespada/ox/internal/tui/state"
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/components"
+
+	"github.com/bluespada/ox/internal/tui/state"
 )
 
 const (
@@ -22,9 +23,9 @@ const (
 	// streaming answer: about 130ms from arrival to settled.
 	streamSpeed  = 180
 	streamWindow = 24
-	// chromeRows is the shell height below the transcript (composer and status
-	// bar), subtracted to bound the scroll viewport.
-	chromeRows = 6
+	// fallbackChrome is the shell height below the transcript used when the
+	// shell does not report it, so a standalone render still bounds the view.
+	fallbackChrome = 6
 
 	// Tool rows keep their arguments on one short line and show at most a few
 	// result lines, so a large code call or listing does not bury the reply.
@@ -41,9 +42,12 @@ const (
 // end while an answer streams.
 type Component struct {
 	Store *state.Store
+	// Chrome reports the rows the shell draws outside the transcript on the
+	// current frame. Nil uses fallbackChrome.
+	Chrome func() int
 
-	follow  *components.Follower
 	offset  *ranch.Store[int]
+	scroll  scroller
 	streams map[int]streamTrack
 }
 
@@ -57,7 +61,7 @@ type streamTrack struct {
 func (c *Component) ensure() {
 	if c.offset == nil {
 		c.offset = ranch.NewStore(0)
-		c.follow = components.NewFollower(c.offset)
+		c.scroll = scroller{offset: c.offset, pinned: true}
 	}
 	if c.streams == nil {
 		c.streams = map[int]streamTrack{}
@@ -117,8 +121,12 @@ func (c *Component) Render() ranch.Element {
 		return content
 	}
 	contentHeight := content.Measure(ranch.Constraints{MaxWidth: size.Width}).Height
-	viewport := max(size.Height-chromeRows, 1)
-	c.follow.Follow(contentHeight, viewport)
+	chrome := fallbackChrome
+	if c.Chrome != nil {
+		chrome = c.Chrome()
+	}
+	viewport := max(size.Height-chrome, 1)
+	c.scroll.follow(contentHeight, viewport)
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
 		Children: []ranch.Element{
