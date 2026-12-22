@@ -64,13 +64,25 @@ type Request struct {
 }
 
 type Usage struct {
-	Input        int  `json:"input"`
-	Output       int  `json:"output"`
-	CacheRead    int  `json:"cacheRead"`
-	CacheWrite   int  `json:"cacheWrite"`
-	CacheWrite1h *int `json:"cacheWrite1h,omitempty"`
-	Reasoning    *int `json:"reasoning,omitempty"`
-	TotalTokens  int  `json:"totalTokens"`
+	Input        int   `json:"input"`
+	Output       int   `json:"output"`
+	CacheRead    int   `json:"cacheRead"`
+	CacheWrite   int   `json:"cacheWrite"`
+	CacheWrite1h *int  `json:"cacheWrite1h,omitempty"`
+	Reasoning    *int  `json:"reasoning,omitempty"`
+	TotalTokens  int   `json:"totalTokens"`
+	Cost         *Cost `json:"cost,omitempty"`
+}
+
+// Cost is the USD price of one response. A nil Usage.Cost means the price is
+// unknown, which is distinct from a zero cost.
+type Cost struct {
+	Input        float64 `json:"input"`
+	Output       float64 `json:"output"`
+	CacheRead    float64 `json:"cacheRead"`
+	CacheWrite   float64 `json:"cacheWrite"`
+	Total        float64 `json:"total"`
+	FromProvider bool    `json:"fromProvider,omitempty"`
 }
 
 type StopReason string

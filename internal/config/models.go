@@ -26,16 +26,36 @@ func (m Models) validate() error {
 
 // Model is one model entry under a provider id.
 type Model struct {
-	Name       string `json:"name"`
-	MaxContext int    `json:"maxContext,omitempty"`
-	MaxOutput  int    `json:"maxOutput,omitempty"`
-	Reasoning  *bool  `json:"reasoning,omitempty"`
-	FastMode   bool   `json:"fastMode,omitempty"`
+	Name       string     `json:"name"`
+	MaxContext int        `json:"maxContext,omitempty"`
+	MaxOutput  int        `json:"maxOutput,omitempty"`
+	Reasoning  *bool      `json:"reasoning,omitempty"`
+	FastMode   bool       `json:"fastMode,omitempty"`
+	Cost       *ModelCost `json:"cost,omitempty"`
+}
+
+// ModelCost holds a model's price in USD per million tokens. An absent Cost
+// means the rate is unknown, not free.
+type ModelCost struct {
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cacheRead"`
+	CacheWrite float64 `json:"cacheWrite"`
+}
+
+func (c ModelCost) validate() error {
+	if c.Input < 0 || c.Output < 0 || c.CacheRead < 0 || c.CacheWrite < 0 {
+		return fmt.Errorf("%w: negative cost", ErrInvalidModels)
+	}
+	return nil
 }
 
 func (m Model) validate() error {
 	if m.MaxContext < 0 || m.MaxOutput < 0 {
 		return fmt.Errorf("%w: negative token limit", ErrInvalidModels)
+	}
+	if m.Cost != nil {
+		return m.Cost.validate()
 	}
 	return nil
 }

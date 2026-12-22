@@ -5,6 +5,7 @@ import (
 	"io"
 	"sync/atomic"
 
+	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/runtime"
 	coreskills "github.com/bluespada/ox/internal/core/skills"
@@ -146,6 +147,9 @@ func (a *App) runTurnTo(ctx context.Context, text string, out turnOutput) error 
 		return nil
 	}
 	onStep := func(step agent.Step) error {
+		if step.Usage != nil {
+			step.Usage.Cost = config.CalculateCost(selected.model.Cost, step.Usage)
+		}
 		if a.store == nil {
 			return nil
 		}

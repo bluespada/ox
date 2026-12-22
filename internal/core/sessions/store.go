@@ -858,6 +858,10 @@ func cloneUsagePointer(usage *transport.Usage) *transport.Usage {
 		return nil
 	}
 	copied := *usage
+	if usage.Cost != nil {
+		cost := *usage.Cost
+		copied.Cost = &cost
+	}
 	if usage.CacheWrite1h != nil {
 		value := *usage.CacheWrite1h
 		copied.CacheWrite1h = &value
