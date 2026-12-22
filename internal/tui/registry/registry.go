@@ -1,0 +1,118 @@
+// Package registry maps slots on the TUI shell to native components. The shell
+// renders whatever is registered; the built-in features register through
+// native.Register, and any other native component registers the same way.
+package registry
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/bluespada/ox/internal/tui/state"
+	"github.com/bluespada/ranch"
+)
+
+var (
+	// ErrInvalidEntry reports a missing name, build function, or unknown slot.
+	ErrInvalidEntry = errors.New("registry: invalid entry")
+	// ErrDuplicateName reports a second registration with the same name.
+	ErrDuplicateName = errors.New("registry: duplicate name")
+)
+
+// Slot names a fixed region of the shell layout. Slots render top to bottom
+// in the order of Slots: transcript, widget, loading indicator, composer,
+// footer.
+type Slot string
+
+const (
+	SlotTranscript Slot = "transcript"
+	SlotWidget     Slot = "widget"
+	SlotLoading    Slot = "loading"
+	SlotComposer   Slot = "composer"
+	SlotFooter     Slot = "footer"
+)
+
+// Slots lists every slot in layout order.
+var Slots = []Slot{SlotTranscript, SlotWidget, SlotLoading, SlotComposer, SlotFooter}
+
+func (s Slot) valid() bool {
+	for _, slot := range Slots {
+		if slot == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Deps is what the shell hands a component when it builds it.
+type Deps struct {
+	Store  *state.Store
+	Submit func(prompt string)
+	Quit   func()
+}
+
+// Entry is one registered native component. Build runs once, before the first
+// frame, and returns the component the shell renders for the entry's slot.
+type Entry struct {
+	Name  string
+	Slot  Slot
+	Order int
+	Build func(Deps) ranch.Component
+}
+
+// Registry holds the native components by name.
+type Registry struct {
+	entries map[string]Entry
+}
+
+// New returns an empty registry.
+func New() *Registry {
+	return &Registry{entries: map[string]Entry{}}
+}
+
+// Register adds entry. A missing name, unknown slot, nil Build, or duplicate
+// name is an error. Register before the shell's first frame.
+func (r *Registry) Register(entry Entry) error {
+	switch {
+	case entry.Name == "":
+		return fmt.Errorf("%w: empty name", ErrInvalidEntry)
+	case !entry.Slot.valid():
+		return fmt.Errorf("%w: unknown slot %q", ErrInvalidEntry, entry.Slot)
+	case entry.Build == nil:
+		return fmt.Errorf("%w: %q has no Build", ErrInvalidEntry, entry.Name)
+	}
+	if _, exists := r.entries[entry.Name]; exists {
+		return fmt.Errorf("%w: %q already registered", ErrDuplicateName, entry.Name)
+	}
+	r.entries[entry.Name] = entry
+	return nil
+}
+
+// Entries returns the entries registered in slot sorted by Order, then Name.
+func (r *Registry) Entries(slot Slot) []Entry {
+	entries := make([]Entry, 0, len(r.entries))
+	for _, entry := range r.entries {
+		if entry.Slot == slot {
+			entries = append(entries, entry)
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Order != entries[j].Order {
+			return entries[i].Order < entries[j].Order
+		}
+		return entries[i].Name < entries[j].Name
+	})
+	return entries
+}
+
+// Build constructs every registered component grouped by slot, in Entries
+// order within each slot.
+func (r *Registry) Build(deps Deps) map[Slot][]ranch.Component {
+	built := make(map[Slot][]ranch.Component, len(Slots))
+	for _, slot := range Slots {
+		for _, entry := range r.Entries(slot) {
+			built[slot] = append(built[slot], entry.Build(deps))
+		}
+	}
+	return built
+}

@@ -1,93 +1,235 @@
 package tui
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
-	"io"
 	"strings"
 	"testing"
+
+	"github.com/bluespada/ox/internal/tui/registry"
+	"github.com/bluespada/ox/internal/tui/state"
+	"github.com/bluespada/ranch"
+	"github.com/bluespada/ranch/pkg/rentest"
 )
 
-func TestShouldWritePromptWhenPromptEnabled(t *testing.T) {
-	var out bytes.Buffer
-	app := &App{in: bufio.NewReader(strings.NewReader("")), out: &out, prompt: true}
-
-	if err := app.Prompt(); err != nil {
-		t.Fatalf("Prompt() error = %v", err)
-	}
-	if got, want := out.String(), "> "; got != want {
-		t.Errorf("out = %q, want %q", got, want)
-	}
-}
-
-func TestShouldWriteNothingWhenPromptDisabled(t *testing.T) {
-	var out bytes.Buffer
-	app := New(strings.NewReader(""), &out)
-
-	if err := app.Prompt(); err != nil {
-		t.Fatalf("Prompt() error = %v", err)
-	}
-	if out.Len() != 0 {
-		t.Errorf("out = %q, want empty", out.String())
-	}
-}
-
-func TestShouldReturnTrimmedLineWhenReadLineHasNewline(t *testing.T) {
-	app := New(strings.NewReader("hello\r\n"), io.Discard)
-
-	got, err := app.ReadLine()
+func newTestApp(t *testing.T, opts Options) *App {
+	t.Helper()
+	app, err := New(opts)
 	if err != nil {
-		t.Fatalf("ReadLine() error = %v", err)
+		t.Fatalf("New() error = %v", err)
 	}
-	if got != "hello" {
-		t.Errorf("line = %q, want hello", got)
-	}
+	return app
 }
 
-func TestShouldReturnPartialLineBeforeEOFWhenReadLineHasNoNewline(t *testing.T) {
-	app := New(strings.NewReader("hello"), io.Discard)
-
-	got, err := app.ReadLine()
+func renderScreen(t *testing.T, app *App, width, height int) *rentest.Handle {
+	t.Helper()
+	provider, err := app.Screen()
 	if err != nil {
-		t.Fatalf("ReadLine() error = %v", err)
+		t.Fatalf("Screen() error = %v", err)
 	}
-	if got != "hello" {
-		t.Errorf("line = %q, want hello", got)
+	h := rentest.Render(t, provider, rentest.Size{Width: width, Height: height})
+	t.Cleanup(h.Close)
+	return h
+}
+
+func TestAppSubmitsPromptOnEnter(t *testing.T) {
+	app := newTestApp(t, Options{})
+	store := app.Store
+	h := renderScreen(t, app, 60, 12)
+
+	h.Type("hello")
+	h.Key(ranch.KeyEnter)
+
+	if !h.WaitText("echo: hello") {
+		t.Fatalf("screen = %q, want echoed prompt", h.Text())
 	}
-	if _, err := app.ReadLine(); !errors.Is(err, io.EOF) {
-		t.Errorf("second ReadLine error = %v, want io.EOF", err)
+	if got := store.Get().Draft; got != "" {
+		t.Fatalf("draft = %q, want empty after submit", got)
+	}
+	if store.Get().Status.Busy {
+		t.Fatal("busy = true, want false after finished turn")
 	}
 }
 
-func TestShouldReturnEOFWhenReadLineHasNoInput(t *testing.T) {
-	app := New(strings.NewReader(""), io.Discard)
+func TestAppIgnoresSubmitWhileBusy(t *testing.T) {
+	app := newTestApp(t, Options{})
+	store := app.Store
+	prompts := make(chan string, 2)
+	app.OnSubmit = func(prompt string) {
+		prompts <- prompt
+	}
+	h := renderScreen(t, app, 60, 12)
 
-	if _, err := app.ReadLine(); !errors.Is(err, io.EOF) {
-		t.Errorf("ReadLine() error = %v, want io.EOF", err)
+	h.Type("first")
+	h.Key(ranch.KeyEnter)
+	if got := <-prompts; got != "first" {
+		t.Fatalf("first prompt = %q, want first", got)
+	}
+	if !h.WaitText("Working...") {
+		t.Fatalf("screen = %q, want the loading indicator", h.Text())
+	}
+
+	h.Type("second")
+	h.Key(ranch.KeyEnter)
+	select {
+	case got := <-prompts:
+		t.Fatalf("submitted %q while busy", got)
+	default:
+	}
+	if count := strings.Count(store.Get().Draft, "second"); count != 1 {
+		t.Fatalf("draft = %q, want the typed text still in the composer", store.Get().Draft)
+	}
+	state.FinishTurn(store, "")
+}
+
+func TestTranscriptRendersStreamedReply(t *testing.T) {
+	app := newTestApp(t, Options{})
+	store := app.Store
+	app.OnSubmit = func(string) {
+		state.AssistantDelta(store, "streamed ")
+		state.AssistantDelta(store, "answer")
+		state.FinishTurn(store, "")
+	}
+	h := renderScreen(t, app, 60, 12)
+
+	h.Type("hi")
+	h.Key(ranch.KeyEnter)
+
+	if !h.WaitText("streamed answer") {
+		t.Fatalf("screen = %q, want the streamed answer", h.Text())
+	}
+	if !strings.Contains(h.Text(), "hi") {
+		t.Fatalf("screen = %q, want the user prompt", h.Text())
 	}
 }
 
-func TestShouldWriteTextWithoutNewlineWhenWriteCalled(t *testing.T) {
-	var out bytes.Buffer
-	app := New(strings.NewReader(""), &out)
+// headerComponent is a native component registered in a test slot.
+type headerComponent struct {
+	text  string
+	onKey func()
+}
 
-	if err := app.Write("hello"); err != nil {
-		t.Fatalf("Write() error = %v", err)
+func (c *headerComponent) Render() ranch.Element {
+	return ranch.Text{Child: c.text}
+}
+
+func (c *headerComponent) OnKey(ranch.Key) bool {
+	c.onKey()
+	return true
+}
+
+func TestRegistryRendersRegisteredNativeComponent(t *testing.T) {
+	app := newTestApp(t, Options{})
+	keys := 0
+	err := app.Components.Register(registry.Entry{
+		Name: "test.widget",
+		Slot: registry.SlotWidget,
+		Build: func(registry.Deps) ranch.Component {
+			return &headerComponent{text: "custom header", onKey: func() { keys++ }}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
 	}
-	if got, want := out.String(), "hello"; got != want {
-		t.Errorf("out = %q, want %q", got, want)
+	h := renderScreen(t, app, 60, 12)
+
+	if !strings.Contains(h.Text(), "custom header") {
+		t.Fatalf("screen = %q, want the registered header", h.Text())
+	}
+	h.Press(ranch.Key{Code: ranch.KeyG, Mods: ranch.ModCtrl})
+	if keys == 0 {
+		t.Fatal("registered component OnKey was not called")
 	}
 }
 
-func TestShouldWriteTextWithNewlineWhenWriteLineCalled(t *testing.T) {
-	var out bytes.Buffer
-	app := New(strings.NewReader(""), &out)
+func TestRegistryRejectsInvalidEntries(t *testing.T) {
+	r := registry.New()
+	build := func(registry.Deps) ranch.Component { return &headerComponent{text: "x", onKey: func() {}} }
+	if err := r.Register(registry.Entry{Name: "", Slot: registry.SlotWidget, Build: build}); !errors.Is(err, registry.ErrInvalidEntry) {
+		t.Fatalf("empty name error = %v, want ErrInvalidEntry", err)
+	}
+	if err := r.Register(registry.Entry{Name: "a", Slot: "nope", Build: build}); !errors.Is(err, registry.ErrInvalidEntry) {
+		t.Fatalf("bad slot error = %v, want ErrInvalidEntry", err)
+	}
+	if err := r.Register(registry.Entry{Name: "a", Slot: registry.SlotWidget}); !errors.Is(err, registry.ErrInvalidEntry) {
+		t.Fatalf("nil build error = %v, want ErrInvalidEntry", err)
+	}
+	entry := registry.Entry{Name: "a", Slot: registry.SlotWidget, Build: build}
+	if err := r.Register(entry); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if err := r.Register(entry); !errors.Is(err, registry.ErrDuplicateName) {
+		t.Fatalf("duplicate error = %v, want ErrDuplicateName", err)
+	}
+}
 
-	if err := app.WriteLine("hello"); err != nil {
-		t.Fatalf("WriteLine() error = %v", err)
+func TestRegistryOrdersByOrderThenName(t *testing.T) {
+	r := registry.New()
+	build := func(registry.Deps) ranch.Component { return &headerComponent{onKey: func() {}} }
+	for _, entry := range []registry.Entry{
+		{Name: "b", Slot: registry.SlotTranscript, Order: 1, Build: build},
+		{Name: "a", Slot: registry.SlotTranscript, Order: 1, Build: build},
+		{Name: "c", Slot: registry.SlotTranscript, Order: 0, Build: build},
+	} {
+		if err := r.Register(entry); err != nil {
+			t.Fatalf("Register(%q) error = %v", entry.Name, err)
+		}
 	}
-	if got, want := out.String(), "hello\n"; got != want {
-		t.Errorf("out = %q, want %q", got, want)
+	entries := r.Entries(registry.SlotTranscript)
+	got := []string{entries[0].Name, entries[1].Name, entries[2].Name}
+	want := []string{"c", "a", "b"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
 	}
+}
+
+func TestCtrlCClearsDraftThenQuitsWhenIdle(t *testing.T) {
+	app := newTestApp(t, Options{})
+	store := app.Store
+	quits := 0
+	app.quit = func() { quits++ }
+	h := renderScreen(t, app, 60, 12)
+
+	h.Type("draft text")
+	h.Press(ranch.Key{Code: ranch.KeyC, Mods: ranch.ModCtrl})
+	if got := store.Get().Draft; got != "" {
+		t.Fatalf("draft = %q, want cleared", got)
+	}
+	if quits != 0 {
+		t.Fatalf("quits = %d, want none after the first ctrl+c", quits)
+	}
+
+	h.Press(ranch.Key{Code: ranch.KeyC, Mods: ranch.ModCtrl})
+	if quits != 1 {
+		t.Fatalf("quits = %d, want one after ctrl+c on an empty, idle composer", quits)
+	}
+}
+
+func TestCtrlCIgnoresBusyComposer(t *testing.T) {
+	app := newTestApp(t, Options{})
+	store := app.Store
+	quits := 0
+	app.quit = func() { quits++ }
+	prompts := make(chan string, 1)
+	app.OnSubmit = func(prompt string) { prompts <- prompt }
+	h := renderScreen(t, app, 60, 12)
+
+	h.Type("hello")
+	h.Key(ranch.KeyEnter)
+	<-prompts
+	if !h.WaitText("Working...") {
+		t.Fatalf("screen = %q, want the loading indicator", h.Text())
+	}
+
+	h.Type("next")
+	h.Press(ranch.Key{Code: ranch.KeyC, Mods: ranch.ModCtrl})
+	if got := store.Get().Draft; got != "" {
+		t.Fatalf("draft = %q, want cleared while busy", got)
+	}
+	h.Press(ranch.Key{Code: ranch.KeyC, Mods: ranch.ModCtrl})
+	if quits != 0 {
+		t.Fatalf("quits = %d, want none while a turn was busy", quits)
+	}
+	state.FinishTurn(store, "")
 }

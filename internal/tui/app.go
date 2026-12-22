@@ -1,69 +1,139 @@
-// Package tui provides a minimal line-oriented terminal view.
+// Package tui is the ranch-based screen for ox. App initializes the store, the
+// component registry, and the Shell that lays them out.
 package tui
 
 import (
-	"bufio"
 	"errors"
-	"io"
-	"os"
-	"strings"
+
+	"github.com/bluespada/ox/internal/schema/events/payload"
+	"github.com/bluespada/ox/internal/tui/native"
+	"github.com/bluespada/ox/internal/tui/registry"
+	"github.com/bluespada/ox/internal/tui/state"
+	tuitheme "github.com/bluespada/ox/internal/tui/theme"
+	"github.com/bluespada/ranch"
+	uikit "github.com/bluespada/ranch-ui-kit"
+	"github.com/bluespada/ranch-ui-kit/themes"
 )
 
-// App reads lines and writes plain text.
+// Options configures New.
+type Options struct {
+	// Inline draws the screen inline instead of on the alternate screen, so
+	// the transcript keeps its natural height.
+	Inline bool
+	// Status seeds the status bar.
+	Status state.Status
+	// OnSubmit receives a submitted prompt.
+	OnSubmit func(prompt string)
+	// Theme is the active theme. Nil uses the theme generated from the
+	// terminal colors.
+	Theme uikit.Theme
+	// Listen attaches handler to the event bus. The screen applies every
+	// turn event through it instead of being written to directly; nil
+	// leaves the screen driven only by its own actions.
+	Listen func(handler func(payload.TurnEvent)) error
+}
+
+// ErrNoListener reports a Listen callback that could not be attached.
+var ErrNoListener = errors.New("tui: listen failed")
+
+// App is the TUI application. It owns the store and the component registry,
+// and renders the Shell. OnSubmit hands a prompt to the agent runtime; the
+// runtime streams back as bus events that the Listen subscription folds into
+// the store. With OnSubmit nil the screen echoes the prompt so it runs
+// standalone.
 type App struct {
-	in     *bufio.Reader
-	out    io.Writer
-	prompt bool
+	Store      *state.Store
+	OnSubmit   func(prompt string)
+	Components *registry.Registry
+
+	theme uikit.Theme
+	shell *Shell
+
+	// quit stops the runtime; tests replace it to observe the request.
+	quit func()
 }
 
-// New returns an App that prompts when in is a terminal.
-func New(in io.Reader, out io.Writer) *App {
-	return &App{in: bufio.NewReader(in), out: out, prompt: isTerminal(in)}
-}
-
-// Prompt writes the "> " indicator when enabled.
-func (a *App) Prompt() error {
-	if !a.prompt {
-		return nil
+// New builds the app: a store seeded from opts, the built-in components
+// registered, and the shell wired to the store.
+func New(opts Options) (*App, error) {
+	store := state.New(state.State{Inline: opts.Inline, Status: opts.Status})
+	active := opts.Theme
+	if active == nil {
+		active = tuitheme.New(tuitheme.Terminal{})
 	}
-	_, err := io.WriteString(a.out, "> ")
-	return err
+	app := &App{
+		Store:      store,
+		OnSubmit:   opts.OnSubmit,
+		Components: registry.New(),
+		theme:      active,
+		quit:       func() { ranch.Quit() },
+	}
+	if app.quit == nil {
+		app.quit = func() { ranch.Quit() }
+	}
+	if err := native.Register(app.Components); err != nil {
+		return nil, err
+	}
+	app.shell = NewShell(store, app.Components, app.submit, func() {
+		if app.quit != nil {
+			app.quit()
+			return
+		}
+		ranch.Quit()
+	})
+	if opts.Listen != nil {
+		reducer := state.NewReducer(store)
+		if err := opts.Listen(reducer.Apply); err != nil {
+			return nil, errors.Join(ErrNoListener, err)
+		}
+	}
+	return app, nil
 }
 
-// ReadLine returns one line without its trailing newline. EOF with no text
-// returns io.EOF.
-func (a *App) ReadLine() (string, error) {
-	line, err := a.in.ReadString('\n')
-	text := strings.TrimRight(line, "\r\n")
-	if errors.Is(err, io.EOF) && text != "" {
-		return text, nil
+func (a *App) submit(prompt string) {
+	if a.OnSubmit != nil {
+		a.OnSubmit(prompt)
+		return
 	}
+	state.AssistantDelta(a.Store, "echo: "+prompt)
+	state.FinishTurn(a.Store, "")
+}
+
+// Render implements ranch.Component.
+func (a *App) Render() ranch.Element { return a.shell.Render() }
+
+// OnKey implements ranch.KeyHandler.
+func (a *App) OnKey(key ranch.Key) bool { return a.shell.OnKey(key) }
+
+// Screen wraps the app in the MaterialKit provider. The generated theme comes
+// first so it is active at startup; the built-in themes follow it for later
+// switching.
+func (a *App) Screen() (*uikit.Provider, error) {
+	all := themes.All()
+	list := make([]uikit.Theme, 0, len(all)+1)
+	list = append(list, a.theme)
+	for _, builtin := range all {
+		if builtin.Name() == a.theme.Name() {
+			continue
+		}
+		list = append(list, builtin)
+	}
+	return uikit.MaterialKit(a, uikit.Options{Themes: list})
+}
+
+// Run starts the app on a new runtime and blocks until the loop stops. Ranch
+// never exits on Control-C; the composer decides: it clears the draft, quits
+// when the draft is empty and no turn is busy, and ignores it otherwise.
+func (a *App) Run(opts ranch.Options) error {
+	opts.DisableCtrlCExit = true
+	provider, err := a.Screen()
 	if err != nil {
-		return "", err
+		return err
 	}
-	return text, nil
-}
-
-// Write appends text without a newline.
-func (a *App) Write(text string) error {
-	_, err := io.WriteString(a.out, text)
-	return err
-}
-
-// WriteLine appends text followed by a newline.
-func (a *App) WriteLine(text string) error {
-	_, err := io.WriteString(a.out, text+"\n")
-	return err
-}
-
-func isTerminal(in io.Reader) bool {
-	file, ok := in.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := file.Stat()
+	runtime, err := ranch.New(opts)
 	if err != nil {
-		return false
+		return err
 	}
-	return info.Mode()&os.ModeCharDevice != 0
+	defer func() { _ = runtime.Close() }()
+	return runtime.Render(provider)
 }

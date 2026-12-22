@@ -1,0 +1,59 @@
+// Package native registers the built-in TUI components with a registry.
+package native
+
+import (
+	"github.com/bluespada/ox/internal/tui/features/composer"
+	"github.com/bluespada/ox/internal/tui/features/footer"
+	"github.com/bluespada/ox/internal/tui/features/loading"
+	"github.com/bluespada/ox/internal/tui/features/transcript"
+	"github.com/bluespada/ox/internal/tui/features/widget"
+	"github.com/bluespada/ox/internal/tui/registry"
+	"github.com/bluespada/ranch"
+)
+
+// Register adds the built-in components to their shell slots.
+func Register(r *registry.Registry) error {
+	entries := []registry.Entry{
+		{
+			Name: "transcript",
+			Slot: registry.SlotTranscript,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &transcript.Component{Store: deps.Store}
+			},
+		},
+		{
+			Name: "widget",
+			Slot: registry.SlotWidget,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &widget.Component{Store: deps.Store}
+			},
+		},
+		{
+			Name: "loading",
+			Slot: registry.SlotLoading,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &loading.Component{Store: deps.Store}
+			},
+		},
+		{
+			Name: "composer",
+			Slot: registry.SlotComposer,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &composer.Component{Store: deps.Store, OnSubmit: deps.Submit, OnQuit: deps.Quit}
+			},
+		},
+		{
+			Name: "footer",
+			Slot: registry.SlotFooter,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &footer.Component{Store: deps.Store}
+			},
+		},
+	}
+	for _, entry := range entries {
+		if err := r.Register(entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
