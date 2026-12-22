@@ -6,9 +6,9 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultMaxOutputChars bounds the total text returned by tool calls in one
-// codemode invocation. The limit counts characters (runes), not lines, so a
-// single huge line cannot blow up the transcript.
+// DefaultMaxOutputChars bounds the text of one tool result sent to the
+// provider. The limit counts characters (runes), not lines, so a single huge
+// line cannot blow up the transcript.
 const DefaultMaxOutputChars = 50_000
 
 // Truncation is the result of limiting text to a character budget.
@@ -65,64 +65,6 @@ func truncationNotice(kept, total int, head bool) string {
 		return fmt.Sprintf("\n\n[Output truncated: showing first %d of %d chars, %d omitted]", kept, total, omitted)
 	}
 	return fmt.Sprintf("[Output truncated: showing last %d of %d chars, %d omitted]\n\n", kept, total, omitted)
-}
-
-// OutputBudget bounds the total characters returned by tool calls during one
-// codemode invocation. The threshold is split evenly across the estimated
-// number of tool calls (floor), and every call is clamped to what remains, so
-// the retained total never exceeds the limit and the same script always gets
-// the same split.
-type OutputBudget struct {
-	remaining int
-	quota     int
-}
-
-// NewOutputBudget returns a budget for one codemode call split across calls
-// tool calls. A non-positive maxChars disables the limit.
-func NewOutputBudget(maxChars, calls int) *OutputBudget {
-	if maxChars <= 0 {
-		return &OutputBudget{remaining: -1}
-	}
-	if calls < 1 {
-		calls = 1
-	}
-	quota := maxChars / calls
-	if quota < 1 {
-		quota = 1
-	}
-	return &OutputBudget{remaining: maxChars, quota: quota}
-}
-
-// Limit limits one tool result against the per-call share and charges the
-// characters kept. Calls made after the budget is spent receive empty strings.
-func (b *OutputBudget) Limit(result any) any {
-	if b == nil || b.remaining < 0 {
-		return result
-	}
-	if b.remaining == 0 {
-		return emptyToolOutput(result)
-	}
-	quota := b.quota
-	if quota > b.remaining {
-		quota = b.remaining
-	}
-	limited, kept := limitToolOutput(result, quota)
-	b.remaining -= kept
-	return limited
-}
-
-func emptyToolOutput(result any) any {
-	if result == nil {
-		return nil
-	}
-	if _, ok := result.(string); ok {
-		return ""
-	}
-	value, changed, _ := limitValue(reflect.ValueOf(result), 0)
-	if !changed {
-		return result
-	}
-	return value.Interface()
 }
 
 // LimitToolOutput limits every string in a tool result to maxChars characters.

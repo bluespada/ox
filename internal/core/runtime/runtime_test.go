@@ -77,6 +77,39 @@ func TestShouldReturnEmptyWhenEvaluatingUndefinedOrNull(t *testing.T) {
 	}
 }
 
+func TestShouldAcceptTopLevelReturnWhenEvaluatingScript(t *testing.T) {
+	rt := testRuntime(t, DefaultOptions)
+
+	got, err := rt.Eval("return.js", "const a = 2\nreturn a * 2")
+	if err != nil {
+		t.Fatalf("Eval() error = %v", err)
+	}
+	if got != "4" {
+		t.Errorf("Eval() = %q, want 4", got)
+	}
+}
+
+func TestShouldReturnEmptyWhenTopLevelReturnHasNoValue(t *testing.T) {
+	rt := testRuntime(t, DefaultOptions)
+
+	got, err := rt.Eval("return.js", "return")
+	if err != nil {
+		t.Fatalf("Eval() error = %v", err)
+	}
+	if got != "" {
+		t.Errorf("Eval() = %q, want empty", got)
+	}
+}
+
+func TestShouldStillReportErrorsWhenScriptReturns(t *testing.T) {
+	rt := testRuntime(t, DefaultOptions)
+
+	_, err := rt.Eval("return.js", "throw new Error('boom')\nreturn 1")
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Eval() error = %v, want error with boom", err)
+	}
+}
+
 func TestShouldKeepGlobalsAcrossEvalCallsInOneRuntime(t *testing.T) {
 	rt := testRuntime(t, DefaultOptions)
 

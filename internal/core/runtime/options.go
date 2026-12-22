@@ -31,9 +31,6 @@ type Options struct {
 	CWD                string
 	DisableFS          bool
 	DisableClock       bool
-	// MaxOutputChars bounds each tool result returned to the model. Zero uses
-	// DefaultMaxOutputChars.
-	MaxOutputChars int
 	// Bus receives tool lifecycle events and cancellation signals. Nil
 	// disables bus integration.
 	Bus *bus.Bus
@@ -64,9 +61,6 @@ func (o *Options) withDefaults() Options {
 	}
 	if opts.MaxExecutionTime == 0 {
 		opts.MaxExecutionTime = DefaultMaxExecutionTime
-	}
-	if opts.MaxOutputChars == 0 {
-		opts.MaxOutputChars = DefaultMaxOutputChars
 	}
 	return opts
 }

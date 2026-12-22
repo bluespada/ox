@@ -176,3 +176,41 @@ func TestShouldRejectDottedToolNameWhenBindingOpcodes(t *testing.T) {
 		t.Fatalf("Call() error = %v, want ErrInvalidTool", err)
 	}
 }
+
+type echoTool struct{}
+
+func (echoTool) Definition() schematools.Tool {
+	return schematools.Tool{
+		Name:       "echo",
+		Parameters: []schemaruntime.Property{schemaruntime.Required("text", "", schemaruntime.String())},
+		Returns:    schemaruntime.String(),
+	}
+}
+
+func (echoTool) Call(_ context.Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return "", err
+	}
+	return args.Text, nil
+}
+
+func TestShouldReturnFullToolOutputToScript(t *testing.T) {
+	options := DefaultOptions()
+	tool := NewCodemodeTool(&options, nil, echoTool{})
+
+	code := `const a = await echo("x".repeat(1000)); (await echo(a)).length`
+	raw, err := json.Marshal(map[string]string{"code": code, "status": "roundtrip"})
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+	got, err := tool.Call(context.Background(), raw)
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if got != "1000" {
+		t.Fatalf("Call() = %q, want 1000", got)
+	}
+}

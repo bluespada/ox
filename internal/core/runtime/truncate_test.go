@@ -84,26 +84,21 @@ func (longStringTool) Call(context.Context, json.RawMessage) (any, error) {
 	return strings.Repeat("x", 100), nil
 }
 
-func TestShouldLimitToolOutputWhenCodemodeReturnsLongString(t *testing.T) {
+func TestShouldReturnFullToolOutputWhenCodemodeExceedsOutputLimit(t *testing.T) {
 	options := DefaultOptions()
-	options.MaxOutputChars = 30
 	tool := NewCodemodeTool(&options, nil, longStringTool{})
 
 	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await long_string()","status":"long"}`))
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if !strings.Contains(got, "Output truncated") {
-		t.Fatalf("Call() = %q, want truncation notice", got)
-	}
-	if strings.Count(got, "x") != 30 {
-		t.Fatalf("Call() kept %d x chars, want 30", strings.Count(got, "x"))
+	if strings.Count(got, "x") != 100 || strings.Contains(got, "Output truncated") {
+		t.Fatalf("Call() = %q, want full 100 x chars untruncated", got)
 	}
 }
 
-func TestShouldSplitOutputBudgetAcrossToolCallsInOneCodemodeCall(t *testing.T) {
+func TestShouldReturnFullToolOutputsWhenCodemodeCallExceedsOutputLimit(t *testing.T) {
 	options := DefaultOptions()
-	options.MaxOutputChars = 30
 	tool := NewCodemodeTool(&options, nil, longStringTool{})
 
 	code := `[await long_string(), await long_string(), await long_string()]`
@@ -115,10 +110,7 @@ func TestShouldSplitOutputBudgetAcrossToolCallsInOneCodemodeCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if strings.Count(got, "x") != 30 {
-		t.Fatalf("Call() kept %d x chars, want 3 calls x floor(30/3)=10", strings.Count(got, "x"))
-	}
-	if strings.Count(got, "Output truncated") != 3 {
-		t.Fatalf("Call() = %q, want 3 truncation notices", got)
+	if strings.Count(got, "x") != 300 || strings.Contains(got, "Output truncated") {
+		t.Fatalf("Call() = %q, want full 300 x chars untruncated", got)
 	}
 }

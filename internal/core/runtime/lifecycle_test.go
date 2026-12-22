@@ -1,0 +1,339 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/bluespada/qjs"
+
+	"github.com/bluespada/ox/internal/core/bus"
+	"github.com/bluespada/ox/internal/schema/events"
+	"github.com/bluespada/ox/internal/schema/events/payload"
+	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
+	schematools "github.com/bluespada/ox/internal/schema/tools"
+)
+
+type lifecycleKey struct{}
+
+type namelessTool struct{}
+
+func (namelessTool) Definition() schematools.Tool {
+	return schematools.Tool{Returns: schemaruntime.String()}
+}
+
+func (namelessTool) Call(context.Context, json.RawMessage) (any, error) { return "x", nil }
+
+type nilResultTool struct{}
+
+func (nilResultTool) Definition() schematools.Tool {
+	return schematools.Tool{Name: "nothing", Returns: schemaruntime.Any()}
+}
+
+func (nilResultTool) Call(context.Context, json.RawMessage) (any, error) { return nil, nil }
+
+type pointerProxyTool struct{}
+
+func (pointerProxyTool) Definition() schematools.Tool {
+	return schematools.Tool{Name: "make_pointer_proxy", Returns: schemaruntime.Proxy()}
+}
+
+func (pointerProxyTool) Call(context.Context, json.RawMessage) (any, error) {
+	return &schemaruntime.ProxyValue{Value: &struct{ Name string }{Name: "opaque"}}, nil
+}
+
+type nilPointerProxyTool struct{}
+
+func (nilPointerProxyTool) Definition() schematools.Tool {
+	return schematools.Tool{Name: "make_nil_proxy", Returns: schemaruntime.Proxy()}
+}
+
+func (nilPointerProxyTool) Call(context.Context, json.RawMessage) (any, error) {
+	var proxy *schemaruntime.ProxyValue
+	return proxy, nil
+}
+
+type unsafePointerTool struct{}
+
+func (unsafePointerTool) Definition() schematools.Tool {
+	return schematools.Tool{Name: "unsafe_value", Returns: schemaruntime.Any()}
+}
+
+func (unsafePointerTool) Call(context.Context, json.RawMessage) (any, error) {
+	value := 1
+	return unsafe.Pointer(&value), nil
+}
+
+func TestShouldReuseSameRuntimeWhenCallReturns(t *testing.T) {
+	tool := testCodemodeTool(nil)
+	t.Cleanup(tool.Close)
+
+	if _, err := callCodemode(t, tool, context.Background(), "1", 0); err != nil {
+		t.Fatalf("first Call() error = %v", err)
+	}
+	first := tool.rt
+	if _, err := callCodemode(t, tool, context.Background(), "2", 0); err != nil {
+		t.Fatalf("second Call() error = %v", err)
+	}
+	if tool.rt != first {
+		t.Error("tool.rt changed between calls, want the same runtime instance reused")
+	}
+}
+
+func TestShouldKeepSameRuntimeWhenTimedCallCompletes(t *testing.T) {
+	tool := testCodemodeTool(nil)
+	t.Cleanup(tool.Close)
+
+	if _, err := callCodemode(t, tool, context.Background(), "1", 250); err != nil {
+		t.Fatalf("first Call() error = %v", err)
+	}
+	first := tool.rt
+	if _, err := callCodemode(t, tool, context.Background(), "2", 250); err != nil {
+		t.Fatalf("second Call() error = %v", err)
+	}
+	if tool.rt != first {
+		t.Error("tool.rt changed after in-time timed call, want reuse")
+	}
+}
+
+func TestShouldReplaceRuntimePointerWhenTimedCallTimesOut(t *testing.T) {
+	tool := testCodemodeTool(nil)
+	t.Cleanup(tool.Close)
+
+	if _, err := callCodemode(t, tool, context.Background(), "1", 0); err != nil {
+		t.Fatalf("first Call() error = %v", err)
+	}
+	first := tool.rt
+	if _, err := callCodemode(t, tool, context.Background(), "while (true) {}", 10); !errors.Is(err, qjs.ErrExecutionTimeout) {
+		t.Fatalf("timed Call() error = %v, want qjs.ErrExecutionTimeout", err)
+	}
+	if tool.rt == first {
+		t.Error("tool.rt kept the timed-out runtime, want it dropped")
+	}
+}
+
+func TestShouldReturnFallbackContextWhenNoCallActive(t *testing.T) {
+	tool := testCodemodeTool(nil)
+	t.Cleanup(tool.Close)
+	fallback := context.WithValue(context.Background(), lifecycleKey{}, "fallback")
+
+	if got := tool.activeContext(fallback); got != fallback {
+		t.Errorf("activeContext() = %v, want fallback when no call is active", got)
+	}
+}
+
+func TestShouldIgnoreCancelSignalWhenNoCallActive(t *testing.T) {
+	eventBus, err := bus.New(bus.Options{})
+	if err != nil {
+		t.Fatalf("bus.New() error = %v", err)
+	}
+	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
+	options := DefaultOptions()
+	options.Bus = eventBus
+	tool := NewCodemodeTool(&options, nil)
+	t.Cleanup(tool.Close)
+
+	if err := eventBus.Emit(events.EventToolCancel, payload.ToolCancelPayload{Name: "any"}); err != nil {
+		t.Fatalf("Emit() error = %v", err)
+	}
+	got, err := callCodemode(t, tool, context.Background(), "1 + 1", 0)
+	if err != nil || got != "2" {
+		t.Fatalf("Call() after idle cancel = %q err=%v, want 2", got, err)
+	}
+}
+
+func TestShouldIgnoreCancelSignalWhenSignalNamesAnotherTool(t *testing.T) {
+	eventBus, err := bus.New(bus.Options{})
+	if err != nil {
+		t.Fatalf("bus.New() error = %v", err)
+	}
+	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
+	options := DefaultOptions()
+	options.Bus = eventBus
+	blocking := &blockingTool{started: make(chan struct{})}
+	tool := NewCodemodeTool(&options, nil, blocking)
+	t.Cleanup(tool.Close)
+
+	done := make(chan error, 1)
+	go func() {
+		_, callErr := tool.Call(context.Background(), json.RawMessage("{\"code\":\"await blocking()\",\"status\":\"block\"}"))
+		done <- callErr
+	}()
+	<-blocking.started
+	if err := eventBus.Emit(events.EventToolCancel, payload.ToolCancelPayload{Name: "other"}); err != nil {
+		t.Fatalf("Emit(other) error = %v", err)
+	}
+	select {
+	case callErr := <-done:
+		t.Fatalf("Call() stopped on unrelated cancel signal: %v", callErr)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := eventBus.Emit(events.EventToolCancel, payload.ToolCancelPayload{Name: "blocking"}); err != nil {
+		t.Fatalf("Emit(blocking) error = %v", err)
+	}
+	select {
+	case callErr := <-done:
+		if callErr == nil {
+			t.Fatal("Call() error = nil, want canceled error")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Call() did not stop after cancel signal naming the running tool")
+	}
+}
+
+func TestShouldRunOptionMiddlewareWhenCodemodeCallsTool(t *testing.T) {
+	seen := make(chan string, 1)
+	middleware := NewToolMiddleware(ToolHooks{
+		Before: func(ctx context.Context, call *ToolCall) (context.Context, error) {
+			seen <- call.Name
+			return ctx, nil
+		},
+	})
+	options := DefaultOptions()
+	options.Middleware = middleware
+	tool := NewCodemodeTool(&options, nil, echoTool{})
+	t.Cleanup(tool.Close)
+
+	if _, err := callCodemode(t, tool, context.Background(), "await echo(\"hi\")", 0); err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	select {
+	case name := <-seen:
+		if name != "echo" {
+			t.Errorf("Before hook name = %q, want echo", name)
+		}
+	default:
+		t.Error("Before hook from Options.Middleware did not run")
+	}
+}
+
+func TestShouldSkipNilBeforeHookWhenRunningMiddleware(t *testing.T) {
+	middleware := NewToolMiddleware(ToolHooks{})
+	invoked := false
+
+	err := middleware.Run(context.Background(), &ToolCall{Name: "demo"}, func(context.Context) error {
+		invoked = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !invoked {
+		t.Error("invoke did not run when hooks carried only nil callbacks")
+	}
+}
+
+func TestShouldRunInvokeWhenMiddlewareIsNil(t *testing.T) {
+	var middleware *ToolMiddleware
+	invoked := false
+	middleware.Use(ToolHooks{})
+
+	err := middleware.Run(context.Background(), &ToolCall{Name: "demo"}, func(context.Context) error {
+		invoked = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !invoked {
+		t.Error("invoke did not run with nil middleware")
+	}
+}
+
+func TestShouldNotPanicWhenEventHooksHaveNilBus(t *testing.T) {
+	middleware := NewToolMiddleware(ToolEventHooks(nil))
+
+	err := middleware.Run(context.Background(), &ToolCall{Name: "demo"}, func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+}
+
+func TestShouldRejectToolWhenDefinitionNameEmpty(t *testing.T) {
+	tool := NewCodemodeTool(mustDefaultOptions(), nil, namelessTool{})
+	t.Cleanup(tool.Close)
+
+	if _, err := callCodemode(t, tool, context.Background(), "1", 0); !errors.Is(err, ErrInvalidTool) {
+		t.Fatalf("Call() error = %v, want ErrInvalidTool", err)
+	}
+}
+
+func TestShouldRejectPromiseWhenArgumentCannotBeStringified(t *testing.T) {
+	tool := NewCodemodeTool(mustDefaultOptions(), nil, echoTool{})
+	t.Cleanup(tool.Close)
+
+	_, err := callCodemode(t, tool, context.Background(), "const a = {}; a.self = a; await echo(a)", 0)
+	if err == nil {
+		t.Fatal("Call() error = nil, want argument encoding error")
+	}
+}
+
+func TestShouldRejectPromiseWhenToolResultCannotBeConverted(t *testing.T) {
+	tool := NewCodemodeTool(mustDefaultOptions(), nil, unsafePointerTool{})
+	t.Cleanup(tool.Close)
+
+	_, err := callCodemode(t, tool, context.Background(), "await unsafe_value()", 0)
+	if err == nil {
+		t.Fatal("Call() error = nil, want result conversion error")
+	}
+}
+
+func TestShouldResolveUndefinedWhenToolReturnsNil(t *testing.T) {
+	tool := NewCodemodeTool(mustDefaultOptions(), nil, nilResultTool{})
+	t.Cleanup(tool.Close)
+
+	got, err := callCodemode(t, tool, context.Background(), "(await nothing()) === undefined", 0)
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if got != "true" {
+		t.Errorf("Call() = %q, want true", got)
+	}
+}
+
+func TestShouldConvertProxyWhenToolReturnsProxyPointer(t *testing.T) {
+	tool := NewCodemodeTool(mustDefaultOptions(), nil, pointerProxyTool{})
+	t.Cleanup(tool.Close)
+
+	got, err := callCodemode(t, tool, context.Background(), "(await make_pointer_proxy()) instanceof QJS_PROXY_VALUE", 0)
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if got != "true" {
+		t.Errorf("Call() = %q, want true", got)
+	}
+}
+
+func TestShouldResolveUndefinedWhenToolReturnsNilProxyPointer(t *testing.T) {
+	tool := NewCodemodeTool(mustDefaultOptions(), nil, nilPointerProxyTool{})
+	t.Cleanup(tool.Close)
+
+	got, err := callCodemode(t, tool, context.Background(), "(await make_nil_proxy()) === undefined", 0)
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if got != "true" {
+		t.Errorf("Call() = %q, want true", got)
+	}
+}
+
+func TestShouldSkipUndefinedArgumentWhenInvokingOpcode(t *testing.T) {
+	tool := NewCodemodeTool(mustDefaultOptions(), nil, concatTool{})
+	t.Cleanup(tool.Close)
+
+	got, err := callCodemode(t, tool, context.Background(), "await concat(\"a\", undefined)", 0)
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if got != "a" {
+		t.Errorf("Call() = %q, want a", got)
+	}
+}
+
+func mustDefaultOptions() *Options {
+	options := DefaultOptions()
+	return &options
+}
