@@ -326,19 +326,19 @@ func TestShouldEmitDoneEventWhenTurnStreams(t *testing.T) {
 	t.Cleanup(func() {
 		_ = eventBus.Shutdown(context.Background())
 	})
-	doneEvents := make(chan transport.Event, 1)
-	if err := eventBus.On(events.EventDone, func(_ context.Context, ev transport.Event) {
+	doneEvents := make(chan payload.TurnEvent, 1)
+	if err := eventBus.On(events.EventDone, func(_ context.Context, ev payload.TurnEvent) {
 		doneEvents <- ev
 	}); err != nil {
 		t.Fatalf("bus.On error: %v", err)
 	}
 	var out, errOut bytes.Buffer
-	a := &App{opts: Options{Prompt: "hi"}, cwd: env.cwd, home: env.home, nowFunc: func() time.Time { return env.now }, term: tui.New(strings.NewReader(""), &out), out: &out, errOut: &errOut, bus: eventBus, httpClient: server.HTTPClient, lookupEnv: env.lookupEnv, snapshot: snapshot}
+	a := &App{opts: Options{Prompt: "hi"}, cwd: env.cwd, home: env.home, nowFunc: func() time.Time { return env.now }, term: tui.NewLine(strings.NewReader(""), &out), out: &out, errOut: &errOut, bus: eventBus, httpClient: server.HTTPClient, lookupEnv: env.lookupEnv, snapshot: snapshot}
 	if err := a.runTurn(context.Background(), "hi"); err != nil {
 		t.Fatalf("runTurn error: %v", err)
 	}
 	ev := <-doneEvents
-	if ev.Message == nil || ev.Message.Text != "hello" {
+	if ev.Message != "hello" {
 		t.Errorf("done event message = %+v, want hello", ev.Message)
 	}
 }

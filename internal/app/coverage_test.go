@@ -64,7 +64,7 @@ func TestShouldReturnContextErrorWhenLoopContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var out bytes.Buffer
-	a := &App{term: tui.New(strings.NewReader(""), &out), out: &out}
+	a := &App{term: tui.NewLine(strings.NewReader(""), &out), out: &out}
 
 	err := a.runLoop(ctx)
 	if !errors.Is(err, context.Canceled) {
@@ -75,7 +75,7 @@ func TestShouldReturnContextErrorWhenLoopContextCanceled(t *testing.T) {
 func TestShouldReturnReadErrorWhenLoopReadFails(t *testing.T) {
 	readErr := errors.New("read failed")
 	var out bytes.Buffer
-	a := &App{term: tui.New(errorReader{err: readErr}, &out), out: &out}
+	a := &App{term: tui.NewLine(errorReader{err: readErr}, &out), out: &out}
 
 	err := a.runLoop(context.Background())
 	if !errors.Is(err, readErr) {
@@ -88,7 +88,7 @@ func TestShouldReturnWriteErrorWhenLoopCannotReportTurnError(t *testing.T) {
 	var out bytes.Buffer
 	a := &App{
 		snapshot: &config.Snapshot{Settings: &config.Settings{}},
-		term:     tui.New(strings.NewReader("hi\n"), &out),
+		term:     tui.NewLine(strings.NewReader("hi\n"), &out),
 		out:      &out,
 		errOut:   failingWriter{err: writeErr},
 	}
@@ -159,7 +159,7 @@ func TestShouldReturnStoreErrorWhenStagingUserFails(t *testing.T) {
 		cwd:        env.cwd,
 		home:       env.home,
 		nowFunc:    func() time.Time { return env.now },
-		term:       tui.New(strings.NewReader(""), &out),
+		term:       tui.NewLine(strings.NewReader(""), &out),
 		out:        &out,
 		errOut:     &errOut,
 		httpClient: server.HTTPClient,

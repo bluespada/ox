@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"io"
+	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/runtime"
 	coreskills "github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/schema/events"
+	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/schema/sessions"
 	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tools"
@@ -17,7 +20,61 @@ import (
 	"github.com/bluespada/ox/internal/tools/write"
 )
 
+// turnOutput is where a turn reports its visible output. The line-mode
+// terminal and the TUI sink implement the same events differently: lines of
+// text for the terminal, structured transcript entries for the TUI.
+type turnOutput interface {
+	Text(delta string) error
+	Newline() error
+	ToolStart(name, args string) error
+	ToolEnd(name, result, errText string) error
+	ToolCancel(name string) error
+	// Writer receives raw tool-runtime output such as codemode trace lines.
+	Writer() io.Writer
+}
+
+// lineTurnOutput writes the turn as plain lines to the line-mode terminal.
+type lineTurnOutput struct {
+	term interface {
+		Write(string) error
+		WriteLine(string) error
+	}
+	out io.Writer
+}
+
+func (o lineTurnOutput) Writer() io.Writer { return o.out }
+
+func (o lineTurnOutput) Text(delta string) error { return o.term.Write(delta) }
+
+func (o lineTurnOutput) Newline() error { return o.term.WriteLine("") }
+
+func (o lineTurnOutput) ToolStart(name, args string) error {
+	line := "tool_call_start: " + name
+	if args != "" {
+		line += " " + args
+	}
+	return o.term.WriteLine(line)
+}
+
+func (o lineTurnOutput) ToolEnd(name, result, errText string) error {
+	line := "tool_call_end: " + name
+	if errText != "" {
+		line += " error: " + errText
+	} else if result != "" {
+		line += " " + result
+	}
+	return o.term.WriteLine(line)
+}
+
+func (o lineTurnOutput) ToolCancel(name string) error {
+	return o.term.WriteLine("tool_call_canceled: " + name)
+}
+
 func (a *App) runTurn(ctx context.Context, text string) error {
+	return a.runTurnTo(ctx, text, lineTurnOutput{term: a.term, out: a.out})
+}
+
+func (a *App) runTurnTo(ctx context.Context, text string, out turnOutput) error {
 	selected, err := a.selectCurrentModel()
 	if err != nil {
 		return err
@@ -39,46 +96,52 @@ func (a *App) runTurn(ctx context.Context, text string) error {
 			return err
 		}
 	}
+	seq := &turnSeq{}
+	publish := func(ev payload.TurnEvent) {
+		ev.Seq = seq.next()
+		_ = a.bus.Emit(ev.Type, ev)
+	}
 	printed := false
 	onEvent := func(ev transport.Event) error {
-		if ev.Type != "" {
-			_ = a.bus.Emit(ev.Type, ev)
-		}
 		switch ev.Type {
 		case events.EventTextDelta:
 			if ev.Delta == "" {
 				return nil
 			}
-			if err := a.term.Write(ev.Delta); err != nil {
+			publish(payload.TurnEvent{Type: events.EventTextDelta, Text: ev.Delta})
+			if err := out.Text(ev.Delta); err != nil {
 				return err
 			}
 			printed = true
 		case events.EventDone, events.EventError:
+			done := payload.TurnEvent{Type: ev.Type, Error: ev.Error}
+			if ev.Message != nil {
+				done.Message = ev.Message.Text
+			}
+			publish(done)
 			if !printed {
 				return nil
 			}
 			printed = false
-			return a.term.WriteLine("")
+			return out.Newline()
 		case events.EventToolCallStart:
 			if ev.ToolCall == nil {
 				return nil
 			}
-			line := "tool_call_start: " + ev.ToolCall.Name
-			if len(ev.ToolCall.Arguments) > 0 {
-				line += " " + string(ev.ToolCall.Arguments)
-			}
-			return a.term.WriteLine(line)
+			publish(payload.TurnEvent{Type: events.EventToolCallStart, Name: ev.ToolCall.Name, Arguments: ev.ToolCall.Arguments})
+			return out.ToolStart(ev.ToolCall.Name, string(ev.ToolCall.Arguments))
 		case events.EventToolCallEnd:
 			if ev.ToolCall == nil {
 				return nil
 			}
-			line := "tool_call_end: " + ev.ToolCall.Name
-			if ev.Error != "" {
-				line += " error: " + ev.Error
-			} else if ev.Result != "" {
-				line += " " + ev.Result
+			publish(payload.TurnEvent{Type: events.EventToolCallEnd, Name: ev.ToolCall.Name, Result: ev.Result, Error: ev.Error})
+			return out.ToolEnd(ev.ToolCall.Name, ev.Result, ev.Error)
+		case events.EventToolCallCanceled:
+			if ev.ToolCall == nil {
+				return nil
 			}
-			return a.term.WriteLine(line)
+			publish(payload.TurnEvent{Type: events.EventToolCallCanceled, Name: ev.ToolCall.Name, Canceled: true})
+			return out.ToolCancel(ev.ToolCall.Name)
 		}
 		return nil
 	}
@@ -95,13 +158,17 @@ func (a *App) runTurn(ctx context.Context, text string) error {
 		_, err := a.store.AppendMessage(&step.Message, meta)
 		return err
 	}
-	steps, err := a.buildAgent(onStep, list).Run(ctx, streamFn, request, onEvent)
+	codemode := a.buildCodemode(list, out.Writer())
+	defer codemode.Close()
+	steps, err := a.buildAgent(onStep, codemode).Run(ctx, streamFn, request, onEvent)
 	if err != nil {
+		publish(payload.TurnEvent{Type: events.EventTurnEnd, Error: err.Error()})
 		if printed {
-			_ = a.term.WriteLine("")
+			_ = out.Newline()
 		}
 		return err
 	}
+	publish(payload.TurnEvent{Type: events.EventTurnEnd})
 	if a.store != nil {
 		return nil
 	}
@@ -113,10 +180,16 @@ func (a *App) runTurn(ctx context.Context, text string) error {
 	return nil
 }
 
-func (a *App) buildAgent(onStep func(agent.Step) error, list []tools.Tool) *agent.Agent {
+func (a *App) buildCodemode(list []tools.Tool, out io.Writer) *runtime.CodemodeTool {
 	options := a.runtimeOptions()
+	options.Stdout = out
+	options.Stderr = out
+	return runtime.NewCodemodeTool(&options, out, list...)
+}
+
+func (a *App) buildAgent(onStep func(agent.Step) error, codemode *runtime.CodemodeTool) *agent.Agent {
 	return agent.New(agent.Options{
-		Tools:  []agent.Tool{runtime.NewCodemodeTool(&options, a.out, list...)},
+		Tools:  []agent.Tool{codemode},
 		OnStep: onStep,
 	})
 }
@@ -190,3 +263,11 @@ func (a *App) messages() []transport.Message {
 	}
 	return append([]transport.Message(nil), a.history...)
 }
+
+// turnSeq numbers one turn's published events so listeners subscribed to
+// several event names can restore the order the turn produced them in.
+type turnSeq struct {
+	n atomic.Uint64
+}
+
+func (s *turnSeq) next() uint64 { return s.n.Add(1) }

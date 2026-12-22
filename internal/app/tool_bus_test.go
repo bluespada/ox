@@ -10,7 +10,7 @@ import (
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/bus"
 	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/tui"
 )
 
@@ -29,12 +29,12 @@ func TestShouldEmitToolCallStartAndEndEventsOnBusWhenToolRuns(t *testing.T) {
 		t.Fatalf("bus.New error: %v", err)
 	}
 	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
-	starts := make(chan transport.Event, 1)
-	ends := make(chan transport.Event, 1)
-	if err := eventBus.On(events.EventToolCallStart, func(_ context.Context, ev transport.Event) { starts <- ev }); err != nil {
+	starts := make(chan payload.TurnEvent, 1)
+	ends := make(chan payload.TurnEvent, 1)
+	if err := eventBus.On(events.EventToolCallStart, func(_ context.Context, ev payload.TurnEvent) { starts <- ev }); err != nil {
 		t.Fatalf("bus.On start error: %v", err)
 	}
-	if err := eventBus.On(events.EventToolCallEnd, func(_ context.Context, ev transport.Event) { ends <- ev }); err != nil {
+	if err := eventBus.On(events.EventToolCallEnd, func(_ context.Context, ev payload.TurnEvent) { ends <- ev }); err != nil {
 		t.Fatalf("bus.On end error: %v", err)
 	}
 	var out, errOut bytes.Buffer
@@ -43,7 +43,7 @@ func TestShouldEmitToolCallStartAndEndEventsOnBusWhenToolRuns(t *testing.T) {
 		cwd:        env.cwd,
 		home:       env.home,
 		nowFunc:    func() time.Time { return env.now },
-		term:       tui.New(strings.NewReader(""), &out),
+		term:       tui.NewLine(strings.NewReader(""), &out),
 		out:        &out,
 		errOut:     &errOut,
 		bus:        eventBus,
@@ -55,11 +55,11 @@ func TestShouldEmitToolCallStartAndEndEventsOnBusWhenToolRuns(t *testing.T) {
 		t.Fatalf("runTurn error: %v", err)
 	}
 	start := <-starts
-	if start.ToolCall == nil || start.ToolCall.ID != "call_1" || start.ToolCall.Name != "codemode" {
-		t.Errorf("tool_call_start = %#v, want call_1 codemode", start)
+	if start.Name != "codemode" || start.Seq == 0 {
+		t.Errorf("tool_call_start = %#v, want sequenced codemode event", start)
 	}
 	end := <-ends
-	if end.ToolCall == nil || end.ToolCall.ID != "call_1" || end.Result != "2" || end.Error != "" {
-		t.Errorf("tool_call_end = %#v, want call_1 result 2", end)
+	if end.Name != "codemode" || end.Result != "2" || end.Error != "" || end.Seq <= start.Seq {
+		t.Errorf("tool_call_end = %#v, want sequenced codemode result 2 after start", end)
 	}
 }

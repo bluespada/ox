@@ -39,7 +39,7 @@ type App struct {
 	cwd        string
 	home       string
 	nowFunc    func() time.Time
-	term       *tui.App
+	term       *tui.Line
 	out        io.Writer
 	errOut     io.Writer
 	bus        *bus.Bus
@@ -131,7 +131,7 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 		cwd:        cwd,
 		home:       home,
 		nowFunc:    deps.now,
-		term:       tui.New(in, out),
+		term:       tui.NewLine(in, out),
 		out:        out,
 		errOut:     errOut,
 		bus:        eventBus,
@@ -175,6 +175,9 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 		}
 	}
 	defer a.watch(ctx, watcher)()
+	if isScreenTerminal(in, out) {
+		return a.runScreen(ctx, in, out)
+	}
 	return a.runLoop(ctx)
 }
 

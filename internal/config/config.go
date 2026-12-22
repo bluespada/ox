@@ -14,10 +14,11 @@ import (
 
 // Settings is the root of settings.json.
 type Settings struct {
-	DefaultModel  string   `json:"defaultModel"`
-	DefaultEffort string   `json:"defaultEffort,omitempty"`
-	DefaultShell  string   `json:"defaultShell,omitempty"`
-	Runtime       *Runtime `json:"runtime,omitempty"`
+	DefaultModel   string   `json:"defaultModel"`
+	DefaultEffort  string   `json:"defaultEffort,omitempty"`
+	DefaultShell   string   `json:"defaultShell,omitempty"`
+	FullScreenMode bool     `json:"fullScreenMode,omitempty"`
+	Runtime        *Runtime `json:"runtime,omitempty"`
 }
 
 func (s Settings) validate() error {
