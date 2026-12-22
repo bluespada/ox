@@ -36,6 +36,8 @@ type subscription[T any] struct {
 	_       [cacheLine]byte
 	ch      chan T
 	handler func(context.Context, T)
+	cancel  context.CancelFunc
+	removed chan struct{}
 	_       [cacheLine]byte
 }
 
@@ -78,25 +80,34 @@ func New(opts Options) (*Bus, error) {
 
 // On registers handler for key with payload type T. Multiple handlers may
 // share a key; all receive each emitted payload. The handler context is
-// canceled by Shutdown.
+// canceled by Shutdown. The handler stays registered until Shutdown; callers
+// that outlive one subscription use Subscribe and call its remove function.
 func (b *Bus) On[T any](key string, handler func(context.Context, T)) error {
+	_, err := b.Subscribe(key, handler)
+	return err
+}
+
+// Subscribe registers handler like On and returns a remove function that
+// unregisters the handler and waits for its goroutine to exit. remove is
+// idempotent and safe to call after Shutdown.
+func (b *Bus) Subscribe[T any](key string, handler func(context.Context, T)) (remove func(), err error) {
 	if b == nil {
-		return ErrClosed
+		return nil, ErrClosed
 	}
 	if key == "" {
-		return ErrInvalidKey
+		return nil, ErrInvalidKey
 	}
 	if handler == nil {
-		return ErrNilHandler
+		return nil, ErrNilHandler
 	}
 	if b.closed.v.Load() {
-		return ErrClosed
+		return nil, ErrClosed
 	}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed.v.Load() {
-		return ErrClosed
+		return nil, ErrClosed
 	}
 
 	current := *b.reg.Load()
@@ -109,22 +120,59 @@ func (b *Bus) On[T any](key string, handler func(context.Context, T)) error {
 	if existing, ok := current[key]; ok {
 		t, ok := existing.(*topic[T])
 		if !ok {
-			return ErrTypeMismatch
+			return nil, ErrTypeMismatch
 		}
 		handlers = append(handlers, t.handlers...)
 	}
-	sub := &subscription[T]{ch: make(chan T, b.opts.Capacity), handler: handler}
+	subCtx, subCancel := context.WithCancel(b.ctx)
+	sub := &subscription[T]{ch: make(chan T, b.opts.Capacity), handler: handler, cancel: subCancel, removed: make(chan struct{})}
 	handlers = append(handlers, sub)
 	next[key] = &topic[T]{handlers: handlers}
 	b.reg.Store(&next)
 
 	b.wg.Add(1)
-	go run(b.ctx, sub, &b.wg)
-	return nil
+	go run(subCtx, sub, &b.wg)
+
+	var once sync.Once
+	remove = func() {
+		once.Do(func() {
+			subCancel()
+			<-sub.removed
+			b.remove(key, sub)
+		})
+	}
+	return remove, nil
+}
+
+func (b *Bus) remove[T any](key string, target *subscription[T]) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	current := *b.reg.Load()
+	t, ok := current[key].(*topic[T])
+	if !ok {
+		return
+	}
+	kept := make([]*subscription[T], 0, len(t.handlers))
+	for _, sub := range t.handlers {
+		if sub != target {
+			kept = append(kept, sub)
+		}
+	}
+	next := make(registry, len(current))
+	for k, v := range current {
+		next[k] = v
+	}
+	if len(kept) == 0 {
+		delete(next, key)
+	} else {
+		next[key] = &topic[T]{handlers: kept}
+	}
+	b.reg.Store(&next)
 }
 
 func run[T any](ctx context.Context, sub *subscription[T], wg *sync.WaitGroup) {
 	defer wg.Done()
+	defer close(sub.removed)
 	for {
 		select {
 		case <-ctx.Done():
