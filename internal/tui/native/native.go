@@ -4,6 +4,7 @@ package native
 import (
 	"github.com/bluespada/ranch"
 
+	"github.com/bluespada/ox/internal/tui/features/completion"
 	"github.com/bluespada/ox/internal/tui/features/composer"
 	"github.com/bluespada/ox/internal/tui/features/footer"
 	"github.com/bluespada/ox/internal/tui/features/loading"
@@ -41,7 +42,14 @@ func Register(r *registry.Registry) error {
 			Name: "composer",
 			Slot: registry.SlotComposer,
 			Build: func(deps registry.Deps) ranch.Component {
-				return &composer.Component{Store: deps.Store, OnSubmit: deps.Submit, OnFlush: deps.Flush, OnCancel: deps.Cancel, OnQuit: deps.Quit}
+				return &composer.Component{Store: deps.Store, Sources: deps.Complete, OnSubmit: deps.Submit, OnFlush: deps.Flush, OnCancel: deps.Cancel, OnQuit: deps.Quit}
+			},
+		},
+		{
+			Name: "completion",
+			Slot: registry.SlotCompletion,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &completion.Component{Store: deps.Store}
 			},
 		},
 		{

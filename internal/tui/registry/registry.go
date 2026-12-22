@@ -10,6 +10,7 @@ import (
 
 	"github.com/bluespada/ranch"
 
+	"github.com/bluespada/ox/internal/tui/complete"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
@@ -22,7 +23,7 @@ var (
 
 // Slot names a fixed region of the shell layout. Slots render top to bottom
 // in the order of Slots: transcript, widget, loading indicator, composer,
-// footer.
+// completion menu, footer.
 type Slot string
 
 const (
@@ -30,11 +31,12 @@ const (
 	SlotWidget     Slot = "widget"
 	SlotLoading    Slot = "loading"
 	SlotComposer   Slot = "composer"
+	SlotCompletion Slot = "completion"
 	SlotFooter     Slot = "footer"
 )
 
 // Slots lists every slot in layout order.
-var Slots = []Slot{SlotTranscript, SlotWidget, SlotLoading, SlotComposer, SlotFooter}
+var Slots = []Slot{SlotTranscript, SlotWidget, SlotLoading, SlotComposer, SlotCompletion, SlotFooter}
 
 func (s Slot) valid() bool {
 	for _, slot := range Slots {
@@ -54,6 +56,9 @@ type Deps struct {
 	Flush  func() (string, bool)
 	Cancel func()
 	Quit   func()
+	// Complete supplies the /command, @file, and $skill sources the composer
+	// completes from. A zero value disables the menu.
+	Complete complete.Sources
 	// Chrome reports the rows the shell draws outside the transcript on the
 	// current frame, so a component bounding a viewport subtracts the real
 	// height instead of a fixed estimate. It is nil outside the shell.

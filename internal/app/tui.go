@@ -56,8 +56,9 @@ func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error 
 		mode = ranch.AltRenderer
 	}
 	opts := tui.Options{
-		Inline: mode == ranch.InlineRenderer,
-		Theme:  screenTheme(in, out),
+		Inline:   mode == ranch.InlineRenderer,
+		Theme:    screenTheme(in, out),
+		Complete: a.screenSources(),
 		Listen: func(handler func(payload.TurnEvent)) error {
 			for _, name := range turnTopics {
 				if err := a.bus.On(name, func(_ context.Context, ev payload.TurnEvent) {
@@ -79,6 +80,7 @@ func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error 
 	if err != nil {
 		return err
 	}
+	a.quit = ranch.Quit
 	controls := newTurnController(ctx, a, screen.Store)
 	screen.OnSubmit = controls.submit
 	screen.OnFlush = controls.flush

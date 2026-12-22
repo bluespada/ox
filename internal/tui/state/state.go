@@ -55,6 +55,33 @@ type Queued struct {
 	Mode string
 }
 
+// MenuKind says what the completion menu is completing: /command, @file, or
+// $skill.
+type MenuKind uint8
+
+const (
+	KindCommand MenuKind = iota
+	KindFile
+	KindSkill
+)
+
+// Completion is one suggestion in the menu below the composer.
+type Completion struct {
+	Value       string
+	Label       string
+	Description string
+}
+
+// Menu is the completion list drawn under the composer. Start and End are
+// rune offsets of the token it completes in Draft; an empty Items hides it.
+type Menu struct {
+	Kind     MenuKind
+	Start    int
+	End      int
+	Items    []Completion
+	Selected int
+}
+
 // State is the whole screen state. Inline is true when the shell draws inline
 // instead of on the alternate screen: the transcript then keeps its natural
 // height instead of filling the viewport.
@@ -62,6 +89,7 @@ type State struct {
 	Entries []Entry
 	Queue   []Queued
 	Draft   string
+	Menu    Menu
 	Cursor  ranch.InputCursor
 	Status  Status
 	Inline  bool
@@ -125,6 +153,11 @@ func DeliverQueued(s *Store, text string) bool {
 		recordUser(st, text)
 	})
 	return found
+}
+
+// ClearTranscript removes every transcript entry.
+func ClearTranscript(s *Store) {
+	s.Update(func(st *State) { st.Entries = nil })
 }
 
 // Note appends a system entry, used for queue rejections and drop reasons.
@@ -269,6 +302,32 @@ func SetDraft(s *Store, text string) {
 // SetCursor replaces the composer caret.
 func SetCursor(s *Store, cursor ranch.InputCursor) {
 	s.Update(func(st *State) { st.Cursor = cursor })
+}
+
+// SetMenu replaces the completion menu.
+func SetMenu(s *Store, menu Menu) {
+	s.Update(func(st *State) {
+		if menu.Selected < 0 || menu.Selected >= len(menu.Items) {
+			menu.Selected = 0
+		}
+		st.Menu = menu
+	})
+}
+
+// MoveMenu moves the selection by delta, wrapping around the items.
+func MoveMenu(s *Store, delta int) {
+	s.Update(func(st *State) {
+		if len(st.Menu.Items) == 0 {
+			return
+		}
+		n := len(st.Menu.Items)
+		st.Menu.Selected = ((st.Menu.Selected+delta)%n + n) % n
+	})
+}
+
+// CloseMenu hides the completion menu.
+func CloseMenu(s *Store) {
+	s.Update(func(st *State) { st.Menu = Menu{} })
 }
 
 // SetStatus replaces the status bar state.

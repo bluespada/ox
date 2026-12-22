@@ -10,6 +10,7 @@ import (
 	"github.com/bluespada/ranch-ui-kit/themes"
 
 	"github.com/bluespada/ox/internal/schema/events/payload"
+	"github.com/bluespada/ox/internal/tui/complete"
 	"github.com/bluespada/ox/internal/tui/native"
 	"github.com/bluespada/ox/internal/tui/registry"
 	"github.com/bluespada/ox/internal/tui/state"
@@ -33,6 +34,9 @@ type Options struct {
 	// Theme is the active theme. Nil uses the theme generated from the
 	// terminal colors.
 	Theme uikit.Theme
+	// Complete supplies the /command, @file, and $skill sources the composer
+	// completes from. A zero value disables the completion menu.
+	Complete complete.Sources
 	// Listen attaches handler to the event bus. The screen applies every
 	// turn event through it instead of being written to directly; nil
 	// leaves the screen driven only by its own actions.
@@ -85,9 +89,10 @@ func New(opts Options) (*App, error) {
 		return nil, err
 	}
 	app.shell = NewShell(store, app.Components, registry.Deps{
-		Submit: app.submit,
-		Flush:  app.flush,
-		Cancel: app.cancel,
+		Complete: opts.Complete,
+		Submit:   app.submit,
+		Flush:    app.flush,
+		Cancel:   app.cancel,
 		Quit: func() {
 			if app.quit != nil {
 				app.quit()

@@ -5,6 +5,7 @@ import (
 
 	"github.com/bluespada/ranch"
 
+	"github.com/bluespada/ox/internal/tui/complete"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
@@ -142,5 +143,160 @@ func TestShouldQuitWhenCtrlCPressedOnEmptyIdleComposer(t *testing.T) {
 	c.OnKey(ranch.Key{Code: ranch.KeyC, Mods: ranch.ModCtrl})
 	if quits != 1 {
 		t.Fatalf("quits = %d, want 1", quits)
+	}
+}
+
+func menuComposer() (component *Component, store *state.Store) {
+	store = state.New(state.State{})
+	component = &Component{
+		Store: store,
+		Sources: complete.Sources{
+			Commands: []state.Completion{
+				{Value: "help", Label: "help"},
+				{Value: "model", Label: "model"},
+			},
+			Skills: []state.Completion{{Value: "research", Label: "$research"}},
+		},
+	}
+	return component, store
+}
+
+// openMenu seeds the draft and caret the way an edit does, then refreshes the
+// menu; the input engine's Edit callback refreshes the same way.
+func openMenu(t *testing.T, c *Component, store *state.Store, draft string) {
+	t.Helper()
+	state.SetDraft(store, draft)
+	state.SetCursor(store, ranch.InputCursor{X: len([]rune(draft))})
+	c.refresh()
+}
+
+func TestShouldOpenMenuWhenSlashTyped(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "/")
+	if len(store.Get().Menu.Items) != 2 {
+		t.Fatalf("menu items = %+v, want help and model", store.Get().Menu.Items)
+	}
+}
+
+func TestShouldAcceptSelectedCompletionWhenTabPressed(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "/he")
+	if !c.OnKey(ranch.Key{Code: ranch.KeyTab}) {
+		t.Fatal("OnKey returned false for tab, want handled")
+	}
+	if got := store.Get().Draft; got != "/help " {
+		t.Fatalf("draft = %q, want /help with a trailing space", got)
+	}
+	if len(store.Get().Menu.Items) != 0 {
+		t.Fatalf("menu items = %+v, want closed after accept", store.Get().Menu.Items)
+	}
+}
+
+func TestShouldMoveSelectionWhenArrowPressedWithMenuOpen(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "/")
+	if !c.OnKey(ranch.Key{Code: ranch.KeyDown}) {
+		t.Fatal("OnKey returned false for down, want handled")
+	}
+	if got := store.Get().Menu.Selected; got != 1 {
+		t.Fatalf("selected = %d, want 1 after one down", got)
+	}
+	if !c.OnKey(ranch.Key{Code: ranch.KeyUp}) {
+		t.Fatal("OnKey returned false for up, want handled")
+	}
+	if got := store.Get().Menu.Selected; got != 0 {
+		t.Fatalf("selected = %d, want 0 after one up", got)
+	}
+}
+
+func TestShouldSubmitOnEnterWhenMenuClosed(t *testing.T) {
+	c, store := menuComposer()
+	state.SetDraft(store, "plain")
+	got := ""
+	c.OnSubmit = func(prompt string) { got = prompt }
+	handler := c.cursorHandler()
+	if _, _, err := handler(ranch.Key{Code: ranch.KeyEnter}, 0, 0); err != nil {
+		t.Fatalf("cursor handler error = %v, want nil", err)
+	}
+	if got != "plain" {
+		t.Fatalf("submitted = %q, want plain", got)
+	}
+}
+
+func TestShouldDismissMenuWhenEscapePressed(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "/")
+	if !c.OnKey(ranch.Key{Code: ranch.KeyEsc}) {
+		t.Fatal("OnKey returned false for escape, want handled to close the menu")
+	}
+	if len(store.Get().Menu.Items) != 0 {
+		t.Fatalf("menu items = %+v, want dismissed", store.Get().Menu.Items)
+	}
+}
+
+func TestShouldCloseMenuWhenTokenNoLongerCompletes(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "/")
+	state.SetDraft(store, "/help ")
+	state.SetCursor(store, ranch.InputCursor{X: 6})
+	c.refresh()
+	if len(store.Get().Menu.Items) != 0 {
+		t.Fatalf("menu items = %+v, want closed after the token ends", store.Get().Menu.Items)
+	}
+}
+
+func TestShouldCompleteSkillWhenDollarTokenTyped(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "$re")
+	c.OnKey(ranch.Key{Code: ranch.KeyTab})
+	if got := store.Get().Draft; got != "$research " {
+		t.Fatalf("draft = %q, want $research with a trailing space", got)
+	}
+}
+
+func TestShouldExecuteSelectedCommandDirectlyWhenEnterPressedOnCommandMenu(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "/")
+	got := ""
+	c.OnSubmit = func(prompt string) { got = prompt }
+	handler := c.cursorHandler()
+	if _, _, err := handler(ranch.Key{Code: ranch.KeyEnter}, 0, 0); err != nil {
+		t.Fatalf("cursor handler error = %v, want handled", err)
+	}
+	if got != "/help" {
+		t.Fatalf("submitted = %q, want /help run directly without completing first", got)
+	}
+	if len(store.Get().Menu.Items) != 0 {
+		t.Fatalf("menu = %+v, want closed after the command ran", store.Get().Menu.Items)
+	}
+}
+
+func TestShouldCompleteSkillInsteadOfSubmittingWhenEnterPressedOnSkillMenu(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "$re")
+	submitted := false
+	c.OnSubmit = func(string) { submitted = true }
+	handler := c.cursorHandler()
+	if _, _, err := handler(ranch.Key{Code: ranch.KeyEnter}, 0, 0); err != nil {
+		t.Fatalf("cursor handler error = %v, want handled", err)
+	}
+	if submitted {
+		t.Fatal("OnSubmit called for a skill completion, want it inserted into the draft")
+	}
+	if got := store.Get().Draft; got != "$research " {
+		t.Fatalf("draft = %q, want the skill completed into the draft", got)
+	}
+}
+
+func TestShouldRunSelectedCommandWhenEnterReachesOnKeyWithMenuOpen(t *testing.T) {
+	c, store := menuComposer()
+	openMenu(t, c, store, "/")
+	got := ""
+	c.OnSubmit = func(prompt string) { got = prompt }
+	if !c.OnKey(ranch.Key{Code: ranch.KeyEnter}) {
+		t.Fatal("OnKey returned false for enter, want handled")
+	}
+	if got != "/help" {
+		t.Fatalf("submitted = %q, want /help", got)
 	}
 }

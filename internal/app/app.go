@@ -52,6 +52,9 @@ type App struct {
 
 	store   *sessions.Store
 	history []transport.Message
+
+	// quit stops the screen loop; nil outside a running screen.
+	quit func()
 }
 
 type runDeps struct {

@@ -74,6 +74,9 @@ func newTurnController(ctx context.Context, app *App, store *state.Store) *turnC
 // submit starts a turn when idle, or queues the message as steering or
 // follow-up when a turn runs.
 func (c *turnController) submit(prompt string) {
+	if c.dispatch(prompt) {
+		return
+	}
 	c.emitQueue(events.EventInputSubmit, payload.QueuePayload{Text: prompt, Mode: payload.ModeSteer})
 	if c.begin(prompt) {
 		return
