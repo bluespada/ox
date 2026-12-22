@@ -614,3 +614,28 @@ func TestShouldAbortToolCallWhenOnStepFails(t *testing.T) {
 		t.Errorf("tool arguments = %#v, want none", tool.arguments)
 	}
 }
+
+func TestShouldEmitToolCallCanceledWhenToolStopsOnCancel(t *testing.T) {
+	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{}`)}
+	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, err: context.Canceled}
+	script := &streamScript{events: [][]transport.Event{
+		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
+		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	}}
+	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	var observed []transport.Event
+
+	if _, err := New(Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, func(ev transport.Event) error {
+		observed = append(observed, ev)
+		return nil
+	}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(observed) != 4 {
+		t.Fatalf("observed events = %d, want 4", len(observed))
+	}
+	canceled := observed[2]
+	if canceled.Type != events.EventToolCallCanceled || canceled.ToolCall == nil || canceled.ToolCall.ID != "c1" {
+		t.Errorf("event 2 = %#v, want tool_call_canceled c1", canceled)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/bluespada/ox/internal/core/runtime"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/transport"
 )
@@ -27,13 +28,22 @@ type Step struct {
 
 // Agent runs provider streams and tool calls for one conversation.
 type Agent struct {
-	tools  []Tool
-	onStep func(Step) error
+	tools          []Tool
+	onStep         func(Step) error
+	maxOutputChars int
 }
 
 // New builds an Agent with the given options.
 func New(opts Options) *Agent {
-	return &Agent{tools: append([]Tool(nil), opts.Tools...), onStep: opts.OnStep}
+	maxOutputChars := opts.MaxOutputChars
+	if maxOutputChars == 0 {
+		maxOutputChars = runtime.DefaultMaxOutputChars
+	}
+	return &Agent{
+		tools:          append([]Tool(nil), opts.Tools...),
+		onStep:         opts.OnStep,
+		maxOutputChars: maxOutputChars,
+	}
 }
 
 // Run requests completions for base and runs requested tools until the model
@@ -50,7 +60,7 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		request.Messages = messages
+		request.Messages = limitToolMessages(messages, a.maxOutputChars)
 		response, err := complete(ctx, stream, &request, onEvent)
 		if err != nil {
 			return nil, err
@@ -91,11 +101,14 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 					return nil, err
 				}
 			}
-			message := a.callTool(ctx, call)
+			message, err := a.callTool(ctx, call)
 			end := transport.Event{Type: events.EventToolCallEnd, ToolCall: &call, Result: message.Text}
 			if message.IsError {
 				end.Result = ""
 				end.Error = message.Text
+			}
+			if err != nil && canceled(ctx, err) {
+				end.Type = events.EventToolCallCanceled
 			}
 			if onEvent != nil {
 				if err := onEvent(end); err != nil {
@@ -125,7 +138,7 @@ func (a *Agent) toolDefinitions() []transport.Tool {
 	return defs
 }
 
-func (a *Agent) callTool(ctx context.Context, call transport.ToolCall) transport.Message {
+func (a *Agent) callTool(ctx context.Context, call transport.ToolCall) (transport.Message, error) {
 	result, err := a.dispatch(ctx, call)
 	message := transport.Message{
 		Role:       transport.RoleTool,
@@ -137,7 +150,12 @@ func (a *Agent) callTool(ctx context.Context, call transport.ToolCall) transport
 		message.Text = err.Error()
 		message.IsError = true
 	}
-	return message
+	return message, err
+}
+
+// canceled reports whether a tool call stopped because its context ended.
+func canceled(ctx context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil
 }
 
 func (a *Agent) dispatch(ctx context.Context, call transport.ToolCall) (string, error) {
