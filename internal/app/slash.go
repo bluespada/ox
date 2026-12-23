@@ -95,22 +95,42 @@ func (a *App) sessionItems(tab int, query string) []state.SessionItem {
 func (c *turnController) replayTranscript() {
 	var entries []state.Entry
 	if store := c.app.activeStore(); store != nil {
-		for _, msg := range store.Transcript() {
-			entries = append(entries, transcriptEntry(msg))
-		}
+		entries = replayEntries(store.Transcript())
 	}
 	state.LoadTranscript(c.store, entries)
 }
 
-func transcriptEntry(msg transport.Message) state.Entry {
-	switch msg.Role {
-	case transport.RoleUser:
-		return state.Entry{Role: state.RoleUser, Text: msg.Text}
-	case transport.RoleAssistant:
-		return state.Entry{Role: state.RoleAssistant, Text: msg.Text}
-	default:
-		return state.Entry{Role: state.RoleTool, Name: msg.ToolName, Text: msg.Text}
+// replayEntries turns saved messages into transcript entries. A tool message
+// carries only its result, so its arguments come from the assistant message
+// that called it, and an assistant message with only tool calls adds no row:
+// the live screen drops that empty placeholder when the call starts.
+func replayEntries(messages []transport.Message) []state.Entry {
+	args := make(map[string]string)
+	for _, msg := range messages {
+		for _, call := range msg.ToolCalls {
+			args[call.ID] = string(call.Arguments)
+		}
 	}
+	entries := make([]state.Entry, 0, len(messages))
+	for _, msg := range messages {
+		switch msg.Role {
+		case transport.RoleUser:
+			entries = append(entries, state.Entry{Role: state.RoleUser, Text: msg.Text})
+		case transport.RoleAssistant:
+			if msg.Text == "" {
+				continue
+			}
+			entries = append(entries, state.Entry{Role: state.RoleAssistant, Text: msg.Text})
+		case transport.RoleTool:
+			entry := state.Entry{Role: state.RoleTool, Name: msg.ToolName, Args: args[msg.ToolCallID], Result: msg.Text}
+			if msg.IsError {
+				entry.Result = ""
+				entry.Error = msg.Text
+			}
+			entries = append(entries, entry)
+		}
+	}
+	return entries
 }
 
 // requestQuit stops the screen loop. The hook is nil outside a running screen,
