@@ -104,6 +104,9 @@ func screenTheme(in io.Reader, out io.Writer) uikit.Theme {
 	if !inOK || !outOK {
 		return tuitheme.New(tuitheme.Terminal{})
 	}
+	if os.Getenv("TERM") == "dumb" || os.Getenv("NO_COLOR") != "" {
+		return tuitheme.New(tuitheme.Terminal{})
+	}
 	return tuitheme.Detect(inFile, outFile)
 }
 
