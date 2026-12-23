@@ -3,6 +3,7 @@ package composer
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/bluespada/ranch"
@@ -108,9 +109,11 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 	}
 }
 
-// OnKey implements ranch.KeyHandler. Plain Enter submits, Ctrl+Down flushes
-// the queue into the draft, Escape cancels a busy turn, and Control-C clears
-// the draft, then cancels a busy turn, then quits.
+// OnKey implements ranch.KeyHandler. Plain Enter runs the selected /command or
+// completion, or submits the draft. Up, Down, and Tab move or accept the menu.
+// Escape dismisses the menu, then cancels a busy turn. Ctrl+Down flushes the
+// queue into the draft. Control-C clears the draft, then cancels a busy turn,
+// then quits.
 func (c *Component) OnKey(key ranch.Key) bool {
 	if key.Kind == ranch.KeyRelease {
 		return false
@@ -158,78 +161,49 @@ func (c *Component) OnKey(key ranch.Key) bool {
 	return true
 }
 
+// composer returns the store's composer transitions.
+func (c *Component) composer() state.Composer { return state.Composer{Store: c.Store} }
+
 // refresh recomputes the menu for the draft and caret. OnCursorChange runs
 // after an edit too, so the menu follows the token under the caret.
 func (c *Component) refresh() {
 	current := c.Store.Get()
 	match, ok := complete.Detect(c.Sources, current.Draft, current.Cursor)
-	if !ok {
-		state.CloseMenu(c.Store)
+	menu := state.Menu{}
+	if ok {
+		menu = state.Menu{Kind: match.Kind, Start: match.Start, End: match.End, Items: match.Items}
+	}
+	if menu.Kind == current.Menu.Kind && menu.Start == current.Menu.Start && menu.End == current.Menu.End &&
+		menu.Selected == current.Menu.Selected && slices.Equal(menu.Items, current.Menu.Items) {
 		return
 	}
-	state.SetMenu(c.Store, state.Menu{
-		Kind:  match.Kind,
-		Start: match.Start,
-		End:   match.End,
-		Items: match.Items,
-	})
-}
-
-// menuOpen reports whether the completion menu is showing.
-func (c *Component) menuOpen() bool {
-	return len(c.Store.Get().Menu.Items) > 0
+	c.composer().Edit(current.Draft, current.Cursor, menu)
 }
 
 // moveMenu moves the menu selection and reports whether it handled the key.
-func (c *Component) moveMenu(delta int) bool {
-	if !c.menuOpen() {
-		return false
-	}
-	state.MoveMenu(c.Store, delta)
-	return true
-}
+func (c *Component) moveMenu(delta int) bool { return c.composer().Move(delta) }
 
 // dismiss closes the menu and reports whether it was open.
-func (c *Component) dismiss() bool {
-	if !c.menuOpen() {
-		return false
-	}
-	state.CloseMenu(c.Store)
-	return true
-}
+func (c *Component) dismiss() bool { return c.composer().Close() }
 
 // runCommand submits the selected command straight from the menu when Enter
 // is pressed on a /command token, so /q runs /quit without first inserting it
 // into the draft. Other tokens still complete into the draft on Enter.
 func (c *Component) runCommand() bool {
 	menu := c.Store.Get().Menu
-	if len(menu.Items) == 0 || menu.Kind != state.KindCommand {
+	if len(menu.Items) == 0 || menu.Kind != complete.KindCommand {
 		return false
 	}
 	c.accept()
 	c.submit()
-	state.SetDraft(c.Store, "")
-	state.SetCursor(c.Store, ranch.InputCursor{})
+	c.composer().ReplaceDraft("")
 	return true
 }
 
 // accept applies the selected completion into the draft and reports whether
 // the menu was open. The caret lands after the inserted value so typing
 // continues where the suggestion ended.
-func (c *Component) accept() bool {
-	current := c.Store.Get()
-	menu := current.Menu
-	if len(menu.Items) == 0 {
-		return false
-	}
-	index := min(max(menu.Selected, 0), len(menu.Items)-1)
-	value := menu.Items[index].Value
-	draft, caret := complete.Apply(current.Draft, menu.Start, menu.End, menu.Kind, value)
-	state.CloseMenu(c.Store)
-	state.SetDraft(c.Store, draft)
-	state.SetCursor(c.Store, caret)
-	return true
-}
+func (c *Component) accept() bool { return c.composer().Accept() }
 
 // isCtrlC reports whether key is Control-C, either the control character a
 // legacy terminal sends or c with the control modifier a Kitty terminal sends.
@@ -239,13 +213,10 @@ func isCtrlC(key ranch.Key) bool {
 
 // ctrlC clears a non-empty draft, else cancels a busy turn, else quits.
 func (c *Component) ctrlC() {
-	current := c.Store.Get()
-	if current.Draft != "" {
-		state.SetDraft(c.Store, "")
-		state.SetCursor(c.Store, ranch.InputCursor{})
+	if c.composer().ClearDraft() {
 		return
 	}
-	if current.Status.Busy {
+	if c.Store.Get().Status.Busy {
 		if c.OnCancel != nil {
 			c.OnCancel()
 		}
@@ -265,9 +236,7 @@ func (c *Component) flush() {
 	if !ok {
 		return
 	}
-	state.CloseMenu(c.Store)
-	state.SetDraft(c.Store, text)
-	state.SetCursor(c.Store, ranch.InputCursor{})
+	c.composer().ReplaceDraft(text)
 }
 
 // submit hands the trimmed draft to OnSubmit. The controller clears the draft
@@ -277,7 +246,7 @@ func (c *Component) submit() {
 	if prompt == "" {
 		return
 	}
-	state.CloseMenu(c.Store)
+	c.composer().Close()
 	if c.OnSubmit != nil {
 		c.OnSubmit(prompt)
 	}

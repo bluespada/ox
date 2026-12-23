@@ -6,12 +6,10 @@ import (
 	"testing"
 
 	"github.com/bluespada/ranch"
-
-	"github.com/bluespada/ox/internal/tui/state"
 )
 
-func commands() []state.Completion {
-	return []state.Completion{
+func commands() []Completion {
+	return []Completion{
 		{Value: "help", Label: "help", Description: "Show keys"},
 		{Value: "model", Label: "model"},
 		{Value: "clear", Label: "clear"},
@@ -23,7 +21,7 @@ func TestShouldSuggestCommandsWhenSlashStartsLine(t *testing.T) {
 	if !ok {
 		t.Fatal("Detect returned false, want command match")
 	}
-	if match.Kind != state.KindCommand || match.Prefix != "he" || match.Start != 0 || match.End != 3 {
+	if match.Kind != KindCommand || match.Prefix != "he" || match.Start != 0 || match.End != 3 {
 		t.Fatalf("match = %+v, want command /he at 0..3", match)
 	}
 	if len(match.Items) != 1 || match.Items[0].Value != "help" {
@@ -47,17 +45,17 @@ func TestShouldIgnoreSlashOnLaterLineWithText(t *testing.T) {
 }
 
 func TestShouldSuggestFilesWhenAtPrefixTyped(t *testing.T) {
-	sources := Sources{Files: func(query string) []state.Completion {
+	sources := Sources{Files: func(query string) []Completion {
 		if query != "sr" {
 			t.Fatalf("query = %q, want sr", query)
 		}
-		return []state.Completion{{Value: "src/main.go", Label: "@src/main.go"}}
+		return []Completion{{Value: "src/main.go", Label: "@src/main.go"}}
 	}}
 	match, ok := Detect(sources, "look @sr", ranch.InputCursor{X: 8})
 	if !ok {
 		t.Fatal("Detect returned false, want file match")
 	}
-	if match.Kind != state.KindFile || match.Start != 5 || match.End != 8 {
+	if match.Kind != KindFile || match.Start != 5 || match.End != 8 {
 		t.Fatalf("match = %+v, want file token at 5..8", match)
 	}
 	if len(match.Items) != 1 || match.Items[0].Value != "src/main.go" {
@@ -72,7 +70,7 @@ func TestShouldDisableMentionsWhenNoFileLister(t *testing.T) {
 }
 
 func TestShouldSuggestSkillsWhenDollarPrefixTyped(t *testing.T) {
-	sources := Sources{Skills: []state.Completion{
+	sources := Sources{Skills: []Completion{
 		{Value: "research", Label: "$research"},
 		{Value: "teach-me", Label: "$teach-me"},
 	}}
@@ -80,7 +78,7 @@ func TestShouldSuggestSkillsWhenDollarPrefixTyped(t *testing.T) {
 	if !ok {
 		t.Fatal("Detect returned false, want skill match")
 	}
-	if match.Kind != state.KindSkill || len(match.Items) != 1 || match.Items[0].Value != "teach-me" {
+	if match.Kind != KindSkill || len(match.Items) != 1 || match.Items[0].Value != "teach-me" {
 		t.Fatalf("match = %+v, want only teach-me", match)
 	}
 }
@@ -102,7 +100,7 @@ func TestShouldFindTokenUnderCaretWhenCaretIsMidToken(t *testing.T) {
 }
 
 func TestShouldReplaceTokenAndAddSpaceWhenApplied(t *testing.T) {
-	draft, caret := Apply("hello /mo", 6, 9, state.KindCommand, "model")
+	draft, caret := Apply("hello /mo", 6, 9, KindCommand, "model")
 	if draft != "hello /model " {
 		t.Fatalf("draft = %q, want hello /model with trailing space", draft)
 	}
@@ -112,7 +110,7 @@ func TestShouldReplaceTokenAndAddSpaceWhenApplied(t *testing.T) {
 }
 
 func TestShouldKeepCompletingDirectoryWhenAppliedValueEndsInSlash(t *testing.T) {
-	draft, caret := Apply("@sr", 0, 3, state.KindFile, "src/")
+	draft, caret := Apply("@sr", 0, 3, KindFile, "src/")
 	if draft != "@src/" {
 		t.Fatalf("draft = %q, want @src/ with no space", draft)
 	}
@@ -122,14 +120,14 @@ func TestShouldKeepCompletingDirectoryWhenAppliedValueEndsInSlash(t *testing.T) 
 }
 
 func TestShouldKeepSurroundingTextWhenApplied(t *testing.T) {
-	draft, _ := Apply("$re read the docs", 0, 3, state.KindSkill, "research")
+	draft, _ := Apply("$re read the docs", 0, 3, KindSkill, "research")
 	if draft != "$research read the docs" {
 		t.Fatalf("draft = %q, want $research then the rest", draft)
 	}
 }
 
 func TestShouldReturnDraftUnchangedWhenOffsetsOutOfRange(t *testing.T) {
-	draft, _ := Apply("abc", 0, 9, state.KindCommand, "help")
+	draft, _ := Apply("abc", 0, 9, KindCommand, "help")
 	if draft != "abc" {
 		t.Fatalf("draft = %q, want abc unchanged", draft)
 	}

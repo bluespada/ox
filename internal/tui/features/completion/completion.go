@@ -69,23 +69,3 @@ func firstLine(text string) string {
 	}
 	return text
 }
-
-// OnKey implements ranch.KeyHandler. Up and Down move the selection while the
-// menu is open; every other key falls through to typing.
-func (c *Component) OnKey(key ranch.Key) bool {
-	if key.Kind == ranch.KeyRelease || key.Mods != 0 {
-		return false
-	}
-	if len(c.Store.Get().Menu.Items) == 0 {
-		return false
-	}
-	switch key.Code {
-	case ranch.KeyUp:
-		state.MoveMenu(c.Store, -1)
-		return true
-	case ranch.KeyDown:
-		state.MoveMenu(c.Store, 1)
-		return true
-	}
-	return false
-}

@@ -3,8 +3,6 @@ package completion
 import (
 	"testing"
 
-	"github.com/bluespada/ranch"
-
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
@@ -29,19 +27,19 @@ func TestShouldRenderItemsWhenMenuOpen(t *testing.T) {
 	}
 }
 
-func TestShouldMoveSelectionWhenArrowPressedWithMenuOpen(t *testing.T) {
+func TestShouldMoveSelectionWhenMenuOpen(t *testing.T) {
 	store := state.New(state.State{Menu: state.Menu{
 		Items: []state.Completion{{Value: "a", Label: "a"}, {Value: "b", Label: "b"}},
 	}})
-	c := &Component{Store: store}
-	if !c.OnKey(ranch.Key{Code: ranch.KeyDown}) {
-		t.Fatal("OnKey returned false for down, want handled")
+	c := state.Composer{Store: store}
+	if !c.Move(1) {
+		t.Fatal("Move returned false for down, want moved")
 	}
 	if got := store.Get().Menu.Selected; got != 1 {
 		t.Fatalf("selected = %d, want 1", got)
 	}
-	if !c.OnKey(ranch.Key{Code: ranch.KeyUp}) {
-		t.Fatal("OnKey returned false for up, want handled")
+	if !c.Move(-1) {
+		t.Fatal("Move returned false for up, want moved")
 	}
 	if got := store.Get().Menu.Selected; got != 0 {
 		t.Fatalf("selected = %d, want 0", got)
@@ -49,9 +47,8 @@ func TestShouldMoveSelectionWhenArrowPressedWithMenuOpen(t *testing.T) {
 }
 
 func TestShouldIgnoreArrowWhenMenuClosed(t *testing.T) {
-	store := state.New(state.State{})
-	c := &Component{Store: store}
-	if c.OnKey(ranch.Key{Code: ranch.KeyDown}) {
-		t.Fatal("OnKey returned true with the menu closed, want unhandled")
+	c := state.Composer{Store: state.New(state.State{})}
+	if c.Move(1) {
+		t.Fatal("Move returned true with the menu closed, want not moved")
 	}
 }

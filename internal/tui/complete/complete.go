@@ -6,28 +6,43 @@ import (
 	"strings"
 
 	"github.com/bluespada/ranch"
-
-	"github.com/bluespada/ox/internal/tui/state"
 )
+
+// Kind names the trigger of a completion token: /command, @file, or $skill.
+type Kind uint8
+
+const (
+	KindCommand Kind = iota
+	KindFile
+	KindSkill
+)
+
+// Completion is one suggestion: the value inserted into the draft, the label
+// the menu draws, and a short description.
+type Completion struct {
+	Value       string
+	Label       string
+	Description string
+}
 
 // Match is the token under the caret. Start and End are rune offsets into the
 // draft covering the trigger and the text typed so far; Prefix is the text
 // after the trigger. Items hold values without the trigger.
 type Match struct {
-	Kind   state.MenuKind
+	Kind   Kind
 	Start  int
 	End    int
 	Prefix string
-	Items  []state.Completion
+	Items  []Completion
 }
 
 // Sources are the items a draft can complete from. Item values carry no
 // trigger; the label may, and is what the menu draws.
 type Sources struct {
-	Commands []state.Completion
-	Skills   []state.Completion
+	Commands []Completion
+	Skills   []Completion
 	// Files lists paths under query; nil disables @mentions.
-	Files func(query string) []state.Completion
+	Files func(query string) []Completion
 }
 
 // Detect returns the token under cursor and its suggestions. It reports false
@@ -41,20 +56,20 @@ func Detect(sources Sources, draft string, cursor ranch.InputCursor) (Match, boo
 	}
 	token := string(runes[start:end])
 	before := string(runes[start:offset])
-	var kind state.MenuKind
+	var kind Kind
 	var prefix string
 	switch {
 	case strings.HasPrefix(token, "/") && lineIsSpace(runes, start):
-		kind, prefix = state.KindCommand, strings.TrimPrefix(before, "/")
+		kind, prefix = KindCommand, strings.TrimPrefix(before, "/")
 	case strings.HasPrefix(token, "@"):
-		kind, prefix = state.KindFile, strings.TrimPrefix(before, "@")
+		kind, prefix = KindFile, strings.TrimPrefix(before, "@")
 	case strings.HasPrefix(token, "$"):
-		kind, prefix = state.KindSkill, strings.TrimPrefix(before, "$")
+		kind, prefix = KindSkill, strings.TrimPrefix(before, "$")
 	default:
 		return Match{}, false
 	}
-	var items []state.Completion
-	if kind == state.KindFile {
+	var items []Completion
+	if kind == KindFile {
 		if sources.Files == nil {
 			return Match{}, false
 		}
@@ -69,13 +84,13 @@ func Detect(sources Sources, draft string, cursor ranch.InputCursor) (Match, boo
 }
 
 // Trigger returns the sigil that opens a kind of token.
-func Trigger(kind state.MenuKind) string {
+func Trigger(kind Kind) string {
 	switch kind {
-	case state.KindCommand:
+	case KindCommand:
 		return "/"
-	case state.KindFile:
+	case KindFile:
 		return "@"
-	case state.KindSkill:
+	case KindSkill:
 		return "$"
 	}
 	return ""
@@ -84,7 +99,7 @@ func Trigger(kind state.MenuKind) string {
 // Apply replaces the token at start..end with trigger and value and returns
 // the new draft and caret. It appends a space unless the value ends in a
 // slash, so an accepted directory keeps completing.
-func Apply(draft string, start, end int, kind state.MenuKind, value string) (string, ranch.InputCursor) {
+func Apply(draft string, start, end int, kind Kind, value string) (string, ranch.InputCursor) {
 	runes := []rune(draft)
 	if start < 0 || start > len(runes) || end < start || end > len(runes) {
 		return draft, ranch.InputCursor{}
@@ -104,23 +119,23 @@ func Apply(draft string, start, end int, kind state.MenuKind, value string) (str
 	return string(out), cursorAt(out, caret)
 }
 
-func (s Sources) items(kind state.MenuKind) []state.Completion {
+func (s Sources) items(kind Kind) []Completion {
 	switch kind {
-	case state.KindCommand:
+	case KindCommand:
 		return s.Commands
-	case state.KindSkill:
+	case KindSkill:
 		return s.Skills
 	}
 	return nil
 }
 
 // filter keeps items whose value or label starts with prefix, ignoring case.
-func filter(items []state.Completion, prefix string) []state.Completion {
+func filter(items []Completion, prefix string) []Completion {
 	if len(items) == 0 {
 		return nil
 	}
 	lower := strings.ToLower(prefix)
-	out := make([]state.Completion, 0, len(items))
+	out := make([]Completion, 0, len(items))
 	for _, item := range items {
 		if strings.HasPrefix(strings.ToLower(item.Value), lower) || strings.HasPrefix(strings.ToLower(item.Label), lower) {
 			out = append(out, item)

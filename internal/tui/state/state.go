@@ -6,11 +6,13 @@ package state
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
+	"github.com/bluespada/ox/internal/tui/complete"
 )
 
 // Role marks who produced a transcript entry.
@@ -36,7 +38,25 @@ type Entry struct {
 	Pending   bool
 	Error     string
 	Cancelled bool
+
+	// version changes whenever the entry changes, so a view can cache the
+	// measured height of a row and reuse it while the version holds.
+	version uint64
 }
+
+// Version reports the entry's version, which changes whenever the entry does.
+// A view uses it to cache work per row state.
+func (e Entry) Version() uint64 { return e.version }
+
+// bump gives an entry a fresh version, so a changed row never matches a
+// height cached for an earlier state. Unchanged rows keep their version and
+// their cached height.
+func bump(entry *Entry) {
+	entry.version = entryVersion.Add(1)
+}
+
+// entryVersion numbers entry versions across the process.
+var entryVersion atomic.Uint64
 
 // Status is the state of the footer and loading indicator: the model, effort,
 // whether a turn is running, and the tool the loading indicator names while
@@ -55,22 +75,12 @@ type Queued struct {
 	Mode string
 }
 
-// MenuKind says what the completion menu is completing: /command, @file, or
-// $skill.
-type MenuKind uint8
-
-const (
-	KindCommand MenuKind = iota
-	KindFile
-	KindSkill
-)
+// MenuKind and Completion are the completion vocabulary owned by the complete
+// package; state re-exports them so callers keep one import.
+type MenuKind = complete.Kind
 
 // Completion is one suggestion in the menu below the composer.
-type Completion struct {
-	Value       string
-	Label       string
-	Description string
-}
+type Completion = complete.Completion
 
 // Menu is the completion list drawn under the composer. Start and End are
 // rune offsets of the token it completes in Draft; an empty Items hides it.
@@ -114,10 +124,10 @@ func Submit(s *Store, prompt string) {
 }
 
 func recordUser(st *State, prompt string) {
-	st.Entries = append(st.Entries,
-		Entry{Role: RoleUser, Text: prompt},
-		Entry{Role: RoleAssistant, Pending: true},
-	)
+	st.Entries = append(st.Entries, Entry{Role: RoleUser, Text: prompt}, Entry{Role: RoleAssistant, Pending: true})
+	n := len(st.Entries)
+	bump(&st.Entries[n-2])
+	bump(&st.Entries[n-1])
 	st.Status.Busy = true
 }
 
@@ -135,7 +145,8 @@ func Enqueue(s *Store, text, mode string) {
 
 // DeliverQueued removes the oldest queued message matching text and records
 // it as a user entry, so a queued message enters the transcript only when
-// the runtime delivers it.
+// the runtime delivers it. The entry is recorded whether or not the message
+// was still queued; the return reports whether one was removed.
 func DeliverQueued(s *Store, text string) bool {
 	found := false
 	s.Update(func(st *State) {
@@ -164,6 +175,7 @@ func ClearTranscript(s *Store) {
 func Note(s *Store, text string) {
 	s.Update(func(st *State) {
 		st.Entries = append(st.Entries, Entry{Role: RoleSystem, Text: text})
+		bump(&st.Entries[len(st.Entries)-1])
 	})
 }
 
@@ -180,16 +192,25 @@ func AssistantDelta(s *Store, delta string) {
 	if delta == "" {
 		return
 	}
-	s.Update(func(st *State) {
-		if n := len(st.Entries); n > 0 {
-			last := &st.Entries[n-1]
-			if last.Role == RoleAssistant && last.Pending && last.Error == "" {
-				last.Text += delta
-				return
-			}
+	s.Update(func(st *State) { assistantDelta(st, delta) })
+}
+
+// assistantDelta appends delta to the trailing pending assistant entry, or
+// starts one. The reducer calls it inside its own Update.
+func assistantDelta(st *State, delta string) {
+	if delta == "" {
+		return
+	}
+	if n := len(st.Entries); n > 0 {
+		last := &st.Entries[n-1]
+		if last.Role == RoleAssistant && last.Pending && last.Error == "" {
+			last.Text += delta
+			bump(last)
+			return
 		}
-		st.Entries = append(st.Entries, Entry{Role: RoleAssistant, Text: delta, Pending: true})
-	})
+	}
+	st.Entries = append(st.Entries, Entry{Role: RoleAssistant, Text: delta, Pending: true})
+	bump(&st.Entries[len(st.Entries)-1])
 }
 
 // StartTool settles the trailing assistant entry, drops an empty pending
@@ -197,51 +218,65 @@ func AssistantDelta(s *Store, delta string) {
 // index.
 func StartTool(s *Store, name, args string) int {
 	index := 0
-	s.Update(func(st *State) {
-		if n := len(st.Entries); n > 0 {
-			last := &st.Entries[n-1]
-			if last.Role == RoleAssistant && last.Pending {
-				if last.Text == "" && last.Error == "" {
-					st.Entries = st.Entries[:n-1]
-				} else {
-					last.Pending = false
-				}
+	s.Update(func(st *State) { index = startTool(st, name, args) })
+	return index
+}
+
+// startTool settles the trailing assistant entry, drops an empty pending
+// placeholder, appends a pending tool entry, and returns its index.
+func startTool(st *State, name, args string) int {
+	if n := len(st.Entries); n > 0 {
+		last := &st.Entries[n-1]
+		if last.Role == RoleAssistant && last.Pending {
+			if last.Text == "" && last.Error == "" {
+				st.Entries = st.Entries[:n-1]
+			} else {
+				last.Pending = false
+				bump(last)
 			}
 		}
-		index = len(st.Entries)
-		entry := Entry{Role: RoleTool, Name: name, Args: args, Pending: true}
-		st.Entries = append(st.Entries, entry)
-		st.Status.Activity = toolActivity(entry)
-	})
+	}
+	index := len(st.Entries)
+	entry := Entry{Role: RoleTool, Name: name, Args: args, Pending: true}
+	st.Entries = append(st.Entries, entry)
+	bump(&st.Entries[index])
+	st.Status.Activity = toolActivity(entry)
 	return index
 }
 
 // EndTool marks the tool entry at index settled with its result or error.
 func EndTool(s *Store, index int, result, errText string) {
-	s.Update(func(st *State) {
-		if index < 0 || index >= len(st.Entries) {
-			return
-		}
-		entry := &st.Entries[index]
-		entry.Pending = false
-		entry.Result = result
-		entry.Error = errText
-		// Activity stays until the next tool starts or the turn ends, so the
-		// loading indicator keeps naming the work instead of falling back to
-		// Working... between tools.
-	})
+	s.Update(func(st *State) { endTool(st, index, result, errText) })
+}
+
+// endTool marks the tool entry at index settled. Activity stays until the next
+// tool starts or the turn ends, so the loading indicator keeps naming the work
+// instead of falling back to Working... between tools.
+func endTool(st *State, index int, result, errText string) {
+	if index < 0 || index >= len(st.Entries) {
+		return
+	}
+	entry := &st.Entries[index]
+	entry.Pending = false
+	entry.Result = result
+	entry.Error = errText
+	bump(entry)
 }
 
 // CancelTool marks the tool entry at index stopped before it finished.
 func CancelTool(s *Store, index int) {
-	s.Update(func(st *State) {
-		if index < 0 || index >= len(st.Entries) {
-			return
-		}
-		entry := &st.Entries[index]
-		entry.Pending = false
-		entry.Cancelled = true
-	})
+	s.Update(func(st *State) { cancelTool(st, index) })
+}
+
+// cancelTool marks the tool entry at index stopped before it finished.
+func cancelTool(st *State, index int) {
+	if index < 0 || index >= len(st.Entries) {
+		return
+	}
+	entry := &st.Entries[index]
+	entry.Pending = false
+	entry.Cancelled = true
+	bump(entry)
 }
 
 // toolActivity names a running tool for the loading indicator: the status
@@ -260,28 +295,34 @@ func toolActivity(entry Entry) string {
 // error of the trailing assistant entry, or a new assistant entry when the
 // turn ended between segments.
 func FinishTurn(s *Store, errText string) {
-	s.Update(func(st *State) {
-		settled := false
-		for i := len(st.Entries) - 1; i >= 0; i-- {
-			entry := &st.Entries[i]
-			if entry.Role == RoleTool && entry.Pending {
-				entry.Pending = false
-			}
-			if entry.Role == RoleAssistant && entry.Pending {
-				entry.Pending = false
-				if errText != "" {
-					entry.Error = errText
-				}
-				settled = true
-				break
-			}
+	s.Update(func(st *State) { finishTurn(st, errText) })
+}
+
+// finishTurn settles every pending entry and clears Busy.
+func finishTurn(st *State, errText string) {
+	settled := false
+	for i := len(st.Entries) - 1; i >= 0; i-- {
+		entry := &st.Entries[i]
+		if entry.Role == RoleTool && entry.Pending {
+			entry.Pending = false
+			bump(entry)
 		}
-		if errText != "" && !settled {
-			st.Entries = append(st.Entries, Entry{Role: RoleAssistant, Error: errText})
+		if entry.Role == RoleAssistant && entry.Pending {
+			entry.Pending = false
+			if errText != "" {
+				entry.Error = errText
+			}
+			bump(entry)
+			settled = true
+			break
 		}
-		st.Status.Busy = false
-		st.Status.Activity = ""
-	})
+	}
+	if errText != "" && !settled {
+		st.Entries = append(st.Entries, Entry{Role: RoleAssistant, Error: errText})
+		bump(&st.Entries[len(st.Entries)-1])
+	}
+	st.Status.Busy = false
+	st.Status.Activity = ""
 }
 
 // AddEntry appends an entry and returns its index.
@@ -290,6 +331,7 @@ func AddEntry(s *Store, entry Entry) int {
 	s.Update(func(st *State) {
 		index = len(st.Entries)
 		st.Entries = append(st.Entries, entry)
+		bump(&st.Entries[index])
 	})
 	return index
 }
@@ -304,30 +346,90 @@ func SetCursor(s *Store, cursor ranch.InputCursor) {
 	s.Update(func(st *State) { st.Cursor = cursor })
 }
 
-// SetMenu replaces the completion menu.
-func SetMenu(s *Store, menu Menu) {
-	s.Update(func(st *State) {
-		if menu.Selected < 0 || menu.Selected >= len(menu.Items) {
-			menu.Selected = 0
-		}
+// Composer is one composer transition: the store value plus the menu helpers
+// it needs. Each method is a single Update, so an action that edits the draft
+// and the menu together applies as one change.
+type Composer struct{ Store *Store }
+
+// Edit records a draft edit and the menu recomputed from it in one Update.
+func (c Composer) Edit(draft string, cursor ranch.InputCursor, menu Menu) {
+	c.Store.Update(func(st *State) {
+		st.Draft = draft
+		st.Cursor = cursor
 		st.Menu = menu
 	})
 }
 
-// MoveMenu moves the selection by delta, wrapping around the items.
-func MoveMenu(s *Store, delta int) {
-	s.Update(func(st *State) {
+// Close hides the completion menu when one is open and reports whether it did.
+func (c Composer) Close() bool {
+	closed := false
+	c.Store.Update(func(st *State) {
+		if len(st.Menu.Items) == 0 {
+			return
+		}
+		st.Menu = Menu{}
+		closed = true
+	})
+	return closed
+}
+
+// Move moves the menu selection by delta, wrapping around the items, and
+// reports whether a menu was open.
+func (c Composer) Move(delta int) bool {
+	moved := false
+	c.Store.Update(func(st *State) {
 		if len(st.Menu.Items) == 0 {
 			return
 		}
 		n := len(st.Menu.Items)
 		st.Menu.Selected = ((st.Menu.Selected+delta)%n + n) % n
+		moved = true
+	})
+	return moved
+}
+
+// Accept applies the selected completion into the draft, closes the menu, and
+// moves the caret after the inserted value. It reports whether a menu was open.
+func (c Composer) Accept() bool {
+	accepted := false
+	c.Store.Update(func(st *State) {
+		menu := st.Menu
+		if len(menu.Items) == 0 {
+			return
+		}
+		index := min(max(menu.Selected, 0), len(menu.Items)-1)
+		draft, caret := complete.Apply(st.Draft, menu.Start, menu.End, menu.Kind, menu.Items[index].Value)
+		st.Draft = draft
+		st.Cursor = caret
+		st.Menu = Menu{}
+		accepted = true
+	})
+	return accepted
+}
+
+// ReplaceDraft replaces the draft, clears the caret, and closes the menu in
+// one Update.
+func (c Composer) ReplaceDraft(text string) {
+	c.Store.Update(func(st *State) {
+		st.Draft = text
+		st.Cursor = ranch.InputCursor{}
+		st.Menu = Menu{}
 	})
 }
 
-// CloseMenu hides the completion menu.
-func CloseMenu(s *Store) {
-	s.Update(func(st *State) { st.Menu = Menu{} })
+// ClearDraft empties the draft and caret when the draft is not empty and
+// reports whether it did.
+func (c Composer) ClearDraft() bool {
+	cleared := false
+	c.Store.Update(func(st *State) {
+		if st.Draft == "" {
+			return
+		}
+		st.Draft = ""
+		st.Cursor = ranch.InputCursor{}
+		cleared = true
+	})
+	return cleared
 }
 
 // SetStatus replaces the status bar state.
@@ -342,10 +444,12 @@ func SetStatus(s *Store, status Status) {
 type Reducer struct {
 	store *Store
 
-	mu    sync.Mutex
-	tools []int
-	next  uint64
-	held  map[uint64]payload.TurnEvent
+	mu     sync.Mutex
+	tools  []int
+	next   uint64
+	held   map[uint64]payload.TurnEvent
+	ready  []payload.TurnEvent
+	active bool
 }
 
 // NewReducer returns a reducer writing to s.
@@ -353,44 +457,68 @@ func NewReducer(s *Store) *Reducer {
 	return &Reducer{store: s, next: 1, held: map[uint64]payload.TurnEvent{}}
 }
 
-// Apply buffers ev until every earlier sequence number has been applied, then
-// folds the ready run into the store.
+// Apply buffers ev until every earlier sequence number is applied. One
+// goroutine at a time drains the ready events into the store, so a slow write
+// never lets a later run overtake an earlier one. The lock is released before
+// the store write, so a subscriber that re-enters the reducer cannot deadlock.
 func (r *Reducer) Apply(ev payload.TurnEvent) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if ev.Seq == 0 {
-		r.fold(ev)
+		r.ready = append(r.ready, ev)
+	} else if ev.Seq >= r.next {
+		r.held[ev.Seq] = ev
+		for {
+			next, ok := r.held[r.next]
+			if !ok {
+				break
+			}
+			delete(r.held, r.next)
+			r.next++
+			r.ready = append(r.ready, next)
+		}
+	}
+	if r.active || len(r.ready) == 0 {
+		r.mu.Unlock()
 		return
 	}
-	if ev.Seq < r.next {
-		return
-	}
-	r.held[ev.Seq] = ev
+	r.active = true
+	run := r.ready
+	r.ready = nil
+	r.mu.Unlock()
+
 	for {
-		next, ok := r.held[r.next]
-		if !ok {
+		r.store.Update(func(st *State) {
+			for _, ready := range run {
+				r.fold(st, ready)
+			}
+		})
+		r.mu.Lock()
+		if len(r.ready) == 0 {
+			r.active = false
+			r.mu.Unlock()
 			return
 		}
-		delete(r.held, r.next)
-		r.next++
-		r.fold(next)
+		run = r.ready
+		r.ready = nil
+		r.mu.Unlock()
 	}
 }
 
-// fold applies one event in sequence order.
-func (r *Reducer) fold(ev payload.TurnEvent) {
+// fold applies one event to st in sequence order. It runs inside the store
+// Update closure, so it reads and writes st directly and never calls the store.
+func (r *Reducer) fold(st *State, ev payload.TurnEvent) {
 	switch ev.Type {
 	case events.EventTextDelta:
-		AssistantDelta(r.store, ev.Text)
+		assistantDelta(st, ev.Text)
 	case events.EventToolCallStart:
-		r.tools = append(r.tools, StartTool(r.store, ev.Name, string(ev.Arguments)))
+		r.tools = append(r.tools, startTool(st, ev.Name, string(ev.Arguments)))
 	case events.EventToolCallEnd:
-		EndTool(r.store, r.pop(), ev.Result, ev.Error)
+		endTool(st, r.pop(), ev.Result, ev.Error)
 	case events.EventToolCallCanceled:
-		CancelTool(r.store, r.pop())
+		cancelTool(st, r.pop())
 	case events.EventTurnEnd, events.EventTurnCanceled:
 		r.tools = r.tools[:0]
-		FinishTurn(r.store, ev.Error)
+		finishTurn(st, ev.Error)
 	case events.EventDone, events.EventError:
 		// Numbered so the sequence stays contiguous; the turn end settles
 		// the screen.

@@ -1,7 +1,10 @@
 package state
 
 import (
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
@@ -90,6 +93,80 @@ func TestReducerMarksCanceledToolAndFinishesTurnWithError(t *testing.T) {
 	}
 	if store.Get().Status.Busy {
 		t.Fatal("busy = true after canceled turn")
+	}
+}
+
+func TestDeliverQueuedUpdatesInOneNotification(t *testing.T) {
+	store := New(State{})
+	Enqueue(store, "queued", "steer")
+	notified := 0
+	store.Subscribe(func() { notified++ })
+	if !DeliverQueued(store, "queued") {
+		t.Fatal("DeliverQueued = false, want true for a queued message")
+	}
+	if notified != 1 {
+		t.Fatalf("notified = %d, want 1: queue removal and user entry are one Update", notified)
+	}
+	st := store.Get()
+	if len(st.Queue) != 0 {
+		t.Fatalf("queue = %+v, want empty", st.Queue)
+	}
+	if len(st.Entries) != 2 || st.Entries[0].Text != "queued" || !st.Entries[1].Pending {
+		t.Fatalf("entries = %+v, want user entry then pending assistant", st.Entries)
+	}
+}
+
+func TestReducerFoldsConcurrentAppliesInSeqOrder(t *testing.T) {
+	store := New(State{})
+	Submit(store, "hi")
+	r := NewReducer(store)
+
+	const n = 40
+	done := make(chan struct{})
+	for i := 1; i <= n; i++ {
+		// Reverse order so every goroutine waits on the one before it.
+		seq := n + 1 - i
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for j := 0; j < 50; j++ {
+				r.Apply(payload.TurnEvent{Seq: uint64(seq), Type: events.EventTextDelta, Text: fmt.Sprintf("%d,", seq)})
+			}
+		}()
+	}
+	for i := 0; i < n; i++ {
+		<-done
+	}
+	var want string
+	for i := 1; i <= n; i++ {
+		want += fmt.Sprintf("%d,", i)
+	}
+	if got := store.Get().Entries[1].Text; got != want {
+		t.Fatalf("text = %q, want seq order %q", got, want)
+	}
+}
+
+func TestReducerDoesNotDeadlockWhenSubscriberReenters(t *testing.T) {
+	store := New(State{})
+	Submit(store, "hi")
+	r := NewReducer(store)
+	var reentered atomic.Bool
+	store.Subscribe(func() {
+		if store.Get().Entries[1].Text == "a" && reentered.CompareAndSwap(false, true) {
+			r.Apply(payload.TurnEvent{Seq: 2, Type: events.EventTextDelta, Text: "b"})
+		}
+	})
+	done := make(chan struct{})
+	go func() {
+		r.Apply(payload.TurnEvent{Seq: 1, Type: events.EventTextDelta, Text: "a"})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Apply deadlocked on a re-entrant subscriber")
+	}
+	if got := store.Get().Entries[1].Text; got != "ab" {
+		t.Fatalf("text = %q, want ab", got)
 	}
 }
 
