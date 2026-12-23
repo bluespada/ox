@@ -5,7 +5,8 @@ import "github.com/bluespada/ranch"
 // scroller keeps the transcript scroll offset pinned to the end while the user
 // has not scrolled away from it. Unlike components.Follower it releases the
 // pin from the offset alone, so a streaming answer whose height changes every
-// frame does not re-pin a view the user scrolled up.
+// frame does not re-pin a view the user scrolled up, and it reads the extent
+// the virtual list already cached instead of walking every row.
 type scroller struct {
 	offset  *ranch.Store[int]
 	pinned  bool

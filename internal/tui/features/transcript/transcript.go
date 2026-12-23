@@ -23,9 +23,6 @@ const (
 	// streaming answer: about 130ms from arrival to settled.
 	streamSpeed  = 180
 	streamWindow = 24
-	// fallbackChrome is the shell height below the transcript used when the
-	// shell does not report it, so a standalone render still bounds the view.
-	fallbackChrome = 6
 
 	// Tool rows keep their arguments on one short line and show at most a few
 	// result lines, so a large code call or listing does not bury the reply.
@@ -38,39 +35,71 @@ const (
 	emptyText   = "Type a prompt and press Enter."
 )
 
+// streamPump keeps the frame clock active while an answer streams. It paints
+// nothing and stays inside the reply row, so the virtual list still paints
+// rows through Item instead of a Tick wrapper.
+var streamPump = ranch.Animate{
+	Children:   []ranch.Element{ranch.Text{Child: ""}, ranch.Text{Child: ""}},
+	DurationMs: 1,
+}
+
 // Component draws every transcript entry inside a scroll view that follows the
 // end while an answer streams.
 type Component struct {
 	Store *state.Store
-	// Chrome reports the rows the shell draws outside the transcript on the
-	// current frame. Nil uses fallbackChrome.
-	Chrome func() int
 
 	offset  *ranch.Store[int]
 	scroll  scroller
 	streams map[int]streamTrack
+	heights map[int]rowHeight
+	chrome  func() int
 }
 
 // streamTrack remembers the text last seen for an entry and when it arrived,
 // so the newest runes animate for a short time after each delta.
 type streamTrack struct {
 	text string
-	at   time.Time
+	at   int64
 }
 
-func (c *Component) ensure() {
-	if c.offset == nil {
-		c.offset = ranch.NewStore(0)
-		c.scroll = scroller{offset: c.offset, pinned: true}
-	}
-	if c.streams == nil {
-		c.streams = map[int]streamTrack{}
+// rowHeight is the cached height of one row: the entry version and width it
+// was measured for. It is keyed by entry index, so the cache holds at most one
+// record per entry.
+type rowHeight struct {
+	version uint64
+	width   int
+	height  int
+}
+
+// New returns a transcript reading store. chrome reports the rows the shell
+// draws outside the transcript, so the scroll view follows the real viewport.
+// The offset store and the per-entry caches live for the life of the
+// component, never in Render.
+func New(store *state.Store, chrome func() int) *Component {
+	offset := ranch.NewStore(0)
+	return &Component{
+		Store:   store,
+		offset:  offset,
+		scroll:  scroller{offset: offset, pinned: true},
+		streams: map[int]streamTrack{},
+		heights: map[int]rowHeight{},
+		chrome:  chrome,
 	}
 }
 
-// Render implements ranch.Component.
+// rowItem is one visible transcript row and its index in the entry slice.
+type rowItem struct {
+	index int
+	entry state.Entry
+}
+
+// Render implements ranch.Component. On the alternate screen rows are a
+// virtual list, so only the rows in the viewport build and measure. Inline
+// drawing leaves scrolling to the terminal scrollback and paints every row.
 func (c *Component) Render() ranch.Element {
-	c.ensure()
+	// The selector clones: entry mutations happen in place under the store
+	// lock, so the render goroutine must read its own copy, never the shared
+	// backing array. One copy per rendered frame beats copying on every token.
 	entries := ranch.UseEqual(c.Store, func(s *state.State) []state.Entry { return slices.Clone(s.Entries) }, slices.Equal)
 	inline := ranch.Use(c.Store, func(s *state.State) bool { return s.Inline })
 	colors := uikit.UseColors()
@@ -78,55 +107,88 @@ func (c *Component) Render() ranch.Element {
 	width := max(size.Width-2, 1)
 
 	// Track when each streaming answer last changed and whether any is still
-	// pending. A Tick drives frames while one streams so the newest runes
-	// settle instead of jumping in with the next delta.
+	// pending. The stream clock keeps frames coming while the newest runes
+	// settle.
 	streaming := false
-	since := make(map[int]int)
+	at := make(map[int]int64)
+	rows := make([]rowItem, 0, len(entries))
 	for i, entry := range entries {
+		if pendingPlaceholder(entry) {
+			continue
+		}
+		rows = append(rows, rowItem{index: i, entry: entry})
 		if entry.Role != state.RoleAssistant || !entry.Pending || entry.Text == "" {
 			continue
 		}
 		streaming = true
-		since[i] = c.touch(i, entry.Text)
+		at[i] = c.touch(i, entry.Text)
 	}
 	for index := range c.streams {
 		if index >= len(entries) {
 			delete(c.streams, index)
 		}
 	}
-
-	build := func(tMs int) ranch.Element {
-		rows := make([]ranch.Element, 0, len(entries)+1)
-		if len(entries) == 0 {
-			rows = append(rows, welcome(colors))
+	for index := range c.heights {
+		if index >= len(entries) || pendingPlaceholder(entries[index]) {
+			delete(c.heights, index)
 		}
-		for i, entry := range entries {
-			if pendingPlaceholder(entry) {
-				continue
-			}
-			rows = append(rows, c.row(i, entry, colors, width, since[i]+tMs))
-		}
-		return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1}, Children: rows}
 	}
 
-	var content ranch.Element
-	if streaming {
-		content = &components.Tick{Start: time.Now(), Build: build}
-	} else {
-		content = build(0)
+	// elapsed reports how long the answer at index i has been streaming.
+	elapsed := func(index int, extraMs int) int {
+		stampAt, ok := at[index]
+		if !ok {
+			return 0
+		}
+		return int(time.Since(time.Unix(0, stampAt)).Milliseconds()) + extraMs
 	}
+
 	if inline {
 		// Inline drawing leaves scrolling to the terminal scrollback: the
 		// transcript prints its full height with no internal scroll view.
+		build := func(extraMs int) ranch.Element {
+			if len(entries) == 0 {
+				return welcome(colors)
+			}
+			children := make([]ranch.Element, 0, len(rows))
+			for _, row := range rows {
+				children = append(children, rowFor(row.entry, colors, width, elapsed(row.index, extraMs)))
+			}
+			return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1}, Children: children}
+		}
+		content := build(0)
+		if streaming {
+			start := time.Now()
+			content = &components.Tick{Start: start, Build: func(tMs int) ranch.Element {
+				return build(tMs)
+			}}
+		}
 		return content
 	}
-	contentHeight := content.Measure(ranch.Constraints{MaxWidth: size.Width}).Height
-	chrome := fallbackChrome
-	if c.Chrome != nil {
-		chrome = c.Chrome()
+
+	var content ranch.Element
+	extent := 0
+	if len(entries) == 0 {
+		content = welcome(colors)
+		extent = content.Measure(ranch.Constraints{MaxWidth: width}).Height
+	} else {
+		list := &itemList{
+			items:   rows,
+			width:   width,
+			heights: c.heights,
+			row: func(row rowItem) ranch.Element {
+				return rowFor(row.entry, colors, width, elapsed(row.index, 0))
+			},
+		}
+		list.measure()
+		content = list
+		extent = list.extent
 	}
-	viewport := max(size.Height-chrome, 1)
-	c.scroll.follow(contentHeight, viewport)
+	chrome := 0
+	if c.chrome != nil {
+		chrome = c.chrome()
+	}
+	c.scroll.follow(extent, max(size.Height-chrome, 1))
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
 		Children: []ranch.Element{
@@ -141,19 +203,63 @@ func pendingPlaceholder(entry state.Entry) bool {
 	return entry.Role == state.RoleAssistant && entry.Pending && entry.Text == "" && entry.Error == ""
 }
 
-// row builds the element for one entry: each message is its own element.
-func (c *Component) row(index int, entry state.Entry, colors uikit.Colors, width, sinceMs int) ranch.Element {
-	switch entry.Role {
-	case state.RoleUser:
-		return userRow(colors, entry.Text)
-	case state.RoleAssistant:
-		return assistantRow(entry, colors, width, sinceMs)
-	case state.RoleTool:
-		return toolRow(colors, entry)
-	default:
-		return infoRow(colors, entry.Text)
+// itemList is the transcript as a virtual list: one item per visible entry,
+// with the measured height of each row cached by entry version and width. A
+// blank row between items matches the inline column gap.
+type itemList struct {
+	items   []rowItem
+	width   int
+	heights map[int]rowHeight
+	row     func(rowItem) ranch.Element
+	extent  int
+}
+
+func (l *itemList) ItemCount() int { return len(l.items) }
+
+func (l *itemList) Item(i int) ranch.Element { return l.row(l.items[i]) }
+
+// ItemExtent reports the cached height of item i plus the one-row gap after
+// it, measuring the row once per entry version and width.
+func (l *itemList) ItemExtent(i int) int {
+	item := l.items[i]
+	cached, ok := l.heights[item.index]
+	if !ok || cached.version != item.entry.Version() || cached.width != l.width {
+		cached = rowHeight{
+			version: item.entry.Version(),
+			width:   l.width,
+			height:  max(l.row(item).Measure(ranch.Constraints{MaxWidth: l.width}).Height, 1),
+		}
+		l.heights[item.index] = cached
+	}
+	height := cached.height
+	if i < len(l.items)-1 {
+		height++
+	}
+	return height
+}
+
+// Extent reports the total height the ScrollView reads without walking the
+// list per frame.
+func (l *itemList) Extent() int { return l.extent }
+
+// measure fills Extent from the cached item extents.
+func (l *itemList) measure() {
+	l.extent = 0
+	for i := range l.items {
+		l.extent += l.ItemExtent(i)
 	}
 }
+
+// Measure implements ranch.Element. The ScrollView takes the virtual path and
+// reads Extent instead; Paint is never called because the list only renders
+// through Item.
+func (l *itemList) Measure(c ranch.Constraints) ranch.Size {
+	return ranch.Size{Width: l.width, Height: l.extent}
+}
+
+// Paint implements ranch.Element with no output: a ScrollView detects Virtual
+// and paints the visible items through Item.
+func (l *itemList) Paint(p *ranch.Painter) {}
 
 // welcome is the startup block shown before the first prompt.
 func welcome(colors uikit.Colors) ranch.Element {
@@ -170,6 +276,20 @@ func welcome(colors uikit.Colors) ranch.Element {
 				Children: []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: emptyText}},
 			},
 		},
+	}
+}
+
+// rowFor builds the element for entry i.
+func rowFor(entry state.Entry, colors uikit.Colors, width, sinceMs int) ranch.Element {
+	switch entry.Role {
+	case state.RoleUser:
+		return userRow(colors, entry.Text)
+	case state.RoleAssistant:
+		return assistantRow(entry, colors, width, sinceMs)
+	case state.RoleTool:
+		return toolRow(colors, entry)
+	default:
+		return infoRow(colors, entry.Text)
 	}
 }
 
@@ -215,7 +335,10 @@ func assistantRow(entry state.Entry, colors uikit.Colors, width, sinceMs int) ra
 			Effect:  components.Opacity,
 			Window:  streamWindow,
 		}
-		body = md.Live(contentWidth, sinceMs, streamSpeed)
+		body = ranch.Stack{Children: []ranch.Element{
+			md.Live(contentWidth, sinceMs, streamSpeed),
+			ranch.Positioned{Child: streamPump, Width: 1, Height: 1},
+		}}
 	default:
 		md := components.Markdown{
 			Content: entry.Text,
@@ -236,15 +359,15 @@ func assistantRow(entry state.Entry, colors uikit.Colors, width, sinceMs int) ra
 	}
 }
 
-// touch records the text last seen for entry index and returns the
-// milliseconds since it changed.
-func (c *Component) touch(index int, text string) int {
+// touch records the text last seen for entry index and returns the time it
+// changed in Unix nanoseconds.
+func (c *Component) touch(index int, text string) int64 {
 	track, ok := c.streams[index]
 	if !ok || track.text != text {
-		track = streamTrack{text: text, at: time.Now()}
+		track = streamTrack{text: text, at: time.Now().UnixNano()}
 		c.streams[index] = track
 	}
-	return int(time.Since(track.at).Milliseconds())
+	return track.at
 }
 
 // toolRow draws a tool call with an animated spinner glyph while it runs, a

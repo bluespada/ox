@@ -42,16 +42,70 @@ func renderTranscript(t *testing.T, c *Component) *rentest.Handle {
 	return h
 }
 
+// TestShouldReuseRowHeightsWhenUnrelatedStateChanges proves selector
+// granularity: an edit to the composer draft does not re-measure transcript
+// rows, because the cached height per entry version survives the frame.
+func TestShouldReuseRowHeightsWhenUnrelatedStateChanges(t *testing.T) {
+	store := state.New(state.State{})
+	manyEntries(store)
+	c := New(store, nil)
+	first := renderTranscript(t, c)
+	before := len(c.heights)
+	if before == 0 {
+		t.Fatal("heights = 0, want every visible row measured once")
+	}
+	// One runtime at a time: the first must stop before the second renders
+	// the same component.
+	first.Close()
+	state.SetDraft(store, "typing in the composer")
+	renderTranscript(t, c)
+	if after := len(c.heights); after != before {
+		t.Fatalf("heights = %d, want %d: a draft edit re-measured rows", after, before)
+	}
+}
+
+func TestShouldBoundHeightCacheWhileStreaming(t *testing.T) {
+	store := state.New(state.State{})
+	state.AddEntry(store, state.Entry{Role: state.RoleUser, Text: "hello"})
+	state.AddEntry(store, state.Entry{Role: state.RoleAssistant, Text: "stream", Pending: true})
+	c := New(store, nil)
+	for range 100 {
+		h := renderTranscript(t, c)
+		h.Close()
+		state.AssistantDelta(store, " more")
+	}
+	h := renderTranscript(t, c)
+	h.Close()
+	if got := len(c.heights); got != 2 {
+		t.Fatalf("heights = %d, want 2: one per entry after streaming", got)
+	}
+}
+
+func TestShouldClearHeightCacheWhenTranscriptCleared(t *testing.T) {
+	store := state.New(state.State{})
+	manyEntries(store)
+	c := New(store, nil)
+	renderTranscript(t, c).Close()
+	state.ClearTranscript(store)
+	renderTranscript(t, c).Close()
+	if got := len(c.heights); got != 0 {
+		t.Fatalf("heights = %d, want 0 after clearing the transcript", got)
+	}
+}
+
 func TestShouldRenderFollowEndWhenContentGrowsWhilePinned(t *testing.T) {
 	store := state.New(state.State{})
 	manyEntries(store)
-	c := &Component{Store: store, Chrome: func() int { return 0 }}
-	renderTranscript(t, c)
+	c := New(store, nil)
+	first := renderTranscript(t, c)
 
 	before := c.offset.Get()
 	if before == 0 {
 		t.Fatalf("offset = %d, want the transcript scrolled to the end", before)
 	}
+	// One runtime at a time: the first must stop before the second renders
+	// the same component.
+	first.Close()
 	state.AddEntry(store, state.Entry{Role: state.RoleAssistant, Text: "answer 13\nline two\nline three\nline four"})
 	// Let the frame after the update settle.
 	h := renderTranscript(t, c)
@@ -67,7 +121,7 @@ func TestShouldRenderFollowEndWhenContentGrowsWhilePinned(t *testing.T) {
 func TestShouldRenderKeepScrollWhenUserScrollsUpWhileContentGrows(t *testing.T) {
 	store := state.New(state.State{})
 	manyEntries(store)
-	c := &Component{Store: store, Chrome: func() int { return 0 }}
+	c := New(store, nil)
 	h := renderTranscript(t, c)
 
 	end := c.offset.Get()
@@ -93,7 +147,7 @@ func TestShouldRenderKeepScrollWhenUserScrollsUpWhileContentGrows(t *testing.T) 
 func TestShouldRenderResumeFollowingWhenUserScrollsBackToEnd(t *testing.T) {
 	store := state.New(state.State{})
 	manyEntries(store)
-	c := &Component{Store: store, Chrome: func() int { return 0 }}
+	c := New(store, nil)
 	h := renderTranscript(t, c)
 
 	h.Wheel(-4)
@@ -103,4 +157,45 @@ func TestShouldRenderResumeFollowingWhenUserScrollsBackToEnd(t *testing.T) {
 	if !h.WaitText("answer 13") {
 		t.Fatalf("screen = %q, want the newest answer visible after returning to the end", h.Text())
 	}
+}
+
+// TestShouldRenderStreamingAnswer proves the virtual list still paints while
+// an assistant answer is pending and animating.
+func TestShouldRenderStreamingAnswer(t *testing.T) {
+	store := state.New(state.State{})
+	state.AddEntry(store, state.Entry{Role: state.RoleUser, Text: "hello question"})
+	state.AddEntry(store, state.Entry{Role: state.RoleAssistant, Text: "streaming answer", Pending: true})
+	c := New(store, nil)
+	h := renderTranscript(t, c)
+	text := h.Text()
+	if !strings.Contains(text, "hello question") || !strings.Contains(text, "streaming") {
+		t.Fatalf("screen = %q, want the prompt and the streaming answer", text)
+	}
+}
+
+// TestShouldRenderGapBetweenRows proves rows keep the one-line gap on the
+// alternate screen and inline.
+func TestShouldRenderGapBetweenRows(t *testing.T) {
+	check := func(t *testing.T, text string) {
+		t.Helper()
+		first := strings.Index(text, "first")
+		second := strings.Index(text, "second")
+		if first < 0 || second < 0 || first > second {
+			t.Fatalf("screen = %q, want both rows", text)
+		}
+		if !strings.Contains(text[first:second], "\n\n") {
+			t.Fatalf("screen = %q, want a blank line between rows", text)
+		}
+	}
+	alt := state.New(state.State{})
+	state.AddEntry(alt, state.Entry{Role: state.RoleUser, Text: "first"})
+	state.AddEntry(alt, state.Entry{Role: state.RoleAssistant, Text: "second"})
+	check(t, renderTranscript(t, New(alt, nil)).Text())
+
+	inline := state.New(state.State{Inline: true})
+	state.AddEntry(inline, state.Entry{Role: state.RoleUser, Text: "first"})
+	state.AddEntry(inline, state.Entry{Role: state.RoleAssistant, Text: "second"})
+	h := rentest.Render(t, New(inline, nil), rentest.Size{Width: 60, Height: 20})
+	t.Cleanup(h.Close)
+	check(t, h.Text())
 }

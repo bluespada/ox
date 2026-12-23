@@ -10,7 +10,6 @@ import (
 	"github.com/bluespada/ox/internal/tui/features/loading"
 	"github.com/bluespada/ox/internal/tui/features/queue"
 	"github.com/bluespada/ox/internal/tui/features/transcript"
-	"github.com/bluespada/ox/internal/tui/features/widget"
 	"github.com/bluespada/ox/internal/tui/registry"
 )
 
@@ -21,14 +20,7 @@ func Register(r *registry.Registry) error {
 			Name: "transcript",
 			Slot: registry.SlotTranscript,
 			Build: func(deps registry.Deps) ranch.Component {
-				return &transcript.Component{Store: deps.Store, Chrome: deps.Chrome}
-			},
-		},
-		{
-			Name: "widget",
-			Slot: registry.SlotWidget,
-			Build: func(deps registry.Deps) ranch.Component {
-				return &widget.Component{Store: deps.Store}
+				return transcript.New(deps.Store, deps.Chrome)
 			},
 		},
 		{
