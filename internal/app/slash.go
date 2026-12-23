@@ -66,7 +66,7 @@ func (c *turnController) ResumeSession(id string) error {
 
 // Sessions implements commands.Host.
 func (c *turnController) Sessions(query string) []commands.SessionRow {
-	return c.app.sessionRows(0, query)
+	return c.app.sessionRows(1, query)
 }
 
 // OpenSessionPicker implements commands.Host.
