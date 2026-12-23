@@ -40,7 +40,7 @@ func (c *Component) Render() ranch.Element {
 		marker, markerColor := "  ", colors.Muted
 		labelColor := colors.Muted
 		if i == menu.Selected {
-			marker, markerColor = "▸ ", colors.Accent
+			marker, markerColor = "→ ", colors.Accent
 			labelColor = colors.Foreground
 		}
 		spans := []ranch.Span{

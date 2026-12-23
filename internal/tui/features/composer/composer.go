@@ -37,6 +37,9 @@ type Component struct {
 func (c *Component) Render() ranch.Element {
 	draft := ranch.Use(c.Store, func(s *state.State) string { return s.Draft })
 	cursor := ranch.Use(c.Store, func(s *state.State) ranch.InputCursor { return s.Cursor })
+	// A modal like the /resume picker owns the keys while it is open, so the
+	// input must let go of focus or the engine hands it the arrows first.
+	focused := ranch.Use(c.Store, func(s *state.State) bool { return !s.Sessions.Open })
 	colors := uikit.UseColors()
 	input := ranch.Input{
 		Style: ranch.InputStyle{
@@ -50,7 +53,7 @@ func (c *Component) Render() ranch.Element {
 		Placeholder: "Message ox",
 		Value:       draft,
 		Cursor:      &cursor,
-		Focused:     true,
+		Focused:     focused,
 		OnChange:    func(value string) { state.SetDraft(c.Store, value) },
 		OnCursorChange: func(cursor ranch.InputCursor) {
 			state.SetCursor(c.Store, cursor)

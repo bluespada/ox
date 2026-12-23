@@ -92,17 +92,39 @@ type Menu struct {
 	Selected int
 }
 
+// SessionItem is one row in the resume picker.
+type SessionItem struct {
+	ID        string
+	CWD       string
+	Preview   string
+	UpdatedAt string
+	Age       string
+	Entries   int
+	Turns     int
+}
+
+// SessionPicker is the /resume list drawn over the transcript. Items holds
+// the rows for the active tab and query; Selected is the highlighted row.
+type SessionPicker struct {
+	Open     bool
+	Tab      int
+	Query    string
+	Items    []SessionItem
+	Selected int
+}
+
 // State is the whole screen state. Inline is true when the shell draws inline
 // instead of on the alternate screen: the transcript then keeps its natural
 // height instead of filling the viewport.
 type State struct {
-	Entries []Entry
-	Queue   []Queued
-	Draft   string
-	Menu    Menu
-	Cursor  ranch.InputCursor
-	Status  Status
-	Inline  bool
+	Entries  []Entry
+	Queue    []Queued
+	Draft    string
+	Menu     Menu
+	Cursor   ranch.InputCursor
+	Status   Status
+	Inline   bool
+	Sessions SessionPicker
 }
 
 // Store is the shared global store. It is a ranch.Store, so every method is
@@ -169,6 +191,17 @@ func DeliverQueued(s *Store, text string) bool {
 // ClearTranscript removes every transcript entry.
 func ClearTranscript(s *Store) {
 	s.Update(func(st *State) { st.Entries = nil })
+}
+
+// LoadTranscript replaces every transcript entry in one Update, used when a
+// resumed session is replayed into the screen.
+func LoadTranscript(s *Store, entries []Entry) {
+	s.Update(func(st *State) {
+		st.Entries = entries
+		for i := range st.Entries {
+			bump(&st.Entries[i])
+		}
+	})
 }
 
 // Note appends a system entry, used for queue rejections and drop reasons.
@@ -430,6 +463,47 @@ func (c Composer) ClearDraft() bool {
 		cleared = true
 	})
 	return cleared
+}
+
+// OpenSessions shows the resume picker, seeding it with items.
+func OpenSessions(s *Store, items []SessionItem) {
+	s.Update(func(st *State) {
+		st.Sessions = SessionPicker{Open: true, Items: items}
+	})
+}
+
+// SetSessions replaces the picker's tab, query, and rows and resets the
+// selection to the top.
+func SetSessions(s *Store, tab int, query string, items []SessionItem) {
+	s.Update(func(st *State) {
+		if !st.Sessions.Open {
+			return
+		}
+		st.Sessions.Tab = tab
+		st.Sessions.Query = query
+		st.Sessions.Items = items
+		st.Sessions.Selected = 0
+	})
+}
+
+// CloseSessions hides the resume picker.
+func CloseSessions(s *Store) {
+	s.Update(func(st *State) { st.Sessions = SessionPicker{} })
+}
+
+// MoveSession moves the highlight by delta, wrapping, and reports whether the
+// picker was open.
+func MoveSession(s *Store, delta int) bool {
+	moved := false
+	s.Update(func(st *State) {
+		if !st.Sessions.Open || len(st.Sessions.Items) == 0 {
+			return
+		}
+		n := len(st.Sessions.Items)
+		st.Sessions.Selected = ((st.Sessions.Selected+delta)%n + n) % n
+		moved = true
+	})
+	return moved
 }
 
 // SetStatus replaces the status bar state.

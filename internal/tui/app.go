@@ -9,6 +9,7 @@ import (
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/themes"
 
+	"github.com/bluespada/ox/internal/commands"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/tui/complete"
 	"github.com/bluespada/ox/internal/tui/native"
@@ -34,9 +35,16 @@ type Options struct {
 	// Theme is the active theme. Nil uses the theme generated from the
 	// terminal colors.
 	Theme uikit.Theme
+	// Commands supplies the slash commands the composer completes and
+	// submits run. Nil offers none.
+	Commands *commands.Registry
 	// Complete supplies the /command, @file, and $skill sources the composer
 	// completes from. A zero value disables the completion menu.
 	Complete complete.Sources
+	// Sessions lists the resumable sessions for the picker's tab and query.
+	Sessions func(tab int, query string) []state.SessionItem
+	// OnResume receives the session ID chosen in the picker.
+	OnResume func(id string)
 	// Listen attaches handler to the event bus. The screen applies every
 	// turn event through it instead of being written to directly; nil
 	// leaves the screen driven only by its own actions.
@@ -69,6 +77,9 @@ type App struct {
 // registered, and the shell wired to the store.
 func New(opts Options) (*App, error) {
 	store := state.New(state.State{Inline: opts.Inline, Status: opts.Status})
+	if opts.Commands != nil {
+		opts.Complete.Commands = opts.Commands.Completions()
+	}
 	active := opts.Theme
 	if active == nil {
 		active = tuitheme.New(tuitheme.Terminal{})
@@ -90,6 +101,8 @@ func New(opts Options) (*App, error) {
 	}
 	app.shell = NewShell(store, app.Components, registry.Deps{
 		Complete: opts.Complete,
+		Sessions: opts.Sessions,
+		OnResume: opts.OnResume,
 		Submit:   app.submit,
 		Flush:    app.flush,
 		Cancel:   app.cancel,

@@ -108,10 +108,14 @@ func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hook
 	if err != nil {
 		return err
 	}
+	store, err := a.ensureStore()
+	if err != nil {
+		return err
+	}
 	request := a.buildRequest(&selected, text, system)
-	if a.store != nil {
+	if store != nil {
 		user := transport.Message{Role: transport.RoleUser, Text: text}
-		if _, err := a.store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
 			return err
 		}
 	}
@@ -171,7 +175,7 @@ func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hook
 		if step.Usage != nil {
 			step.Usage.Cost = config.CalculateCost(selected.model.Cost, step.Usage)
 		}
-		if a.store == nil {
+		if store == nil {
 			return nil
 		}
 		meta := sessions.MessageMeta{
@@ -180,7 +184,7 @@ func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hook
 			Error:      step.Error,
 			Usage:      step.Usage,
 		}
-		_, err := a.store.AppendMessage(&step.Message, meta)
+		_, err := store.AppendMessage(&step.Message, meta)
 		return err
 	}
 	codemode := a.buildCodemode(list, out.Writer())
@@ -202,7 +206,7 @@ func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hook
 		return err
 	}
 	publish(payload.TurnEvent{Type: events.EventTurnEnd})
-	if a.store != nil {
+	if store != nil {
 		return nil
 	}
 	user := transport.Message{Role: transport.RoleUser, Text: text}
@@ -294,8 +298,8 @@ func (a *App) buildRequest(selected *selection, text, system string) *transport.
 }
 
 func (a *App) messages() []transport.Message {
-	if a.store != nil {
-		return a.store.Transcript()
+	if store := a.activeStore(); store != nil {
+		return store.Transcript()
 	}
 	return append([]transport.Message(nil), a.history...)
 }

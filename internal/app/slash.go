@@ -1,74 +1,116 @@
 package app
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/bluespada/ranch"
 
+	"github.com/bluespada/ox/internal/commands"
+	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
-// slashCommand is one composer command. Run replaces starting a turn: the
-// prompt is not sent to the model and no transcript entry is recorded for the
-// typed line itself.
-type slashCommand struct {
-	Name        string
-	Description string
-	Run         func(c *turnController, args string)
-}
-
-// slashCommands lists every command the composer completes and submits run.
-// Completion and dispatch read this one list, so a command cannot be offered
-// without working. It is a function because help lists the same table.
-func slashCommands() []slashCommand {
-	return []slashCommand{
-		{Name: "help", Description: "Show the keys and commands", Run: cmdHelp},
-		{Name: "clear", Description: "Clear the transcript", Run: cmdClear},
-		{Name: "quit", Description: "Leave ox", Run: cmdQuit},
+// commandRegistry returns the slash commands the screen completes and
+// dispatches, falling back to the built-in set.
+func (a *App) commandRegistry() *commands.Registry {
+	if a.commands != nil {
+		return a.commands
 	}
+	return commands.Builtin()
 }
 
 // dispatch runs the slash command in prompt and reports whether it did. An
 // unknown /word is not a command, so it is sent to the model as typed.
 func (c *turnController) dispatch(prompt string) bool {
-	name, args, _ := strings.Cut(strings.TrimPrefix(prompt, "/"), " ")
-	for _, cmd := range slashCommands() {
-		if cmd.Name != name {
-			continue
-		}
-		state.SetDraft(c.store, "")
-		state.SetCursor(c.store, ranch.InputCursor{})
-		cmd.Run(c, strings.TrimSpace(args))
-		return true
-	}
-	return false
+	return c.app.commandRegistry().Dispatch(prompt, c)
 }
 
-func cmdHelp(c *turnController, _ string) {
-	cmds := slashCommands()
-	lines := make([]string, 0, len(cmds)+1)
-	lines = append(lines, "Commands:")
-	for _, cmd := range cmds {
-		lines = append(lines, fmt.Sprintf("  /%s — %s", cmd.Name, cmd.Description))
-	}
-	lines = append(lines, "Keys: enter send · shift+enter newline · tab complete · ctrl+down flush queue · esc cancel · ctrl+c clear or quit")
-	state.Note(c.store, strings.Join(lines, "\n"))
-}
-
-func cmdClear(c *turnController, _ string) {
+// Busy implements commands.Host.
+func (c *turnController) Busy() bool {
 	c.mu.Lock()
-	busy := c.busy
-	c.mu.Unlock()
-	if busy {
-		state.Note(c.store, "cannot clear the transcript while a turn runs; press esc first")
-		return
-	}
-	state.ClearTranscript(c.store)
+	defer c.mu.Unlock()
+	return c.busy
 }
 
-func cmdQuit(c *turnController, _ string) {
-	c.app.requestQuit()
+// ResetDraft implements commands.Host.
+func (c *turnController) ResetDraft() {
+	state.SetDraft(c.store, "")
+	state.SetCursor(c.store, ranch.InputCursor{})
+}
+
+// ClearTranscript implements commands.Host.
+func (c *turnController) ClearTranscript() { state.ClearTranscript(c.store) }
+
+// Note implements commands.Host.
+func (c *turnController) Note(text string) { state.Note(c.store, text) }
+
+// Quit implements commands.Host.
+func (c *turnController) Quit() { c.app.requestQuit() }
+
+// NewSession implements commands.Host.
+func (c *turnController) NewSession() error {
+	c.app.newSession()
+	return nil
+}
+
+// ResumeSession implements commands.Host.
+func (c *turnController) ResumeSession(id string) error {
+	resolved, err := c.app.resolveSession(id)
+	if err != nil {
+		return err
+	}
+	if err := c.app.resumeSession(resolved); err != nil {
+		return err
+	}
+	c.replayTranscript()
+	return nil
+}
+
+// Sessions implements commands.Host.
+func (c *turnController) Sessions(query string) []commands.SessionRow {
+	return c.app.sessionRows(0, query)
+}
+
+// OpenSessionPicker implements commands.Host.
+func (c *turnController) OpenSessionPicker() {
+	state.OpenSessions(c.store, c.app.sessionItems(0, ""))
+}
+
+func (a *App) sessionItems(tab int, query string) []state.SessionItem {
+	rows := a.sessionRows(tab, query)
+	items := make([]state.SessionItem, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, state.SessionItem{
+			ID:        row.ID,
+			CWD:       row.CWD,
+			Preview:   row.Preview,
+			UpdatedAt: row.UpdatedAt,
+			Age:       compactAge(row.UpdatedAt, a.now()),
+			Entries:   row.Entries,
+			Turns:     row.Turns,
+		})
+	}
+	return items
+}
+
+// replayTranscript replaces the transcript with the active store's messages.
+func (c *turnController) replayTranscript() {
+	var entries []state.Entry
+	if store := c.app.activeStore(); store != nil {
+		for _, msg := range store.Transcript() {
+			entries = append(entries, transcriptEntry(msg))
+		}
+	}
+	state.LoadTranscript(c.store, entries)
+}
+
+func transcriptEntry(msg transport.Message) state.Entry {
+	switch msg.Role {
+	case transport.RoleUser:
+		return state.Entry{Role: state.RoleUser, Text: msg.Text}
+	case transport.RoleAssistant:
+		return state.Entry{Role: state.RoleAssistant, Text: msg.Text}
+	default:
+		return state.Entry{Role: state.RoleTool, Name: msg.ToolName, Text: msg.Text}
+	}
 }
 
 // requestQuit stops the screen loop. The hook is nil outside a running screen,

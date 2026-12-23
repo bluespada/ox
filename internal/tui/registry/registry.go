@@ -68,6 +68,10 @@ type Deps struct {
 	// Chrome reports the rows the shell draws outside the transcript on the
 	// current frame, so the transcript bounds its viewport to the space left.
 	Chrome func() int
+	// Sessions lists the resumable sessions for the picker's tab and query.
+	Sessions func(tab int, query string) []state.SessionItem
+	// OnResume receives the session ID chosen in the picker.
+	OnResume func(id string)
 }
 
 // Entry is one registered native component. Build runs once, before the first

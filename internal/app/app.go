@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bluespada/ox/internal/commands"
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/bus"
 	"github.com/bluespada/ox/internal/core/sessions"
@@ -50,8 +51,12 @@ type App struct {
 	snapshot *config.Snapshot
 	errMu    sync.Mutex
 
-	store   *sessions.Store
-	history []transport.Message
+	commands *commands.Registry
+
+	storeMu      sync.Mutex
+	sessionsRoot string
+	store        *sessions.Store
+	history      []transport.Message
 
 	// quit stops the screen loop; nil outside a running screen.
 	quit func()
@@ -141,6 +146,7 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 		httpClient: deps.httpClient,
 		lookupEnv:  deps.lookupEnv,
 		snapshot:   snapshot,
+		commands:   commands.Builtin(),
 	}
 	defer a.shutdownBus()
 
@@ -160,12 +166,8 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 				return err
 			}
 		}
-		store, err := sessions.CreateStore(root, cwd, sessions.StoreOptions{})
-		if err != nil {
-			return err
-		}
-		a.store = store
-		defer func() { _ = store.Close() }()
+		a.sessionsRoot = root
+		defer a.closeStore()
 	}
 	if opts.Prompt != "" {
 		return a.runTurn(ctx, opts.Prompt)

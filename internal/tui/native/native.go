@@ -9,6 +9,7 @@ import (
 	"github.com/bluespada/ox/internal/tui/features/footer"
 	"github.com/bluespada/ox/internal/tui/features/loading"
 	"github.com/bluespada/ox/internal/tui/features/queue"
+	"github.com/bluespada/ox/internal/tui/features/sessions"
 	"github.com/bluespada/ox/internal/tui/features/transcript"
 	"github.com/bluespada/ox/internal/tui/registry"
 )
@@ -42,6 +43,13 @@ func Register(r *registry.Registry) error {
 			Slot: registry.SlotCompletion,
 			Build: func(deps registry.Deps) ranch.Component {
 				return &completion.Component{Store: deps.Store}
+			},
+		},
+		{
+			Name: "sessions",
+			Slot: registry.SlotWidget,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &sessions.Component{Store: deps.Store, Sessions: deps.Sessions, OnResume: deps.OnResume}
 			},
 		},
 		{

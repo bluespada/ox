@@ -55,10 +55,18 @@ func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error 
 	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings.FullScreen() {
 		mode = ranch.AltRenderer
 	}
+	var controls *turnController
 	opts := tui.Options{
 		Inline:   mode == ranch.InlineRenderer,
 		Theme:    screenTheme(in, out),
+		Commands: a.commandRegistry(),
 		Complete: a.screenSources(),
+		Sessions: func(tab int, query string) []state.SessionItem { return a.sessionItems(tab, query) },
+		OnResume: func(id string) {
+			if err := controls.ResumeSession(id); err != nil {
+				controls.Note("could not resume session: " + err.Error())
+			}
+		},
 		Listen: func(handler func(payload.TurnEvent)) error {
 			for _, name := range turnTopics {
 				if err := a.bus.On(name, func(_ context.Context, ev payload.TurnEvent) {
@@ -81,7 +89,7 @@ func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error 
 		return err
 	}
 	a.quit = ranch.Quit
-	controls := newTurnController(ctx, a, screen.Store)
+	controls = newTurnController(ctx, a, screen.Store)
 	screen.OnSubmit = controls.submit
 	screen.OnFlush = controls.flush
 	screen.OnCancel = controls.cancel

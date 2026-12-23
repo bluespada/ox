@@ -1,0 +1,188 @@
+// Package commands holds the slash commands the composer completes and
+// submits run.
+package commands
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/bluespada/ox/internal/tui/complete"
+)
+
+// ErrInvalidCommand reports a command missing its name or Run.
+var ErrInvalidCommand = errors.New("commands: invalid command")
+
+// ErrDuplicateCommand reports a second command with the same name.
+var ErrDuplicateCommand = errors.New("commands: duplicate command")
+
+// SessionRow is one resumable session offered by /resume.
+type SessionRow struct {
+	ID        string
+	CWD       string
+	Preview   string
+	UpdatedAt string
+	Entries   int
+	Turns     int
+}
+
+// Host is what a command acts on: the screen's turn state, transcript, and
+// session list.
+type Host interface {
+	// Busy reports whether a turn is running.
+	Busy() bool
+	// ResetDraft clears the composer draft and caret before the command runs.
+	ResetDraft()
+	// ClearTranscript removes every transcript entry.
+	ClearTranscript()
+	// Note appends a system note to the transcript.
+	Note(text string)
+	// Quit stops the screen loop.
+	Quit()
+	// NewSession ends the active session so the next turn starts a new one.
+	NewSession() error
+	// ResumeSession loads an existing session and replays its transcript.
+	ResumeSession(id string) error
+	// Sessions returns the sessions matching query, newest first.
+	Sessions(query string) []SessionRow
+	// OpenSessionPicker shows the interactive resume picker.
+	OpenSessionPicker()
+}
+
+// Command is one composer command. Run replaces starting a turn: the prompt
+// is not sent to the model.
+type Command struct {
+	Name        string
+	Description string
+	Run         func(r *Registry, h Host, args string)
+}
+
+// Registry holds the slash commands by name in registration order.
+type Registry struct {
+	commands map[string]Command
+	order    []string
+}
+
+// New returns an empty registry.
+func New() *Registry {
+	return &Registry{commands: map[string]Command{}}
+}
+
+// Builtin returns a registry holding the commands ox ships with.
+func Builtin() *Registry {
+	r := New()
+	for _, cmd := range []Command{
+		{Name: "help", Description: "Show the keys and commands", Run: cmdHelp},
+		{Name: "new", Description: "Start a new session", Run: cmdNew},
+		{Name: "resume", Description: "Resume an earlier session", Run: cmdResume},
+		{Name: "clear", Description: "Clear the transcript", Run: cmdClear},
+		{Name: "quit", Description: "Leave ox", Run: cmdQuit},
+	} {
+		_ = r.Register(cmd)
+	}
+	return r
+}
+
+// Register adds cmd. A missing name, nil Run, or duplicate name is an error.
+func (r *Registry) Register(cmd Command) error {
+	switch {
+	case cmd.Name == "":
+		return fmt.Errorf("%w: empty name", ErrInvalidCommand)
+	case cmd.Run == nil:
+		return fmt.Errorf("%w: %q has no Run", ErrInvalidCommand, cmd.Name)
+	}
+	if _, exists := r.commands[cmd.Name]; exists {
+		return fmt.Errorf("%w: %q already registered", ErrDuplicateCommand, cmd.Name)
+	}
+	r.commands[cmd.Name] = cmd
+	r.order = append(r.order, cmd.Name)
+	return nil
+}
+
+// List returns every registered command in registration order.
+func (r *Registry) List() []Command {
+	out := make([]Command, 0, len(r.order))
+	for _, name := range r.order {
+		out = append(out, r.commands[name])
+	}
+	return out
+}
+
+// Lookup returns the command named name.
+func (r *Registry) Lookup(name string) (Command, bool) {
+	cmd, ok := r.commands[name]
+	return cmd, ok
+}
+
+// Completions returns the menu items for every registered command.
+func (r *Registry) Completions() []complete.Completion {
+	cmds := r.List()
+	out := make([]complete.Completion, 0, len(cmds))
+	for _, cmd := range cmds {
+		out = append(out, complete.Completion{Value: cmd.Name, Label: cmd.Name, Description: cmd.Description})
+	}
+	return out
+}
+
+// Dispatch runs the slash command in prompt and reports whether it did. An
+// unknown /word is not a command, so the caller sends it to the model.
+func (r *Registry) Dispatch(prompt string, h Host) bool {
+	name, args, _ := strings.Cut(strings.TrimPrefix(prompt, "/"), " ")
+	cmd, ok := r.commands[name]
+	if !ok {
+		return false
+	}
+	h.ResetDraft()
+	cmd.Run(r, h, strings.TrimSpace(args))
+	return true
+}
+
+func cmdHelp(r *Registry, h Host, _ string) {
+	cmds := r.List()
+	lines := make([]string, 0, len(cmds)+1)
+	lines = append(lines, "Commands:")
+	for _, cmd := range cmds {
+		lines = append(lines, fmt.Sprintf("  /%s — %s", cmd.Name, cmd.Description))
+	}
+	lines = append(lines, "Keys: enter send · shift+enter newline · tab complete · ctrl+down flush queue · esc cancel · ctrl+c clear or quit")
+	h.Note(strings.Join(lines, "\n"))
+}
+
+func cmdClear(_ *Registry, h Host, _ string) {
+	if h.Busy() {
+		h.Note("cannot clear the transcript while a turn runs; press esc first")
+		return
+	}
+	h.ClearTranscript()
+}
+
+func cmdNew(_ *Registry, h Host, _ string) {
+	if h.Busy() {
+		h.Note("cannot start a new session while a turn runs; press esc first")
+		return
+	}
+	if err := h.NewSession(); err != nil {
+		h.Note("could not start a new session: " + err.Error())
+		return
+	}
+	h.ClearTranscript()
+	h.Note("new session")
+}
+
+func cmdResume(_ *Registry, h Host, args string) {
+	if h.Busy() {
+		h.Note("cannot resume a session while a turn runs; press esc first")
+		return
+	}
+	if args == "" {
+		h.OpenSessionPicker()
+		return
+	}
+	if err := h.ResumeSession(args); err != nil {
+		h.Note("could not resume session: " + err.Error())
+	}
+}
+
+func cmdQuit(_ *Registry, h Host, _ string) {
+	h.Quit()
+}

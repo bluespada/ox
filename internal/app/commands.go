@@ -6,14 +6,9 @@ import (
 )
 
 // screenCommands lists the slash commands the screen composer completes,
-// built from the commands dispatch runs so the menu never offers a dead one.
-func screenCommands() []state.Completion {
-	cmds := slashCommands()
-	out := make([]state.Completion, 0, len(cmds))
-	for _, cmd := range cmds {
-		out = append(out, state.Completion{Value: cmd.Name, Label: cmd.Name, Description: cmd.Description})
-	}
-	return out
+// built from the dispatcher's registry so the menu never offers a dead one.
+func (a *App) screenCommands() []state.Completion {
+	return a.commandRegistry().Completions()
 }
 
 // screenSources builds the completion sources for one screen: the slash
@@ -28,7 +23,7 @@ func (a *App) screenSources() complete.Sources {
 		})
 	}
 	return complete.Sources{
-		Commands: screenCommands(),
+		Commands: a.screenCommands(),
 		Skills:   skills,
 		Files:    complete.FileLister(a.cwd),
 	}

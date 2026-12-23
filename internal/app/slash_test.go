@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluespada/ox/internal/commands"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
@@ -114,8 +115,9 @@ func TestShouldSendToModelWhenSlashWordIsNotACommand(t *testing.T) {
 }
 
 func TestShouldOfferEveryCommandInTheCompletionList(t *testing.T) {
-	offered := screenCommands()
-	for _, cmd := range slashCommands() {
+	a := &App{commands: commands.Builtin()}
+	offered := a.screenCommands()
+	for _, cmd := range a.commandRegistry().List() {
 		found := false
 		for _, item := range offered {
 			if item.Value == cmd.Name {
