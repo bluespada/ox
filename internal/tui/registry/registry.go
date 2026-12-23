@@ -6,6 +6,7 @@ package registry
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/bluespada/ranch"
@@ -35,11 +36,16 @@ const (
 	SlotFooter     Slot = "footer"
 )
 
-// Slots lists every slot in layout order.
-var Slots = []Slot{SlotTranscript, SlotWidget, SlotLoading, SlotComposer, SlotCompletion, SlotFooter}
+// slots lists every slot in layout order. It is private so no caller can
+// reorder or truncate the layout; Slots returns a copy.
+var slots = [...]Slot{SlotTranscript, SlotWidget, SlotLoading, SlotComposer, SlotCompletion, SlotFooter}
+
+// Slots returns a copy of every slot in layout order, so a caller cannot
+// reorder or truncate the layout.
+func Slots() []Slot { return slices.Clone(slots[:]) }
 
 func (s Slot) valid() bool {
-	for _, slot := range Slots {
+	for _, slot := range slots {
 		if slot == s {
 			return true
 		}
@@ -60,8 +66,7 @@ type Deps struct {
 	// completes from. A zero value disables the menu.
 	Complete complete.Sources
 	// Chrome reports the rows the shell draws outside the transcript on the
-	// current frame, so a component bounding a viewport subtracts the real
-	// height instead of a fixed estimate. It is nil outside the shell.
+	// current frame, so the transcript bounds its viewport to the space left.
 	Chrome func() int
 }
 
@@ -122,8 +127,8 @@ func (r *Registry) Entries(slot Slot) []Entry {
 // Build constructs every registered component grouped by slot, in Entries
 // order within each slot.
 func (r *Registry) Build(deps Deps) map[Slot][]ranch.Component {
-	built := make(map[Slot][]ranch.Component, len(Slots))
-	for _, slot := range Slots {
+	built := make(map[Slot][]ranch.Component, len(slots))
+	for _, slot := range slots {
 		for _, entry := range r.Entries(slot) {
 			built[slot] = append(built[slot], entry.Build(deps))
 		}

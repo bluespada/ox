@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"sync"
+
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/tui/registry"
@@ -9,12 +11,14 @@ import (
 
 // Shell lays out the components registered in registry top to bottom:
 // transcript, widget, loading indicator, composer, and footer. Components are
-// built once on the first frame. Shell implements ranch.Component and
-// ranch.KeyHandler.
+// built once on the first Render or OnKey, so entries registered after
+// NewShell still appear; after that the map is immutable. Shell implements
+// ranch.Component and ranch.KeyHandler.
 type Shell struct {
 	store      *state.Store
 	components *registry.Registry
 	deps       registry.Deps
+	once       sync.Once
 	built      map[registry.Slot][]ranch.Component
 	chrome     int
 }
@@ -29,10 +33,9 @@ func NewShell(store *state.Store, components *registry.Registry, deps registry.D
 	return shell
 }
 
+// build constructs the components on first use.
 func (s *Shell) build() map[registry.Slot][]ranch.Component {
-	if s.built == nil {
-		s.built = s.components.Build(s.deps)
-	}
+	s.once.Do(func() { s.built = s.components.Build(s.deps) })
 	return s.built
 }
 
@@ -40,15 +43,16 @@ func (s *Shell) build() map[registry.Slot][]ranch.Component {
 // so the transcript clips inside a bounded viewport; inline drawing leaves the
 // height to the content.
 func (s *Shell) Render() ranch.Element {
+	built := s.build()
 	size := ranch.TerminalSize()
 	inline := ranch.Use(s.store, func(st *state.State) bool { return st.Inline })
-	built := s.build()
 
 	// Render the slots around the transcript first and measure them, so the
-	// transcript knows the rows the chrome takes on this frame.
+	// transcript knows how many rows the chrome takes on this frame and its
+	// scroll view follows the real viewport.
 	chrome := 0
 	below := make(map[registry.Slot][]ranch.Element)
-	for _, slot := range registry.Slots {
+	for _, slot := range registry.Slots() {
 		if slot == registry.SlotTranscript {
 			continue
 		}
@@ -63,8 +67,9 @@ func (s *Shell) Render() ranch.Element {
 	}
 	s.chrome = chrome
 
-	children := make([]ranch.Element, 0, len(registry.Slots))
-	for _, slot := range registry.Slots {
+	slots := registry.Slots()
+	children := make([]ranch.Element, 0, len(slots))
+	for _, slot := range slots {
 		var elements []ranch.Element
 		if slot == registry.SlotTranscript {
 			elements = renderSlot(built[slot])
@@ -75,6 +80,8 @@ func (s *Shell) Render() ranch.Element {
 			continue
 		}
 		if slot == registry.SlotTranscript && !inline {
+			// The transcript fills the space the chrome leaves, and its own
+			// scroll view clips to that space.
 			children = append(children, ranch.Box{
 				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
 				Children: elements,
@@ -110,7 +117,7 @@ func renderSlot(components []ranch.Component) []ranch.Element {
 // slot order, and the first one that handles it wins.
 func (s *Shell) OnKey(key ranch.Key) bool {
 	built := s.build()
-	for _, slot := range registry.Slots {
+	for _, slot := range registry.Slots() {
 		for _, component := range built[slot] {
 			handler, ok := component.(ranch.KeyHandler)
 			if ok && handler.OnKey(key) {

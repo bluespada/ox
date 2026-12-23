@@ -145,6 +145,8 @@ func TestRegistryRendersRegisteredNativeComponent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
+	// The shell builds on the first frame, so an entry registered after the
+	// app is constructed still appears.
 	h := renderScreen(t, app, 60, 12)
 
 	if !strings.Contains(h.Text(), "custom header") {
