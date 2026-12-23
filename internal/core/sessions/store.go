@@ -751,6 +751,12 @@ func List(root string) ([]Summary, error) {
 				break
 			}
 		}
+		for _, record := range entries {
+			if len(record.Model) > 0 && record.Model[0].Role == transport.RoleUser {
+				summary.Turns++
+			}
+		}
+		summary.UpdatedAt = store.lastActivity(entries)
 		_ = store.Close()
 		summaries = append(summaries, summary)
 	}
@@ -764,9 +770,38 @@ type Summary struct {
 	Path      string
 	CWD       string
 	CreatedAt string
+	// UpdatedAt is the newest entry timestamp, falling back to CreatedAt.
+	UpdatedAt string
 	Parent    string
 	Entries   int
-	Preview   string
+	// Turns counts the user messages in the session.
+	Turns   int
+	Preview string
+}
+
+// lastActivity returns the newest entry timestamp, falling back to the
+// session's creation time so a freshly created session still sorts.
+func (s *Store) lastActivity(entries []EntryRecord) string {
+	newest := s.createdAt
+	newestAt, _ := parseTimestamp(newest)
+	for _, record := range entries {
+		var data messageData
+		if len(record.Data) == 0 || json.Unmarshal(record.Data, &data) != nil || data.Timestamp == "" {
+			continue
+		}
+		at, err := parseTimestamp(data.Timestamp)
+		if err != nil {
+			continue
+		}
+		if at.After(newestAt) {
+			newest, newestAt = data.Timestamp, at
+		}
+	}
+	return newest
+}
+
+func parseTimestamp(value string) (time.Time, error) {
+	return time.Parse(time.RFC3339Nano, value)
 }
 
 // OpenStoreReadOnly opens a session directory directly without acquiring a lock.
