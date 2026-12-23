@@ -1,6 +1,6 @@
-// Package sessions renders the /resume picker: a header with the session
-// count and scope tabs, and one row per session with its workspace, age, and
-// turn count in a right cluster.
+// Package sessions renders the /resume picker: a header with the scope tabs
+// and one row per session with its workspace, age, and turn count in a right
+// cluster. The composer draft filters the list, as it does in fx.
 package sessions
 
 import (
@@ -10,6 +10,7 @@ import (
 
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
+	"github.com/bluespada/ranch-ui-kit/components"
 
 	"github.com/bluespada/ox/internal/tui/state"
 )
@@ -40,57 +41,54 @@ type Component struct {
 // Render implements ranch.Component. A nil element hides the slot when the
 // picker is closed.
 func (c *Component) Render() ranch.Element {
+	open := ranch.Use(c.Store, func(s *state.State) bool { return s.Sessions.Open })
+	if !open {
+		return nil
+	}
 	picker := ranch.Use(c.Store, func(s *state.State) state.SessionPicker {
 		return state.SessionPicker{
-			Open:     s.Sessions.Open,
 			Tab:      s.Sessions.Tab,
-			Query:    s.Sessions.Query,
 			Items:    slices.Clone(s.Sessions.Items),
 			Selected: s.Sessions.Selected,
 		}
 	})
-	if !picker.Open {
-		return nil
-	}
 	colors := uikit.UseColors()
 	width := ranch.TerminalSize().Width
 	children := []ranch.Element{
-		header(picker, colors),
-		ranch.Spans{Lines: [][]ranch.Span{{{Text: " ", Style: ranch.TextStyle{Color: colors.Background}}}}},
+		c.header(picker, colors),
 		c.list(picker, colors, width),
-	}
-	if picker.Query != "" {
-		children = append(children, ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: "filter: " + picker.Query})
 	}
 	children = append(children, ranch.Spans{Lines: [][]ranch.Span{{
 		{Text: "↑↓ navigate     tab scope     enter resume     esc close", Style: ranch.TextStyle{Color: colors.Muted}},
 	}}})
 	return ranch.Box{
-		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Margin: ranch.Padding{Top: 1}},
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
 		Children: children,
 	}
 }
 
-// header draws the session count and the scope tabs on one row, the active
-// tab bracketed like fx's.
-func header(picker state.SessionPicker, colors uikit.Colors) ranch.Element {
-	spans := []ranch.Span{
-		{Text: "Sessions " + strconv.Itoa(len(picker.Items)), Style: ranch.TextStyle{Color: colors.Foreground, Bold: true}},
-	}
+// header draws the picker title and the boxed scope tabs on one row.
+func (c *Component) header(picker state.SessionPicker, colors uikit.Colors) ranch.Element {
+	style := components.DefaultTextStyle()
+	style.Foreground = colors.Foreground
+	style.Muted = colors.Muted
+	style.Bar = colors.Accent
+	style.Background = colors.Background
+	tabs := make([]components.Tab, len(TabLabels))
 	for i, label := range TabLabels {
-		style := ranch.TextStyle{Color: colors.Muted}
-		text := label
-		if i == picker.Tab {
-			style.Color = colors.Accent
-			style.Bold = true
-			text = "[" + label + "]"
-		}
-		spans = append(spans,
-			ranch.Span{Text: "  ", Style: style},
-			ranch.Span{Text: text, Style: style},
-		)
+		tabs[i] = components.Tab{Label: label}
 	}
-	return ranch.Spans{Lines: [][]ranch.Span{spans}}
+	return ranch.Wrap{Children: []ranch.Element{
+		components.Tabs{
+			Tabs:    tabs,
+			Active:  picker.Tab,
+			Variant: components.TabVariantBoxed,
+			Style:   style,
+			OnChange: func(index int) {
+				switchTab(c.Store, c.Sessions, index)
+			},
+		},
+	}}
 }
 
 type columns struct {
@@ -223,73 +221,81 @@ func pad(text string, width int) string {
 	return text
 }
 
-func (c *Component) reload(tab int, query string) {
-	if c.Sessions == nil {
+// Reload replaces the picker's rows for the composer draft. It is a side
+// effect, so call it from a key or change handler, never from Render.
+func Reload(s *state.Store, load func(tab int, query string) []state.SessionItem) {
+	if load == nil {
 		return
 	}
-	state.SetSessions(c.Store, tab, query, c.Sessions(tab, query))
-}
-
-func (c *Component) switchTab(index int) {
-	if index < 0 || index >= len(TabLabels) {
+	picker := s.Get().Sessions
+	if !picker.Open {
 		return
 	}
-	c.reload(index, c.Store.Get().Sessions.Query)
+	state.SessionQuery(s, load(picker.Tab, s.Get().Draft))
 }
 
-// OnKey implements ranch.KeyHandler. It takes every key while the picker is
-// open so typing filters instead of editing the draft.
-func (c *Component) OnKey(key ranch.Key) bool {
-	picker := c.Store.Get().Sessions
+// switchTab reloads the rows for another scope, keeping the draft filter.
+func switchTab(s *state.Store, load func(tab int, query string) []state.SessionItem, index int) {
+	if index < 0 || index >= len(TabLabels) || load == nil {
+		return
+	}
+	picker := s.Get().Sessions
+	if !picker.Open {
+		return
+	}
+	state.SetSessions(s, index, load(index, s.Get().Draft))
+}
+
+// HandleKey applies one key while the picker is open and reports whether it
+// consumed it. A key it leaves unhandled reaches the focused composer input,
+// so typing edits the draft that filters the list, as in fx.
+func HandleKey(s *state.Store, load func(tab int, query string) []state.SessionItem, onResume func(id string), key ranch.Key) bool {
+	picker := s.Get().Sessions
 	if !picker.Open {
 		return false
 	}
 	if key.Kind == ranch.KeyRelease {
 		return true
 	}
-	if key.Mods == 0 {
-		switch key.Code {
-		case ranch.KeyUp:
-			state.MoveSession(c.Store, -1)
-			return true
-		case ranch.KeyDown:
-			state.MoveSession(c.Store, 1)
-			return true
-		case ranch.KeyTab:
-			c.switchTab((picker.Tab + 1) % len(TabLabels))
-			return true
-		case ranch.KeyLeft:
-			c.switchTab(max(picker.Tab-1, 0))
-			return true
-		case ranch.KeyRight:
-			c.switchTab(min(picker.Tab+1, len(TabLabels)-1))
-			return true
-		case ranch.KeyEsc:
-			state.CloseSessions(c.Store)
-			return true
-		case ranch.KeyEnter:
-			items := picker.Items
-			if len(items) == 0 {
-				return true
-			}
-			selected := min(max(picker.Selected, 0), len(items)-1)
-			id := items[selected].ID
-			state.CloseSessions(c.Store)
-			if c.OnResume != nil {
-				c.OnResume(id)
-			}
-			return true
-		case ranch.KeyBackspace:
-			if picker.Query != "" {
-				query := []rune(picker.Query)
-				c.reload(picker.Tab, string(query[:len(query)-1]))
-			}
+	if key.Mods != 0 {
+		return false
+	}
+	switch key.Code {
+	case ranch.KeyUp:
+		state.MoveSession(s, -1)
+	case ranch.KeyDown:
+		state.MoveSession(s, 1)
+	case ranch.KeyTab:
+		switchTab(s, load, (picker.Tab+1)%len(TabLabels))
+	case ranch.KeyLeft:
+		switchTab(s, load, max(picker.Tab-1, 0))
+	case ranch.KeyRight:
+		switchTab(s, load, min(picker.Tab+1, len(TabLabels)-1))
+	case ranch.KeyEsc:
+		state.CloseSessions(s)
+	case ranch.KeyEnter:
+		if len(picker.Items) == 0 {
 			return true
 		}
+		selected := min(max(picker.Selected, 0), len(picker.Items)-1)
+		id := picker.Items[selected].ID
+		state.CloseSessions(s)
+		if onResume != nil {
+			onResume(id)
+		}
+	default:
+		return false
 	}
-	if key.Text != "" {
-		c.reload(picker.Tab, picker.Query+key.Text)
-		return true
+	return true
+}
+
+// OnKey implements ranch.KeyHandler. It takes every key while the picker is
+// open; the composer routes the keys it consumes here from its cursor handler
+// so the input keeps focus, and this catches any that reach the shell.
+func (c *Component) OnKey(key ranch.Key) bool {
+	if !c.Store.Get().Sessions.Open {
+		return false
 	}
+	HandleKey(c.Store, c.Sessions, c.OnResume, key)
 	return true
 }

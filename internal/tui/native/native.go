@@ -35,7 +35,18 @@ func Register(r *registry.Registry) error {
 			Name: "composer",
 			Slot: registry.SlotComposer,
 			Build: func(deps registry.Deps) ranch.Component {
-				return &composer.Component{Store: deps.Store, Sources: deps.Complete, OnSubmit: deps.Submit, OnFlush: deps.Flush, OnCancel: deps.Cancel, OnQuit: deps.Quit}
+				// Built after the picker's handlers below, so it can route
+				// keys to the picker and reload its rows on draft edits.
+				return &composer.Component{
+					Store:         deps.Store,
+					Sources:       deps.Complete,
+					OnSubmit:      deps.Submit,
+					OnFlush:       deps.Flush,
+					OnCancel:      deps.Cancel,
+					OnQuit:        deps.Quit,
+					OnModalKey:    func(key ranch.Key) bool { return sessions.HandleKey(deps.Store, deps.Sessions, deps.OnResume, key) },
+					OnDraftChange: func(string) { sessions.Reload(deps.Store, deps.Sessions) },
+				}
 			},
 		},
 		{
@@ -46,8 +57,9 @@ func Register(r *registry.Registry) error {
 			},
 		},
 		{
-			Name: "sessions",
-			Slot: registry.SlotWidget,
+			Name:  "sessions",
+			Slot:  registry.SlotCompletion,
+			Order: 1,
 			Build: func(deps registry.Deps) ranch.Component {
 				return &sessions.Component{Store: deps.Store, Sessions: deps.Sessions, OnResume: deps.OnResume}
 			},

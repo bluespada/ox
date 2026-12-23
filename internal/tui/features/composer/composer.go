@@ -31,15 +31,18 @@ type Component struct {
 	OnFlush  func() (text string, ok bool)
 	OnCancel func()
 	OnQuit   func()
+	// OnModalKey offers a key to the modal that owns the composer while it
+	// is open, such as the /resume picker. Returning true consumes the key.
+	OnModalKey func(ranch.Key) bool
+	// OnDraftChange runs after an edit changes the draft, so a query menu
+	// filtering by the draft can reload its rows.
+	OnDraftChange func(draft string)
 }
 
 // Render implements ranch.Component.
 func (c *Component) Render() ranch.Element {
 	draft := ranch.Use(c.Store, func(s *state.State) string { return s.Draft })
 	cursor := ranch.Use(c.Store, func(s *state.State) ranch.InputCursor { return s.Cursor })
-	// A modal like the /resume picker owns the keys while it is open, so the
-	// input must let go of focus or the engine hands it the arrows first.
-	focused := ranch.Use(c.Store, func(s *state.State) bool { return !s.Sessions.Open })
 	colors := uikit.UseColors()
 	input := ranch.Input{
 		Style: ranch.InputStyle{
@@ -53,8 +56,13 @@ func (c *Component) Render() ranch.Element {
 		Placeholder: "Message ox",
 		Value:       draft,
 		Cursor:      &cursor,
-		Focused:     focused,
-		OnChange:    func(value string) { state.SetDraft(c.Store, value) },
+		Focused:     true,
+		OnChange: func(value string) {
+			state.SetDraft(c.Store, value)
+			if c.OnDraftChange != nil {
+				c.OnDraftChange(value)
+			}
+		},
 		OnCursorChange: func(cursor ranch.InputCursor) {
 			state.SetCursor(c.Store, cursor)
 			c.refresh()
@@ -75,6 +83,14 @@ func (c *Component) Render() ranch.Element {
 func (c *Component) cursorHandler() ranch.InputCursorHandler {
 	return func(key ranch.Key, x, y int) (int, int, error) {
 		if key.Kind == ranch.KeyRelease {
+			return 0, 0, errNotCursorKey
+		}
+		// The /resume picker reads the draft as its filter and owns the
+		// navigation keys, so typing edits the draft and other keys go to it.
+		if c.Store.Get().Sessions.Open {
+			if key.Mods == 0 && c.OnModalKey != nil && c.OnModalKey(key) {
+				return x, y, nil
+			}
 			return 0, 0, errNotCursorKey
 		}
 		if key.Mods == 0 {
@@ -119,6 +135,11 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 // then quits.
 func (c *Component) OnKey(key ranch.Key) bool {
 	if key.Kind == ranch.KeyRelease {
+		return false
+	}
+	// The /resume picker owns every key while it is open and sits after the
+	// composer in the slot order, so the composer stays out of its way.
+	if c.Store.Get().Sessions.Open {
 		return false
 	}
 	if isCtrlC(key) {
@@ -171,6 +192,9 @@ func (c *Component) composer() state.Composer { return state.Composer{Store: c.S
 // after an edit too, so the menu follows the token under the caret.
 func (c *Component) refresh() {
 	current := c.Store.Get()
+	if current.Sessions.Open {
+		return
+	}
 	match, ok := complete.Detect(c.Sources, current.Draft, current.Cursor)
 	menu := state.Menu{}
 	if ok {

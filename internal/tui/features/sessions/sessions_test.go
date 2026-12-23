@@ -44,7 +44,7 @@ func TestShouldRenderHeaderTabsAndRowsWhenPickerOpen(t *testing.T) {
 	h := rentest.Render(t, comp, rentest.Size{Width: 100, Height: 16})
 	defer h.Close()
 	text := h.Text()
-	for _, want := range []string{"Sessions 2", "[Current workspace]", "All workspaces", "→ fix the parser", "17 turns", "  resume me", "zeta · 4h · 1 turn", "↑↓ navigate     tab scope     enter resume     esc close"} {
+	for _, want := range []string{"Current workspace", "All workspaces", "→ fix the parser", "17 turns", "  resume me", "zeta · 4h · 1 turn", "↑↓ navigate     tab scope     enter resume     esc close"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("screen = %q, want %q", text, want)
 		}
@@ -87,11 +87,10 @@ func TestShouldClosePickerWhenEscapePressed(t *testing.T) {
 
 func TestShouldFilterAndSwitchTabWhenTypingAndTabbing(t *testing.T) {
 	comp, store := openedPicker(t)
-	for _, text := range []string{"r", "e", "s"} {
-		comp.OnKey(ranch.Key{Code: ranch.KeyR, Text: text})
-	}
+	state.SetDraft(store, "res")
+	Reload(store, comp.Sessions)
 	picker := store.Get().Sessions
-	if picker.Query != "res" || len(picker.Items) != 1 || picker.Items[0].ID != "def222" {
+	if len(picker.Items) != 1 || picker.Items[0].ID != "def222" {
 		t.Fatalf("picker = %+v, want only the resume session", picker)
 	}
 	comp.OnKey(ranch.Key{Code: ranch.KeyTab})

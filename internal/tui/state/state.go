@@ -104,11 +104,11 @@ type SessionItem struct {
 }
 
 // SessionPicker is the /resume list drawn over the transcript. Items holds
-// the rows for the active tab and query; Selected is the highlighted row.
+// the rows for the active tab and the composer draft; Selected is the
+// highlighted row.
 type SessionPicker struct {
 	Open     bool
 	Tab      int
-	Query    string
 	Items    []SessionItem
 	Selected int
 }
@@ -125,6 +125,10 @@ type State struct {
 	Status   Status
 	Inline   bool
 	Sessions SessionPicker
+
+	// savedDraft is the composer draft set aside while a query menu owns the
+	// input, given back when the picker closes.
+	savedDraft string
 }
 
 // Store is the shared global store. It is a ranch.Store, so every method is
@@ -465,34 +469,63 @@ func (c Composer) ClearDraft() bool {
 	return cleared
 }
 
-// OpenSessions shows the resume picker, seeding it with items.
+// OpenSessions shows the resume picker, seeding it with items. Like fx's
+// query menus, it clears the composer first and sets the draft aside, so the
+// input starts empty as the filter and comes back when the picker closes.
 func OpenSessions(s *Store, items []SessionItem) {
 	s.Update(func(st *State) {
+		st.savedDraft = st.Draft
+		st.Draft = ""
+		st.Cursor = ranch.InputCursor{}
+		st.Menu = Menu{}
 		st.Sessions = SessionPicker{Open: true, Items: items}
 	})
 }
 
-// SetSessions replaces the picker's tab, query, and rows and resets the
-// selection to the top.
-func SetSessions(s *Store, tab int, query string, items []SessionItem) {
+// SetSessions replaces the picker's tab and rows and resets the selection to
+// the top. Switching back to the same tab and rows only reloads them in
+// place, keeping the highlight.
+func SetSessions(s *Store, tab int, items []SessionItem) {
 	s.Update(func(st *State) {
 		if !st.Sessions.Open {
 			return
 		}
+		if st.Sessions.Tab != tab {
+			st.Sessions.Selected = 0
+		}
 		st.Sessions.Tab = tab
-		st.Sessions.Query = query
 		st.Sessions.Items = items
-		st.Sessions.Selected = 0
 	})
 }
 
-// CloseSessions hides the resume picker.
-func CloseSessions(s *Store) {
-	s.Update(func(st *State) { st.Sessions = SessionPicker{} })
+// SessionQuery reloads the picker's rows for the active tab and query without
+// touching the highlight, which the caller clamps once the rows land.
+func SessionQuery(s *Store, items []SessionItem) {
+	s.Update(func(st *State) {
+		if !st.Sessions.Open {
+			return
+		}
+		st.Sessions.Items = items
+		if n := len(items); st.Sessions.Selected >= n {
+			st.Sessions.Selected = max(n-1, 0)
+		}
+	})
 }
 
-// MoveSession moves the highlight by delta, wrapping, and reports whether the
-// picker was open.
+// CloseSessions hides the resume picker and gives back the draft it set
+// aside.
+func CloseSessions(s *Store) {
+	s.Update(func(st *State) {
+		st.Sessions = SessionPicker{}
+		st.Draft = st.savedDraft
+		st.savedDraft = ""
+		st.Cursor = ranch.InputCursor{}
+		st.Menu = Menu{}
+	})
+}
+
+// MoveSession moves the highlight by delta, clamped at both ends like fx's
+// picker, and reports whether the picker was open.
 func MoveSession(s *Store, delta int) bool {
 	moved := false
 	s.Update(func(st *State) {
@@ -500,7 +533,7 @@ func MoveSession(s *Store, delta int) bool {
 			return
 		}
 		n := len(st.Sessions.Items)
-		st.Sessions.Selected = ((st.Sessions.Selected+delta)%n + n) % n
+		st.Sessions.Selected = min(max(st.Sessions.Selected+delta, 0), n-1)
 		moved = true
 	})
 	return moved
