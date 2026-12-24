@@ -8,13 +8,17 @@ import (
 	"github.com/bluespada/ranch"
 )
 
-// Kind names the trigger of a completion token: /command, @file, or $skill.
+// Kind names the trigger of a completion token: /command, @file, $skill, or
+// the argument of a slash command.
 type Kind uint8
 
 const (
 	KindCommand Kind = iota
 	KindFile
 	KindSkill
+	// KindArg completes the argument of the /command that opens the line. A
+	// value completes bare, without the slash trigger.
+	KindArg
 )
 
 // Completion is one suggestion: the value inserted into the draft, the label
@@ -46,6 +50,9 @@ type Sources struct {
 	Skills   []Completion
 	// Files lists paths under query; nil disables @mentions.
 	Files func(query string) []Completion
+	// Args lists the values a command takes for the argument typed so far.
+	// nil disables argument completion for every command.
+	Args func(command, prefix string) []Completion
 }
 
 // Detect returns the token under cursor and its suggestions. It reports false
@@ -55,30 +62,43 @@ func Detect(sources Sources, draft string, cursor ranch.InputCursor) (Match, boo
 	offset := offsetAt(runes, cursor)
 	start, end := tokenBounds(runes, offset)
 	if start == end {
-		return Match{}, false
+		// An empty token completes only as a command's argument, the space
+		// that opens the argument having been typed just before the caret.
+		command, ok := argumentCommand(runes, start)
+		if !ok || sources.Args == nil {
+			return Match{}, false
+		}
+		items := sources.Args(command, "")
+		if len(items) == 0 {
+			return Match{}, false
+		}
+		return Match{Kind: KindArg, Start: start, End: end, Prefix: "", Items: items}, true
 	}
 	token := string(runes[start:end])
 	before := string(runes[start:offset])
 	var kind Kind
 	var prefix string
+	var items []Completion
 	switch {
 	case strings.HasPrefix(token, "/") && lineIsSpace(runes, start):
 		kind, prefix = KindCommand, strings.TrimPrefix(before, "/")
+		items = filter(sources.Commands, prefix)
 	case strings.HasPrefix(token, "@"):
 		kind, prefix = KindFile, strings.TrimPrefix(before, "@")
-	case strings.HasPrefix(token, "$"):
-		kind, prefix = KindSkill, strings.TrimPrefix(before, "$")
-	default:
-		return Match{}, false
-	}
-	var items []Completion
-	if kind == KindFile {
 		if sources.Files == nil {
 			return Match{}, false
 		}
 		items = sources.Files(prefix)
-	} else {
-		items = filter(sources.items(kind), prefix)
+	case strings.HasPrefix(token, "$"):
+		kind, prefix = KindSkill, strings.TrimPrefix(before, "$")
+		items = filter(sources.Skills, prefix)
+	default:
+		command, ok := argumentCommand(runes, start)
+		if !ok || sources.Args == nil {
+			return Match{}, false
+		}
+		kind, prefix = KindArg, before
+		items = filter(sources.Args(command, prefix), prefix)
 	}
 	if len(items) == 0 {
 		return Match{}, false
@@ -99,6 +119,43 @@ func Trigger(kind Kind) string {
 	return ""
 }
 
+// argumentCommand returns the slash command word that opens the line when the
+// token at start is an argument of it: the first word starts at the line
+// start, is a /command, and at least one space separates it from start. An
+// argument list is only offered for the first argument, so a later word of a
+// multi-argument command does not complete as one.
+func argumentCommand(runes []rune, start int) (string, bool) {
+	lineStart := start
+	for lineStart > 0 && runes[lineStart-1] != '\n' {
+		lineStart--
+	}
+	for lineStart < len(runes) && isSpace(runes[lineStart]) {
+		lineStart++
+	}
+	if lineStart >= len(runes) || runes[lineStart] != '/' {
+		return "", false
+	}
+	wordEnd := lineStart
+	for wordEnd < len(runes) && !isSpace(runes[wordEnd]) {
+		wordEnd++
+	}
+	if wordEnd >= len(runes) {
+		return "", false
+	}
+	argStart := wordEnd
+	for argStart < len(runes) && isSpace(runes[argStart]) {
+		argStart++
+	}
+	if start != argStart {
+		return "", false
+	}
+	command := string(runes[lineStart+1 : wordEnd])
+	if command == "" {
+		return "", false
+	}
+	return command, true
+}
+
 // Apply replaces the token at start..end with trigger and value and returns
 // the new draft and caret. It appends a space unless the value ends in a
 // slash, so an accepted directory keeps completing.
@@ -108,6 +165,9 @@ func Apply(draft string, start, end int, kind Kind, value string) (string, ranch
 		return draft, ranch.InputCursor{}
 	}
 	insert := []rune(Trigger(kind) + value)
+	if kind == KindArg {
+		insert = []rune(value)
+	}
 	caret := start + len(insert)
 	// A space separates the value from what follows, unless one is already
 	// there or the value is a directory that keeps completing.
@@ -120,16 +180,6 @@ func Apply(draft string, start, end int, kind Kind, value string) (string, ranch
 	out = append(out, insert...)
 	out = append(out, runes[end:]...)
 	return string(out), cursorAt(out, caret)
-}
-
-func (s Sources) items(kind Kind) []Completion {
-	switch kind {
-	case KindCommand:
-		return s.Commands
-	case KindSkill:
-		return s.Skills
-	}
-	return nil
 }
 
 // filter keeps items whose value or label starts with prefix, ignoring case.
