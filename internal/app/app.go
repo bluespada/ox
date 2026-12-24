@@ -71,6 +71,11 @@ type App struct {
 	// compactor guards and runs session compactions for this agent.
 	compactor *agent.Compactor
 
+	// poolOnce guards layer, the bounded execution layer: the blocking
+	// worker pool and the QuickJS slot manager.
+	poolOnce sync.Once
+	layer    *runtimeLayer
+
 	// quit stops the screen loop; nil outside a running screen.
 	quit func()
 }
@@ -176,6 +181,7 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 		commands:   commands.Builtin(),
 		agentID:    agentID,
 	}
+	defer a.closeRuntime()
 	defer a.shutdownBus()
 
 	selected, err := a.selectCurrentModel()

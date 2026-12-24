@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bluespada/ox/internal/runtime"
 	"github.com/bluespada/ox/internal/core/skills"
+	"github.com/bluespada/ox/internal/runtime"
 )
 
 //go:embed SYSTEM.md

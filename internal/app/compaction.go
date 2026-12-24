@@ -5,8 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/bluespada/ranch"
-
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/sessions"
@@ -173,15 +171,20 @@ func (a *App) compactionDue(store *sessions.Store) bool {
 	return guard.Due(store)
 }
 
-// compactSession runs one compaction on its own goroutine, so the render
-// goroutine only applies the resulting events. A compaction already in flight
-// wins; the second request is reported and skipped.
+// compactSession runs one compaction as a blocking pool job, so the provider
+// call never escapes the pool bound and the caller returns at once. A
+// compaction already in flight wins; the second request is reported and
+// skipped.
 func (a *App) compactSession(ctx context.Context, reason string) {
-	ranch.Go(func() {
-		if _, err := a.compactActiveSession(ctx, reason); errors.Is(err, ErrCompactionRunning) {
+	pool := a.runtimeLayer().pool
+	if err := pool.SubmitBlocking(ctx, func(jobCtx context.Context) error {
+		if _, err := a.compactActiveSession(jobCtx, reason); errors.Is(err, ErrCompactionRunning) {
 			a.compactorGuard().NewCycle().EmitError(reason, ErrCompactionRunning.Error())
 		}
-	})
+		return nil
+	}); err != nil {
+		a.compactorGuard().NewCycle().EmitError(reason, err.Error())
+	}
 }
 
 // compactActiveSession summarizes the active session and publishes the start,

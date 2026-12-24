@@ -99,8 +99,11 @@ func (a *App) runTurnSteps(ctx context.Context, text string, out turnOutput, hoo
 	if err != nil {
 		return nil, err
 	}
+	streamFn = a.pooledStream(streamFn)
 	skillRegistry := a.skillRegistry()
 	list := a.buildTools(skillRegistry)
+	layer := a.runtimeLayer()
+	list = a.poolTools(list)
 	system, err := a.buildSystemPrompt(&selected, skillRegistry)
 	if err != nil {
 		return nil, err
@@ -193,8 +196,14 @@ func (a *App) runTurnSteps(ctx context.Context, text string, out turnOutput, hoo
 		_, err := store.AppendMessage(&step.Message, meta)
 		return err
 	}
-	codemode := a.buildCodemode(list, out.Writer())
-	defer codemode.Close()
+	lease, release, err := layer.slots.Borrow(ctx, func() *runtime.CodemodeTool {
+		return a.buildCodemode(list, out.Writer())
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	codemode := &leasedCodemode{lease: lease}
 	built := a.buildAgent(onStep, codemode, hooks)
 	if hooks.OnAgent != nil {
 		hooks.OnAgent(built)
@@ -230,7 +239,7 @@ func (a *App) buildCodemode(list []tools.Tool, out io.Writer) *runtime.CodemodeT
 	return runtime.NewCodemodeTool(&options, out, list...)
 }
 
-func (a *App) buildAgent(onStep func(agent.Step) error, codemode *runtime.CodemodeTool, hooks agent.Hooks) *agent.Agent {
+func (a *App) buildAgent(onStep func(agent.Step) error, codemode agent.Tool, hooks agent.Hooks) *agent.Agent {
 	return agent.New(a.agentID, agent.Options{
 		Tools:       []agent.Tool{codemode},
 		OnStep:      onStep,
