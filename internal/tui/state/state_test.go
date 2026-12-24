@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -182,5 +183,63 @@ func TestReducerDropsDuplicateSeq(t *testing.T) {
 	entries := store.Get().Entries
 	if entries[1].Text != "ab" {
 		t.Fatalf("entry = %+v, want ab", entries[1])
+	}
+}
+
+func TestShouldCapToolResultAtSixLinesWhenEndEventArrives(t *testing.T) {
+	store := New(State{})
+	Submit(store, "hi")
+	r := NewReducer(store)
+
+	r.Apply(payload.TurnEvent{Seq: 1, Type: events.EventToolCallStart, Name: "shell"})
+	r.Apply(payload.TurnEvent{Seq: 2, Type: events.EventToolCallEnd, Name: "shell", Result: "1\n2\n3\n4\n5\n6\n7\n8"})
+
+	got := store.Get().Entries[1].Result
+	if got != "1\n2\n3\n4\n5\n6" {
+		t.Fatalf("Result = %q, want the first six lines only", got)
+	}
+}
+
+func TestShouldCapToolResultAt200RunesWhenEndEventArrives(t *testing.T) {
+	store := New(State{})
+	Submit(store, "hi")
+	r := NewReducer(store)
+
+	long := strings.Repeat("a", 250)
+	r.Apply(payload.TurnEvent{Seq: 1, Type: events.EventToolCallStart, Name: "shell"})
+	r.Apply(payload.TurnEvent{Seq: 2, Type: events.EventToolCallEnd, Name: "shell", Result: long})
+
+	got := store.Get().Entries[1].Result
+	if len(got) != 200 || got != strings.Repeat("a", 200) {
+		t.Fatalf("Result len = %d, want 200 runes", len(got))
+	}
+}
+
+func TestShouldKeepShortToolResultUnchangedWhenEndEventArrives(t *testing.T) {
+	store := New(State{})
+	Submit(store, "hi")
+	r := NewReducer(store)
+
+	r.Apply(payload.TurnEvent{Seq: 1, Type: events.EventToolCallStart, Name: "shell"})
+	r.Apply(payload.TurnEvent{Seq: 2, Type: events.EventToolCallEnd, Name: "shell", Result: "ok\nsecond"})
+
+	if got := store.Get().Entries[1].Result; got != "ok\nsecond" {
+		t.Fatalf("Result = %q, want ok\nsecond unchanged", got)
+	}
+}
+
+func TestShouldApplyEveryReadyEventInOrderWhenBacklogExceedsFoldBatch(t *testing.T) {
+	store := New(State{})
+	Submit(store, "hi")
+	r := NewReducer(store)
+	// Hold the first seq so the 70 ready events land in one held burst.
+	r.Apply(payload.TurnEvent{Seq: 2, Type: events.EventTextDelta, Text: "2,"})
+	for seq := 3; seq <= 71; seq++ {
+		r.Apply(payload.TurnEvent{Seq: uint64(seq), Type: events.EventTextDelta, Text: fmt.Sprintf("%d,", seq)})
+	}
+	r.Apply(payload.TurnEvent{Seq: 1, Type: events.EventTextDelta, Text: "1,"})
+
+	if got := store.Get().Entries[1].Text; got != "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71," {
+		t.Fatalf("text = %q, want all 71 events folded in seq order across fold batches", got)
 	}
 }

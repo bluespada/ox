@@ -5,6 +5,7 @@ package state
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -307,9 +308,22 @@ func endTool(st *State, index int, result, errText string) {
 	}
 	entry := &st.Entries[index]
 	entry.Pending = false
-	entry.Result = result
+	entry.Result = resultSummary(result)
 	entry.Error = errText
 	bump(entry)
+}
+
+// resultSummary bounds a stored tool result to what the transcript row can
+// show, so a large result never bloats the store or the copy each frame reads.
+func resultSummary(result string) string {
+	const maxLines, maxRunes = 6, 200
+	lines := strings.Split(result, "\n")
+	kept := lines[:min(len(lines), maxLines)]
+	runes := []rune(strings.Join(kept, "\n"))
+	if len(runes) > maxRunes {
+		runes = runes[:maxRunes]
+	}
+	return string(runes)
 }
 
 // CancelTool marks the tool entry at index stopped before it finished.
@@ -571,6 +585,10 @@ type Reducer struct {
 	active bool
 }
 
+// foldBatch is the most events one store Update applies, so a burst of
+// events never holds the store lock for long.
+const foldBatch = 32
+
 // NewReducer returns a reducer writing to s.
 func NewReducer(s *Store) *Reducer {
 	return &Reducer{store: s, next: 1, held: map[uint64]payload.TurnEvent{}}
@@ -606,11 +624,17 @@ func (r *Reducer) Apply(ev payload.TurnEvent) {
 	r.mu.Unlock()
 
 	for {
-		r.store.Update(func(st *State) {
-			for _, ready := range run {
-				r.fold(st, ready)
-			}
-		})
+		// Bound each Update so a backlog of events never holds the store
+		// lock longer than one short batch, keeping key handling responsive.
+		for len(run) > 0 {
+			batch := run[:min(len(run), foldBatch)]
+			run = run[len(batch):]
+			r.store.Update(func(st *State) {
+				for _, ready := range batch {
+					r.fold(st, ready)
+				}
+			})
+		}
 		r.mu.Lock()
 		if len(r.ready) == 0 {
 			r.active = false
