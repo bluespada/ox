@@ -88,6 +88,22 @@ func (r *readRing[S]) read() (*ReadReq[S], bool) {
 // goroutine. Send takes an atomic slot claim and Read hands the owner a
 // request, so neither acquires a mutex; the state is reachable only from the
 // owner goroutine.
+//
+// Ownership contract:
+//   - Run is the only writer of state. It applies queued messages in the
+//     order Send accepted them and answers queued reads.
+//   - Messages are the only mutation path. Send copies the caller's message
+//     value into the ring and never touches it after the call, so the caller
+//     may reuse or mutate its own copy immediately.
+//   - Read is the only way to observe state from another goroutine. Its
+//     function runs on the owner goroutine and must treat the state as
+//     read-only; the caller holds no lock while Read is in flight, so a Read
+//     cannot deadlock with the owner's apply.
+//   - Send and Read never block. A full message ring returns ErrFull without
+//     accepting the message; a Close leaves accepted messages to be drained
+//     before Run returns and makes later Send and Read calls return ErrClosed.
+//   - Each reading goroutine owns its ReadReq; two goroutines must never share
+//     one because the done flag belongs to a single in-flight read.
 type Actor[S, M any] struct {
 	apply    func(*S, M)
 	msgs     *ring[M]
@@ -195,23 +211,31 @@ func (a *Actor[S, M]) Run(ctx context.Context) error {
 // step applies every queued message and answers queued reads, reporting
 // whether any work ran.
 func (a *Actor[S, M]) step() bool {
-	worked := false
-	for {
-		m, ok := a.msgs.read()
-		if !ok {
-			break
-		}
-		a.apply(&a.state, m)
-		worked = true
-	}
+	worked := a.applyMessages()
 	for {
 		req, ok := a.reads.read()
 		if !ok {
-			break
+			return worked
 		}
+		// A Send that returned before this read was queued publishes its
+		// message first, but the messages loop above may have run in between
+		// and seen the ring empty. Drain again so the read observes it.
+		a.applyMessages()
 		req.fn(&a.state)
 		req.done.Store(true)
 		worked = true
 	}
-	return worked
+}
+
+// applyMessages applies every queued message and reports whether any ran.
+func (a *Actor[S, M]) applyMessages() bool {
+	worked := false
+	for {
+		m, ok := a.msgs.read()
+		if !ok {
+			return worked
+		}
+		a.apply(&a.state, m)
+		worked = true
+	}
 }

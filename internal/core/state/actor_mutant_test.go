@@ -37,6 +37,33 @@ func TestShouldNotApplyMessageTwiceWhenRingWrapsAround(t *testing.T) {
 	stop()
 }
 
+// A Send that returned before Read was called published its message first,
+// so the read must observe it even when the owner saw the ring empty a moment
+// earlier.
+func TestShouldObserveMessageWhenReadFollowsSendWithNoIdleStep(t *testing.T) {
+	actor := newCounter(t, 0, 8)
+	stop := runCounter(actor)
+	got := -1
+	req := NewReadReq(func(s *int) { got = *s })
+	observed := make([]int, 0, 200)
+	for i := 1; i <= 200; i++ {
+		if err := actor.Send(message{Delta: 1}); err != nil {
+			t.Fatalf("Send %d error: %v", i, err)
+		}
+		if err := actor.Read(req); err != nil {
+			t.Fatalf("Read %d error: %v", i, err)
+		}
+		observed = append(observed, got)
+	}
+	stop()
+
+	for i, got := range observed {
+		if got != i+1 {
+			t.Fatalf("read %d observed %d, want %d (the Send returned before Read)", i+1, got, i+1)
+		}
+	}
+}
+
 func TestShouldKeepInitialStateWhenReadRunsBeforeAnyMessage(t *testing.T) {
 	actor := newCounter(t, 11, 4)
 	stop := runCounter(actor)

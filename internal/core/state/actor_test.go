@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -176,6 +177,131 @@ func TestShouldReturnNilWhenRunStoppedByContext(t *testing.T) {
 	if err := actor.Send(message{Delta: 1}); !errors.Is(err, ErrClosed) {
 		t.Errorf("Send after Run = %v, want ErrClosed", err)
 	}
+}
+
+func TestShouldRejectNilRequestWhenReadIsCalled(t *testing.T) {
+	actor := newCounter(t, 0, 4)
+	stop := runCounter(actor)
+
+	if err := actor.Read(nil); !errors.Is(err, ErrNilRequest) {
+		t.Errorf("Read(nil) = %v, want ErrNilRequest", err)
+	}
+	stop()
+}
+
+func TestShouldDrainAcceptedMessagesInOrderWhenClosed(t *testing.T) {
+	var applied []int
+	actor, err := New(0, 4, func(sum *int, m message) {
+		applied = append(applied, m.Delta)
+		*sum += m.Delta
+	})
+	if err != nil {
+		t.Fatalf("New error: %v", err)
+	}
+	for _, delta := range []int{3, 1, 2} {
+		if err := actor.Send(message{Delta: delta}); err != nil {
+			t.Fatalf("Send %d error: %v", delta, err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- actor.Run(context.Background()) }()
+
+	actor.Close()
+	if runErr := <-done; runErr != nil {
+		t.Fatalf("Run error: %v", runErr)
+	}
+
+	if !slices.Equal(applied, []int{3, 1, 2}) {
+		t.Errorf("applied = %v, want [3 1 2] in send order before Run returned", applied)
+	}
+}
+
+func TestShouldReturnErrClosedWhenReadRunsAfterCloseBeforeRun(t *testing.T) {
+	actor := newCounter(t, 0, 4)
+	actor.Close()
+
+	if err := actor.Read(NewReadReq(func(*int) {})); !errors.Is(err, ErrClosed) {
+		t.Errorf("Read after Close = %v, want ErrClosed", err)
+	}
+}
+
+func TestShouldWaitForOwnerWhenReadRunsWhileOwnerIsBusy(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	actor, err := New(0, 4, func(sum *int, m message) {
+		if m.Delta == 99 {
+			close(entered)
+			<-release
+		}
+		*sum += m.Delta
+	})
+	if err != nil {
+		t.Fatalf("New error: %v", err)
+	}
+	stop := runCounter(actor)
+	if err := actor.Send(message{Delta: 99}); err != nil {
+		t.Fatalf("Send blocking message error: %v", err)
+	}
+	<-entered
+	if err := actor.Send(message{Delta: 1}); err != nil {
+		t.Fatalf("Send queued message error: %v", err)
+	}
+
+	observed := -1
+	readDone := make(chan error, 1)
+	go func() { readDone <- actor.Read(NewReadReq(func(s *int) { observed = *s })) }()
+	select {
+	case readErr := <-readDone:
+		t.Fatalf("Read returned (%v) while the owner was still busy", readErr)
+	default:
+	}
+
+	close(release)
+	if readErr := <-readDone; readErr != nil {
+		t.Fatalf("Read error: %v", readErr)
+	}
+	if observed != 100 {
+		t.Errorf("observed = %d, want 100 after the owner applied both messages", observed)
+	}
+	stop()
+}
+
+func TestShouldAnswerBothReadersWhenTheyQueueWhileOwnerIsBusy(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	actor, err := New(0, 4, func(sum *int, m message) {
+		if m.Delta == 99 {
+			close(entered)
+			<-release
+		}
+		*sum += m.Delta
+	})
+	if err != nil {
+		t.Fatalf("New error: %v", err)
+	}
+	stop := runCounter(actor)
+	if err := actor.Send(message{Delta: 99}); err != nil {
+		t.Fatalf("Send blocking message error: %v", err)
+	}
+	<-entered
+
+	first, second := -1, -1
+	firstDone := make(chan error, 1)
+	secondDone := make(chan error, 1)
+	go func() { firstDone <- actor.Read(NewReadReq(func(s *int) { first = *s })) }()
+	go func() { secondDone <- actor.Read(NewReadReq(func(s *int) { second = *s })) }()
+
+	close(release)
+	if firstErr := <-firstDone; firstErr != nil {
+		t.Fatalf("first Read error: %v", firstErr)
+	}
+	if secondErr := <-secondDone; secondErr != nil {
+		t.Fatalf("second Read error: %v", secondErr)
+	}
+	if first != 99 || second != 99 {
+		t.Errorf("observed = %d/%d, want 99/99 from both readers", first, second)
+	}
+	stop()
 }
 
 func TestShouldNotAllocateWhenSending(t *testing.T) {
