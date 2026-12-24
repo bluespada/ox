@@ -24,6 +24,10 @@ type SessionRow struct {
 	UpdatedAt string
 	Entries   int
 	Turns     int
+	// Model and Effort are the session's saved choices, empty when it
+	// followed the configured defaults.
+	Model  string
+	Effort string
 }
 
 // Host is what a command acts on: the screen's turn state, transcript, and
@@ -47,6 +51,18 @@ type Host interface {
 	Sessions(query string) []SessionRow
 	// OpenSessionPicker shows the interactive resume picker.
 	OpenSessionPicker()
+	// Models returns every configured model reference, provider/model form.
+	Models() []string
+	// Model returns the current model reference.
+	Model() string
+	// SetModel switches to the model named ref and reports why when it cannot.
+	SetModel(ref string) error
+	// Efforts returns the reasoning effort levels a model accepts.
+	Efforts() []string
+	// Effort returns the current reasoning effort.
+	Effort() string
+	// SetEffort sets the reasoning effort and reports why when it cannot.
+	SetEffort(level string) error
 }
 
 // Command is one composer command. Run replaces starting a turn: the prompt
@@ -77,6 +93,8 @@ func Builtin() *Registry {
 		{Name: "help", Description: "Show the keys and commands", Category: "General", Run: cmdHelp},
 		{Name: "new", Description: "Start a new session", Category: "Session", Run: cmdNew},
 		{Name: "resume", Args: "[session-id]", Description: "Resume an earlier session", Category: "Session", Run: cmdResume},
+		{Name: "model", Args: "[provider/model]", Description: "Switch the model for this session", Category: "Model", Run: cmdModel},
+		{Name: "effort", Args: "[level]", Description: "Set the reasoning effort for this session", Category: "Model", Run: cmdEffort},
 		{Name: "clear", Description: "Clear the transcript", Category: "General", Run: cmdClear},
 		{Name: "quit", Description: "Leave ox", Category: "General", Run: cmdQuit},
 	} {
@@ -154,6 +172,67 @@ func cmdHelp(r *Registry, h Host, _ string) {
 	}
 	lines = append(lines, "Keys: enter send · shift+enter newline · tab complete · ctrl+down flush queue · esc cancel · ctrl+c clear or quit")
 	h.Note(strings.Join(lines, "\n"))
+}
+
+func cmdModel(_ *Registry, h Host, args string) {
+	if h.Busy() {
+		h.Note("cannot switch model while a turn runs; press esc first")
+		return
+	}
+	if args == "" {
+		h.Note(modelChoices(h))
+		return
+	}
+	if err := h.SetModel(args); err != nil {
+		h.Note("could not switch model: " + err.Error())
+		return
+	}
+	h.Note("model: " + h.Model())
+}
+
+// modelChoices lists the models with the current one marked.
+func modelChoices(h Host) string {
+	models := h.Models()
+	if len(models) == 0 {
+		return "models: none configured yet"
+	}
+	current := h.Model()
+	lines := make([]string, 0, len(models)+1)
+	lines = append(lines, "Models:")
+	for _, ref := range models {
+		marker := "  "
+		if ref == current {
+			marker = "* "
+		}
+		lines = append(lines, marker+ref)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func cmdEffort(_ *Registry, h Host, args string) {
+	if h.Busy() {
+		h.Note("cannot change effort while a turn runs; press esc first")
+		return
+	}
+	if args == "" {
+		efforts := h.Efforts()
+		lines := make([]string, 0, len(efforts)+1)
+		lines = append(lines, "Effort levels:")
+		for _, level := range efforts {
+			marker := "  "
+			if level == h.Effort() {
+				marker = "* "
+			}
+			lines = append(lines, marker+level)
+		}
+		h.Note(strings.Join(lines, "\n"))
+		return
+	}
+	if err := h.SetEffort(args); err != nil {
+		h.Note("could not set effort: " + err.Error())
+		return
+	}
+	h.Note("effort: " + h.Effort())
 }
 
 func cmdClear(_ *Registry, h Host, _ string) {

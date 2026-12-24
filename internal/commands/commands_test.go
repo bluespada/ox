@@ -7,16 +7,24 @@ import (
 )
 
 type fakeHost struct {
-	busy      bool
-	notes     []string
-	cleared   bool
-	quits     int
-	resets    int
-	newErr    error
-	resumeErr error
-	resumed   []string
-	picker    int
-	rows      []SessionRow
+	busy       bool
+	notes      []string
+	cleared    bool
+	quits      int
+	resets     int
+	newErr     error
+	resumeErr  error
+	resumed    []string
+	picker     int
+	rows       []SessionRow
+	models     []string
+	model      string
+	modelErr   error
+	efforts    []string
+	effort     string
+	effortErr  error
+	setModels  []string
+	setEfforts []string
 }
 
 func (h *fakeHost) Busy() bool        { return h.busy }
@@ -31,6 +39,26 @@ func (h *fakeHost) ResumeSession(id string) error {
 }
 func (h *fakeHost) Sessions(string) []SessionRow { return h.rows }
 func (h *fakeHost) OpenSessionPicker()           { h.picker++ }
+func (h *fakeHost) Models() []string             { return h.models }
+func (h *fakeHost) Model() string                { return h.model }
+func (h *fakeHost) SetModel(ref string) error {
+	h.setModels = append(h.setModels, ref)
+	if h.modelErr != nil {
+		return h.modelErr
+	}
+	h.model = ref
+	return nil
+}
+func (h *fakeHost) Efforts() []string { return h.efforts }
+func (h *fakeHost) Effort() string    { return h.effort }
+func (h *fakeHost) SetEffort(level string) error {
+	h.setEfforts = append(h.setEfforts, level)
+	if h.effortErr != nil {
+		return h.effortErr
+	}
+	h.effort = level
+	return nil
+}
 
 func TestShouldRejectInvalidCommands(t *testing.T) {
 	r := New()
