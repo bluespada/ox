@@ -47,6 +47,8 @@ func (a *App) sessionRows(tab int, query string) []commands.SessionRow {
 			UpdatedAt: summary.UpdatedAt,
 			Entries:   summary.Entries,
 			Turns:     summary.Turns,
+			Model:     summary.Model,
+			Effort:    summary.Effort,
 		})
 	}
 	return rows

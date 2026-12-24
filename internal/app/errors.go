@@ -15,4 +15,6 @@ var (
 	ErrUnknownWireAPI = errors.New("app: unknown wire api")
 	// ErrEnvNotSet reports a $NAME value whose environment variable is unset.
 	ErrEnvNotSet = errors.New("app: environment variable not set")
+	// ErrInvalidEffort reports an effort level outside the accepted set.
+	ErrInvalidEffort = errors.New("app: invalid effort level")
 )

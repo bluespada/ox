@@ -53,6 +53,21 @@ func (a *App) closeStore() {
 func (a *App) newSession() {
 	a.closeStore()
 	a.history = nil
+	a.clearOverrides()
+}
+
+// persistSettings writes the runtime model and effort choices to the active
+// session's meta doc, creating the session on first use so a choice made
+// before the first turn still survives a resume.
+func (a *App) persistSettings() error {
+	store, err := a.ensureStore()
+	if err != nil {
+		return err
+	}
+	if store == nil {
+		return nil
+	}
+	return store.SetSessionSettings(a.modelOverrideValue(), a.effortOverrideValue())
 }
 
 // resumeSession opens an existing session by ID and makes it active.
@@ -76,5 +91,9 @@ func (a *App) resumeSession(id string) error {
 	if previous != nil {
 		_ = previous.Close()
 	}
+	// The session's saved model and effort become the runtime choices, so the
+	// next turn and the status line match what the resumed session used.
+	a.modelOverrideSet(store.Model())
+	a.effortOverrideSet(store.Effort())
 	return nil
 }

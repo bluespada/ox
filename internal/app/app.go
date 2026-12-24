@@ -53,6 +53,12 @@ type App struct {
 
 	commands *commands.Registry
 
+	// modelOverride and effortOverride are the /model and /effort choices for
+	// the active session; empty falls back to the flags and settings.
+	modelMu        sync.RWMutex
+	modelOverride  string
+	effortOverride string
+
 	storeMu      sync.Mutex
 	sessionsRoot string
 	store        *sessions.Store
@@ -213,7 +219,7 @@ func listModels(out io.Writer, models *config.Models) error {
 }
 
 func (a *App) selectCurrentModel() (selection, error) {
-	return selectModel(a.currentSnapshot(), a.opts.Model)
+	return selectModel(a.currentSnapshot(), a.modelRef())
 }
 
 // contextWindow is the configured context window of the current model, or

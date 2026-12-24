@@ -1,6 +1,9 @@
 package app
 
 import (
+	"fmt"
+	"slices"
+
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/commands"
@@ -37,6 +40,61 @@ func (c *turnController) ResetDraft() {
 	state.SetCursor(c.store, ranch.InputCursor{})
 }
 
+// effortLevels are the reasoning effort values the providers accept, lowest
+// first. "off" turns reasoning off; the rest map onto each provider's own
+// budget or effort knob.
+var effortLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// Models implements commands.Host.
+func (c *turnController) Models() []string { return c.app.modelRefs() }
+
+// Model implements commands.Host.
+func (c *turnController) Model() string {
+	selected, err := c.app.selectCurrentModel()
+	if err != nil {
+		return ""
+	}
+	return selected.providerID + "/" + selected.modelID
+}
+
+// SetModel implements commands.Host.
+func (c *turnController) SetModel(ref string) error {
+	selected, err := selectModel(c.app.currentSnapshot(), ref)
+	if err != nil {
+		return err
+	}
+	c.app.modelOverrideSet(selected.providerID + "/" + selected.modelID)
+	if err := c.app.persistSettings(); err != nil {
+		return err
+	}
+	status := c.store.Get().Status
+	status.Model = selected.providerID + "/" + selected.modelID
+	status.ContextWindow = selected.model.MaxContext
+	state.SetStatus(c.store, status)
+	return nil
+}
+
+// Efforts implements commands.Host.
+func (c *turnController) Efforts() []string { return effortLevels }
+
+// Effort implements commands.Host.
+func (c *turnController) Effort() string { return c.app.effort() }
+
+// SetEffort implements commands.Host.
+func (c *turnController) SetEffort(level string) error {
+	if !slices.Contains(effortLevels, level) {
+		return fmt.Errorf("%w: %q", ErrInvalidEffort, level)
+	}
+	c.app.effortOverrideSet(level)
+	if err := c.app.persistSettings(); err != nil {
+		return err
+	}
+	status := c.store.Get().Status
+	status.Effort = level
+	state.SetStatus(c.store, status)
+	return nil
+}
+
 // ClearTranscript implements commands.Host.
 func (c *turnController) ClearTranscript() { state.ClearTranscript(c.store) }
 
@@ -50,6 +108,7 @@ func (c *turnController) Quit() { c.app.requestQuit() }
 func (c *turnController) NewSession() error {
 	c.app.newSession()
 	state.ResetStatusFigures(c.store, state.StatusFigures{})
+	c.syncStatusModel()
 	return nil
 }
 
@@ -64,7 +123,23 @@ func (c *turnController) ResumeSession(id string) error {
 	}
 	c.replayTranscript()
 	c.replayFigures()
+	c.syncStatusModel()
 	return nil
+}
+
+// syncStatusModel sets the status line's model, effort, and context window
+// from the current selection, so a resume or a new session shows them.
+func (c *turnController) syncStatusModel() {
+	status := c.store.Get().Status
+	if selected, err := c.app.selectCurrentModel(); err == nil {
+		status.Model = selected.providerID + "/" + selected.modelID
+		status.ContextWindow = selected.model.MaxContext
+	} else {
+		status.Model = ""
+		status.ContextWindow = 0
+	}
+	status.Effort = c.app.effort()
+	state.SetStatus(c.store, status)
 }
 
 // Sessions implements commands.Host.
@@ -89,6 +164,8 @@ func (a *App) sessionItems(tab int, query string) []state.SessionItem {
 			Age:       compactAge(row.UpdatedAt, a.now()),
 			Entries:   row.Entries,
 			Turns:     row.Turns,
+			Model:     row.Model,
+			Effort:    row.Effort,
 		})
 	}
 	return items

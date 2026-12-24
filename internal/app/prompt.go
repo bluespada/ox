@@ -94,6 +94,9 @@ func (a *App) now() time.Time {
 }
 
 func (a *App) effort() string {
+	if override := a.effortOverrideValue(); override != "" {
+		return override
+	}
 	if a.opts.Effort != "" {
 		return a.opts.Effort
 	}

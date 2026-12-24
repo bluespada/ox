@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/bluespada/ox/internal/config"
@@ -18,6 +19,72 @@ type selection struct {
 	modelID    string
 	provider   config.Provider
 	model      config.Model
+}
+
+// modelRef returns the model reference in force: the runtime override, then
+// the -model flag, then the configured default.
+func (a *App) modelRef() string {
+	a.modelMu.RLock()
+	override := a.modelOverride
+	a.modelMu.RUnlock()
+	if override != "" {
+		return override
+	}
+	return a.opts.Model
+}
+
+// modelOverrideValue returns the current /model choice, empty when none.
+func (a *App) modelOverrideValue() string {
+	a.modelMu.RLock()
+	defer a.modelMu.RUnlock()
+	return a.modelOverride
+}
+
+// modelOverrideSet records the /model choice for the active session.
+func (a *App) modelOverrideSet(ref string) {
+	a.modelMu.Lock()
+	a.modelOverride = ref
+	a.modelMu.Unlock()
+}
+
+// effortOverrideSet records the /effort choice for the active session.
+func (a *App) effortOverrideSet(level string) {
+	a.modelMu.Lock()
+	a.effortOverride = level
+	a.modelMu.Unlock()
+}
+
+// effortOverrideValue returns the current /effort choice, empty when none.
+func (a *App) effortOverrideValue() string {
+	a.modelMu.RLock()
+	defer a.modelMu.RUnlock()
+	return a.effortOverride
+}
+
+// clearOverrides drops the runtime model and effort choices, so a new session
+// follows the flags and settings again.
+func (a *App) clearOverrides() {
+	a.modelMu.Lock()
+	a.modelOverride = ""
+	a.effortOverride = ""
+	a.modelMu.Unlock()
+}
+
+// modelRefs returns every configured model reference, provider/model form,
+// sorted for a stable menu and list.
+func (a *App) modelRefs() []string {
+	snapshot := a.currentSnapshot()
+	if snapshot == nil || snapshot.Models == nil {
+		return nil
+	}
+	refs := make([]string, 0, len(snapshot.Models.Providers))
+	for providerID, provider := range snapshot.Models.Providers {
+		for modelID := range provider.Models {
+			refs = append(refs, providerID+"/"+modelID)
+		}
+	}
+	sort.Strings(refs)
+	return refs
 }
 
 func selectModel(snapshot *config.Snapshot, ref string) (selection, error) {
