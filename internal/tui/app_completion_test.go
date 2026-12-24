@@ -33,7 +33,7 @@ func TestCompletionMenuRendersBetweenComposerAndFooter(t *testing.T) {
 		t.Fatalf("screen = %q, want the command menu", h.Text())
 	}
 	rows := screenRows(h)
-	menuRow, composerRow, footerRow := -1, -1, -1
+	menuRow, composerRow := -1, -1
 	for i, row := range rows {
 		switch {
 		case strings.Contains(row, "→ help"):
@@ -42,15 +42,13 @@ func TestCompletionMenuRendersBetweenComposerAndFooter(t *testing.T) {
 			if composerRow < 0 {
 				composerRow = i
 			}
-		case strings.Contains(row, "enter send"):
-			footerRow = i
 		}
 	}
-	if menuRow < 0 || composerRow < 0 || footerRow < 0 {
-		t.Fatalf("rows = %q, want a menu, the composer, and the footer", rows)
+	if menuRow < 0 || composerRow < 0 {
+		t.Fatalf("rows = %q, want a menu and the composer", rows)
 	}
-	if menuRow < composerRow || menuRow > footerRow {
-		t.Fatalf("menu row = %d, want between composer %d and footer %d", menuRow, composerRow, footerRow)
+	if menuRow < composerRow {
+		t.Fatalf("menu row = %d, want below composer %d", menuRow, composerRow)
 	}
 }
 
