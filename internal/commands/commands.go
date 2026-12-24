@@ -51,6 +51,8 @@ type Host interface {
 	Sessions(query string) []SessionRow
 	// OpenSessionPicker shows the interactive resume picker.
 	OpenSessionPicker()
+	// ToggleShortcuts opens or closes the shortcut help panel.
+	ToggleShortcuts()
 	// Models returns every configured model reference, provider/model form.
 	Models() []string
 	// Model returns the current model reference.
@@ -163,16 +165,7 @@ func (r *Registry) Dispatch(prompt string, h Host) bool {
 	return true
 }
 
-func cmdHelp(r *Registry, h Host, _ string) {
-	cmds := r.List()
-	lines := make([]string, 0, len(cmds)+1)
-	lines = append(lines, "Commands:")
-	for _, cmd := range cmds {
-		lines = append(lines, fmt.Sprintf("  /%s — %s", cmd.Name, cmd.Description))
-	}
-	lines = append(lines, "Keys: enter send · shift+enter newline · tab complete · ctrl+down flush queue · esc cancel · ctrl+c clear or quit")
-	h.Note(strings.Join(lines, "\n"))
-}
+func cmdHelp(_ *Registry, h Host, _ string) { h.ToggleShortcuts() }
 
 func cmdModel(_ *Registry, h Host, args string) {
 	if h.Busy() {

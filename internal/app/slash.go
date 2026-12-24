@@ -152,6 +152,9 @@ func (c *turnController) OpenSessionPicker() {
 	state.OpenSessions(c.store, c.app.sessionItems(0, ""))
 }
 
+// ToggleShortcuts implements commands.Host.
+func (c *turnController) ToggleShortcuts() { state.ToggleShortcuts(c.store) }
+
 func (a *App) sessionItems(tab int, query string) []state.SessionItem {
 	rows := a.sessionRows(tab, query)
 	items := make([]state.SessionItem, 0, len(rows))

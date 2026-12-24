@@ -79,20 +79,22 @@ func TestShouldStopScreenWhenQuitCommandSubmitted(t *testing.T) {
 	}
 }
 
-func TestShouldListCommandsWhenHelpCommandSubmitted(t *testing.T) {
+func TestShouldToggleShortcutPanelWhenHelpCommandSubmitted(t *testing.T) {
 	c, store := newTestController()
 	state.SetDraft(store, "/help")
 
 	c.submit("/help")
-
-	if len(store.Get().Entries) != 1 {
-		t.Fatalf("entries = %+v, want one help note", store.Get().Entries)
+	if !store.Get().Shortcuts {
+		t.Fatal("Shortcuts = false, want the panel open after /help")
 	}
-	text := store.Get().Entries[0].Text
-	for _, want := range []string{"/help", "/clear", "/quit"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("help = %q, want it to list %s", text, want)
-		}
+	if len(store.Get().Entries) != 0 {
+		t.Fatalf("entries = %+v, want no transcript note for /help", store.Get().Entries)
+	}
+
+	state.SetDraft(store, "/help")
+	c.submit("/help")
+	if store.Get().Shortcuts {
+		t.Fatal("Shortcuts = true, want the panel closed on the second /help")
 	}
 }
 

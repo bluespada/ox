@@ -16,6 +16,7 @@ type fakeHost struct {
 	resumeErr  error
 	resumed    []string
 	picker     int
+	shortcuts  int
 	rows       []SessionRow
 	models     []string
 	model      string
@@ -39,6 +40,7 @@ func (h *fakeHost) ResumeSession(id string) error {
 }
 func (h *fakeHost) Sessions(string) []SessionRow { return h.rows }
 func (h *fakeHost) OpenSessionPicker()           { h.picker++ }
+func (h *fakeHost) ToggleShortcuts()             { h.shortcuts++ }
 func (h *fakeHost) Models() []string             { return h.models }
 func (h *fakeHost) Model() string                { return h.model }
 func (h *fakeHost) SetModel(ref string) error {
@@ -93,13 +95,8 @@ func TestShouldOfferEveryCommandInTheCompletionList(t *testing.T) {
 func TestShouldDispatchBuiltinCommands(t *testing.T) {
 	r := Builtin()
 	h := &fakeHost{}
-	if !r.Dispatch("/help", h) || len(h.notes) != 1 {
-		t.Fatalf("help dispatch = notes %+v, want one help note", h.notes)
-	}
-	for _, want := range []string{"/help", "/clear", "/quit"} {
-		if !strings.Contains(h.notes[0], want) {
-			t.Fatalf("help = %q, want it to list %s", h.notes[0], want)
-		}
+	if !r.Dispatch("/help", h) || h.shortcuts != 1 {
+		t.Fatalf("help dispatch = shortcuts %d, want the panel toggled", h.shortcuts)
 	}
 	if !r.Dispatch("/clear", h) || !h.cleared {
 		t.Fatal("clear dispatch did not clear the transcript")
