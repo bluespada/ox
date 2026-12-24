@@ -77,6 +77,8 @@ type Store struct {
 	cwd       string
 	createdAt string
 	parent    string
+	model     string
+	effort    string
 
 	storage *JSONLStorage
 	session *Session
@@ -226,29 +228,41 @@ func OpenStore(root, sessionID string, opts StoreOptions) (*Store, error) {
 		}
 		return nil, newError(msgIDMismatch, ErrCorrupt, meta["id"], sessionID)
 	}
+	store.applyMeta(meta)
+	return store, nil
+}
+
+// applyMeta loads the session meta doc into the store's fields. An absent key
+// leaves its field alone, so a session written before a key existed still opens.
+func (s *Store) applyMeta(meta JSONObject) {
 	if value, ok := meta["cwd"].(string); ok {
-		store.cwd = value
+		s.cwd = value
 	}
 	if value, ok := meta["createdAt"].(string); ok {
-		store.createdAt = value
+		s.createdAt = value
 	}
 	if value, ok := meta["parentSession"].(string); ok {
-		store.parent = value
+		s.parent = value
+	}
+	if value, ok := meta["model"].(string); ok {
+		s.model = value
+	}
+	if value, ok := meta["effort"].(string); ok {
+		s.effort = value
 	}
 	if value, ok := meta["conversationId"]; ok {
 		switch typed := value.(type) {
 		case json.Number:
 			idValue, err := strconv.ParseUint(typed.String(), 10, 64)
 			if err == nil && idValue > 0 {
-				store.conversationID = ConversationID(idValue)
+				s.conversationID = ConversationID(idValue)
 			}
 		case float64:
 			if typed > 0 {
-				store.conversationID = ConversationID(uint64(typed))
+				s.conversationID = ConversationID(uint64(typed))
 			}
 		}
 	}
-	return store, nil
 }
 
 func (s *Store) readMeta() (JSONObject, error) {
@@ -662,6 +676,8 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 		cwd:            source.cwd,
 		createdAt:      createdAt,
 		parent:         source.path,
+		model:          source.model,
+		effort:         source.effort,
 		storage:        storage,
 		session:        NewSession(storage, SessionOptions{Now: source.opts.clock}),
 		lock:           lock,
@@ -704,6 +720,12 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 		doc.Value["createdAt"] = createdAt
 		doc.Value["parentSession"] = source.path
 		doc.Value["conversationId"] = float64(RootConversationID)
+		if source.model != "" {
+			doc.Value["model"] = source.model
+		}
+		if source.effort != "" {
+			doc.Value["effort"] = source.effort
+		}
 		return nil
 	})
 	if err != nil {
@@ -742,6 +764,8 @@ func List(root string) ([]Summary, error) {
 			CWD:       store.cwd,
 			CreatedAt: store.createdAt,
 			Parent:    store.parent,
+			Model:     store.model,
+			Effort:    store.effort,
 		}
 		entries, _ := store.visibleEntries()
 		summary.Entries = len(entries)
@@ -775,7 +799,11 @@ type Summary struct {
 	Parent    string
 	Entries   int
 	// Turns counts the user messages in the session.
-	Turns   int
+	Turns int
+	// Model and Effort are the session's saved overrides, empty when the
+	// session followed the configured defaults.
+	Model   string
+	Effort  string
 	Preview string
 }
 
@@ -825,28 +853,7 @@ func OpenStoreReadOnly(dir, sessionID string) (*Store, error) {
 		_ = session.Close(context.Background())
 		return nil, err
 	}
-	if value, ok := meta["cwd"].(string); ok {
-		store.cwd = value
-	}
-	if value, ok := meta["createdAt"].(string); ok {
-		store.createdAt = value
-	}
-	if value, ok := meta["parentSession"].(string); ok {
-		store.parent = value
-	}
-	if value, ok := meta["conversationId"]; ok {
-		switch typed := value.(type) {
-		case json.Number:
-			idValue, err := strconv.ParseUint(typed.String(), 10, 64)
-			if err == nil && idValue > 0 {
-				store.conversationID = ConversationID(idValue)
-			}
-		case float64:
-			if typed > 0 {
-				store.conversationID = ConversationID(uint64(typed))
-			}
-		}
-	}
+	store.applyMeta(meta)
 	return store, nil
 }
 
