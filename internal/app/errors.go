@@ -17,4 +17,14 @@ var (
 	ErrEnvNotSet = errors.New("app: environment variable not set")
 	// ErrInvalidEffort reports an effort level outside the accepted set.
 	ErrInvalidEffort = errors.New("app: invalid effort level")
+	// ErrCompactionTruncated reports a summary stopped at the token limit.
+	ErrCompactionTruncated = errors.New("compaction: summary is incomplete")
+	// ErrCompactionToolCall reports a summarization that tried to call a tool.
+	ErrCompactionToolCall = errors.New("compaction: summarization attempted to call a tool")
+	// ErrCompactionEmpty reports a summarization with no text.
+	ErrCompactionEmpty = errors.New("compaction: empty summary")
+	// ErrNoActiveSession reports a compaction before a session exists.
+	ErrNoActiveSession = errors.New("compaction: no active session")
+	// ErrCompactionRunning reports a compaction requested while one runs.
+	ErrCompactionRunning = errors.New("compaction: another compaction is running")
 )

@@ -65,6 +65,8 @@ type Host interface {
 	Effort() string
 	// SetEffort sets the reasoning effort and reports why when it cannot.
 	SetEffort(level string) error
+	// Compact starts a manual context compaction.
+	Compact()
 }
 
 // Command is one composer command. Run replaces starting a turn: the prompt
@@ -97,6 +99,7 @@ func Builtin() *Registry {
 		{Name: "resume", Args: "[session-id]", Description: "Resume an earlier session", Category: "Session", Run: cmdResume},
 		{Name: "model", Args: "[provider/model]", Description: "Switch the model for this session", Category: "Model", Run: cmdModel},
 		{Name: "effort", Args: "[level]", Description: "Set the reasoning effort for this session", Category: "Model", Run: cmdEffort},
+		{Name: "compact", Description: "Summarize the context to free room", Category: "Session", Run: cmdCompact},
 		{Name: "clear", Description: "Clear the transcript", Category: "General", Run: cmdClear},
 		{Name: "quit", Description: "Leave ox", Category: "General", Run: cmdQuit},
 	} {
@@ -226,6 +229,14 @@ func cmdEffort(_ *Registry, h Host, args string) {
 		return
 	}
 	h.Note("effort: " + h.Effort())
+}
+
+func cmdCompact(_ *Registry, h Host, _ string) {
+	if h.Busy() {
+		h.Note("cannot compact while a turn runs; press esc first")
+		return
+	}
+	h.Compact()
 }
 
 func cmdClear(_ *Registry, h Host, _ string) {

@@ -1,4 +1,5 @@
-// Package loading renders the animated loading indicator while a turn runs.
+// Package loading renders the animated loading indicator while a turn or
+// compaction runs.
 package loading
 
 import (
@@ -9,16 +10,18 @@ import (
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
-// Component draws a spinner and label while a turn is running, and an empty row
-// otherwise so the layout does not jump. The label names the running tool when
-// one is active.
+// Component draws a spinner and label while a turn or compaction is running,
+// and an empty row otherwise so the layout does not jump. The label names the
+// running tool or compaction when one is active.
 type Component struct {
 	Store *state.Store
 }
 
 // Render implements ranch.Component.
 func (c *Component) Render() ranch.Element {
-	busy := ranch.Use(c.Store, func(s *state.State) bool { return s.Status.Busy })
+	busy := ranch.Use(c.Store, func(s *state.State) bool {
+		return s.Status.Busy || s.Status.Compacting
+	})
 	if !busy {
 		return nil
 	}

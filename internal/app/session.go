@@ -88,7 +88,7 @@ func (c *turnController) submit(prompt string) {
 // begin starts a turn for prompt when the controller is idle.
 func (c *turnController) begin(prompt string) bool {
 	c.mu.Lock()
-	if c.busy {
+	if c.busy || c.app.compacting.Load() {
 		c.mu.Unlock()
 		return false
 	}
@@ -193,7 +193,9 @@ func (c *turnController) delivered(mode, text string) {
 	c.emitQueue(events.EventQueueDelivered, payload.QueuePayload{Text: text, Mode: mode})
 }
 
-// startTurn runs one turn on its own goroutine.
+// startTurn runs one turn on its own goroutine. Automatic compaction runs
+// before the turn's first request on the same goroutine, never on the render
+// goroutine, so the model sees the summarized transcript.
 func (c *turnController) startTurn(prompt string) {
 	hooks := turnHooks{
 		Steering:    c.steering,
@@ -210,6 +212,9 @@ func (c *turnController) startTurn(prompt string) {
 		},
 	}
 	ranch.Go(func() {
+		if store := c.app.activeStore(); store != nil && c.app.compactionDue(store) {
+			_, _ = c.app.compactActiveSession(c.ctx, payload.ReasonThreshold)
+		}
 		err := c.run(c.ctx, prompt, discardTurnOutput{}, hooks)
 		c.finishTurn(err)
 	})

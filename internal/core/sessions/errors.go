@@ -7,18 +7,19 @@ import (
 
 // Errors shared across the sessions package.
 var (
-	ErrClosed          = errors.New("sessions: closed")
-	ErrReadOnly        = errors.New("sessions: read-only")
-	ErrPoisoned        = errors.New("sessions: storage is poisoned and must be reopened")
-	ErrReadAfterWrite  = errors.New("sessions: cannot read tables after the first table write")
-	ErrSessionFailed   = errors.New("sessions: session failed after a storage error")
-	ErrLocked          = errors.New("sessions: session is locked")
-	ErrCorrupt         = errors.New("sessions: corrupt session file")
-	ErrSessionNotFound = errors.New("sessions: session not found")
-	ErrEntryNotFound   = errors.New("sessions: entry not found")
-	ErrInvalidTarget   = errors.New("sessions: target is not a visible message entry")
-	ErrTurnActive      = errors.New("sessions: turn is active")
-	ErrUnsupported     = errors.New("sessions: unsupported")
+	ErrClosed           = errors.New("sessions: closed")
+	ErrReadOnly         = errors.New("sessions: read-only")
+	ErrPoisoned         = errors.New("sessions: storage is poisoned and must be reopened")
+	ErrReadAfterWrite   = errors.New("sessions: cannot read tables after the first table write")
+	ErrSessionFailed    = errors.New("sessions: session failed after a storage error")
+	ErrLocked           = errors.New("sessions: session is locked")
+	ErrCorrupt          = errors.New("sessions: corrupt session file")
+	ErrSessionNotFound  = errors.New("sessions: session not found")
+	ErrEntryNotFound    = errors.New("sessions: entry not found")
+	ErrInvalidTarget    = errors.New("sessions: target is not a visible message entry")
+	ErrTurnActive       = errors.New("sessions: turn is active")
+	ErrUnsupported      = errors.New("sessions: unsupported")
+	ErrNothingToCompact = errors.New("sessions: nothing to compact")
 )
 
 // StorageRequestError is a read rejected for an invalid request, not a failed storage.

@@ -49,6 +49,9 @@ type Options struct {
 	// turn event through it instead of being written to directly; nil
 	// leaves the screen driven only by its own actions.
 	Listen func(handler func(payload.TurnEvent)) error
+	// ListenCompaction attaches handler to the bus for session compaction
+	// lifecycle events. Nil leaves compactions invisible to the screen.
+	ListenCompaction func(handler func(payload.CompactionPayload)) error
 	// CWD is the workspace path the status line shows on its first row,
 	// abbreviated under Home to ~.
 	CWD string
@@ -121,10 +124,17 @@ func New(opts Options) (*App, error) {
 			ranch.Quit()
 		},
 	})
-	if opts.Listen != nil {
+	if opts.Listen != nil || opts.ListenCompaction != nil {
 		reducer := state.NewReducer(store)
-		if err := opts.Listen(reducer.Apply); err != nil {
-			return nil, errors.Join(ErrNoListener, err)
+		if opts.Listen != nil {
+			if err := opts.Listen(reducer.Apply); err != nil {
+				return nil, errors.Join(ErrNoListener, err)
+			}
+		}
+		if opts.ListenCompaction != nil {
+			if err := opts.ListenCompaction(reducer.ApplyCompaction); err != nil {
+				return nil, errors.Join(ErrNoListener, err)
+			}
 		}
 	}
 	return app, nil

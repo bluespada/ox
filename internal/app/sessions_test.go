@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/sessions"
+	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tui/state"
 )
@@ -29,6 +32,52 @@ func TestShouldReplayTranscriptWhenResumingSession(t *testing.T) {
 	entries := store.Get().Entries
 	if len(entries) != 1 || entries[0].Role != state.RoleUser || entries[0].Text != "old question" {
 		t.Fatalf("entries = %+v, want the replayed user entry", entries)
+	}
+}
+
+func TestShouldReplayCompactionRowWhenResumingCompactedSession(t *testing.T) {
+	server, _ := newRecordingSSEServer(t, completionsSSE)
+	env := setupConfig(t, `{"defaultModel":"test/m","defaultEffort":"high","compaction":{"keepRecentTokens":1}}`, providerModels(server.URL, "openai-completions"))
+	env.env["OX_TEST_KEY"] = "secret"
+	env.env["OX_TEST_HEADER"] = "header-value"
+	snapshot, err := config.LoadLayers(env.paths)
+	if err != nil {
+		t.Fatalf("LoadLayers() error = %v", err)
+	}
+	a := newStoreTestApp(env)
+	a.snapshot = snapshot
+	a.httpClient = server.HTTPClient
+	a.lookupEnv = env.lookupEnv
+	store, err := a.ensureStore()
+	if err != nil {
+		t.Fatalf("ensureStore() error = %v", err)
+	}
+	for range 2 {
+		message := transport.Message{Role: transport.RoleUser, Text: strings.Repeat("a", 4000)}
+		if _, err := store.AppendMessage(&message, sessions.MessageMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.compactActiveSession(context.Background(), payload.ReasonManual); err != nil {
+		t.Fatalf("compactActiveSession() error = %v", err)
+	}
+	a.newSession()
+
+	screen := state.New(state.State{})
+	c := newTurnController(context.Background(), a, screen)
+	if err := c.ResumeSession(store.ID()); err != nil {
+		t.Fatalf("ResumeSession() error = %v", err)
+	}
+	entries := screen.Get().Entries
+	if len(entries) == 0 || entries[len(entries)-1].Role != state.RoleCompact {
+		t.Fatalf("entries = %+v, want the compaction row replayed at the leaf", entries)
+	}
+	last := entries[len(entries)-1]
+	if last.Text != "hello" {
+		t.Fatalf("compaction row = %+v, want the saved summary text", last)
+	}
+	if last.TokensBefore == 0 {
+		t.Fatalf("compaction row = %+v, want the recorded token count", last)
 	}
 }
 

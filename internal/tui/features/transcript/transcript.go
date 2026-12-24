@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -288,6 +289,8 @@ func rowFor(entry state.Entry, colors uikit.Colors, width, sinceMs int) ranch.El
 		return assistantRow(entry, colors, width, sinceMs)
 	case state.RoleTool:
 		return toolRow(colors, entry)
+	case state.RoleCompact:
+		return compactRow(entry, colors, width)
 	default:
 		return infoRow(colors, entry.Text)
 	}
@@ -511,6 +514,36 @@ func truncate(text string, limit int) string {
 		return text
 	}
 	return string(runes[:limit-1]) + "…"
+}
+
+// compactRow draws a compaction checkpoint: a one-line header with the before
+// and after token counts, then the summary markdown the model now carries.
+func compactRow(entry state.Entry, colors uikit.Colors, width int) ranch.Element {
+	label := fmt.Sprintf("[compacted] %s → %s tokens", tokenCount(entry.TokensBefore), tokenCount(entry.TokensAfter))
+	children := []ranch.Element{
+		ranch.Text{Style: ranch.TextStyle{Color: colors.Accent, Bold: true}, Child: label},
+	}
+	if entry.Text != "" {
+		md := components.Markdown{Content: entry.Text, Style: colors.MarkdownStyle()}
+		children = append(children, ranch.Box{
+			Style:    ranch.BoxStyle{Padding: ranch.Padding{Left: 2}},
+			Children: []ranch.Element{md.Static(max(width-2, 1))},
+		})
+	}
+	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
+}
+
+// tokenCount formats a token count with thousands separators, matching the
+// count pi shows on a compaction notice.
+func tokenCount(n int) string {
+	digits := strconv.Itoa(n)
+	if n < 0 {
+		return digits
+	}
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
 }
 
 // infoRow draws a muted system note, such as a slash command reply.

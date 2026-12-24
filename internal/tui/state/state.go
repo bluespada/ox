@@ -25,6 +25,7 @@ const (
 	RoleAssistant
 	RoleTool
 	RoleSystem
+	RoleCompact
 )
 
 // Entry is one transcript row. Pending marks an assistant or tool entry that
@@ -40,6 +41,10 @@ type Entry struct {
 	Pending   bool
 	Error     string
 	Cancelled bool
+
+	// TokensBefore and TokensAfter are a compaction row's context sizes.
+	TokensBefore int
+	TokensAfter  int
 
 	// version changes whenever the entry changes, so a view can cache the
 	// measured height of a row and reuse it while the version holds.
@@ -65,10 +70,11 @@ var entryVersion atomic.Uint64
 // while one runs, and the context window and spend figures the status line
 // shows.
 type Status struct {
-	Model    string
-	Effort   string
-	Busy     bool
-	Activity string
+	Model      string
+	Effort     string
+	Busy       bool
+	Compacting bool
+	Activity   string
 	// ContextUsed and ContextWindow bound the context figure; a zero window
 	// hides it.
 	ContextUsed   int
@@ -587,6 +593,16 @@ type Reducer struct {
 	held   map[uint64]payload.TurnEvent
 	ready  []payload.TurnEvent
 	active bool
+
+	// The compaction lifecycle uses its own sequence and buffer, so an auto
+	// compaction's events never hold back a turn's or the reverse.
+	compactMu     sync.Mutex
+	compactSeen   bool
+	compactCycle  uint64
+	compactNext   uint64
+	compactHeld   map[uint64]payload.CompactionPayload
+	compactReady  []payload.CompactionPayload
+	compactActive bool
 }
 
 // foldBatch is the most events one store Update applies, so a burst of
@@ -595,7 +611,7 @@ const foldBatch = 32
 
 // NewReducer returns a reducer writing to s.
 func NewReducer(s *Store) *Reducer {
-	return &Reducer{store: s, next: 1, held: map[uint64]payload.TurnEvent{}}
+	return &Reducer{store: s, next: 1, held: map[uint64]payload.TurnEvent{}, compactHeld: map[uint64]payload.CompactionPayload{}}
 }
 
 // Apply buffers ev until every earlier sequence number is applied. One

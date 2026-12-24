@@ -26,6 +26,7 @@ type fakeHost struct {
 	effortErr  error
 	setModels  []string
 	setEfforts []string
+	compacts   int
 }
 
 func (h *fakeHost) Busy() bool        { return h.busy }
@@ -53,6 +54,8 @@ func (h *fakeHost) SetModel(ref string) error {
 }
 func (h *fakeHost) Efforts() []string { return h.efforts }
 func (h *fakeHost) Effort() string    { return h.effort }
+func (h *fakeHost) Compact()          { h.compacts++ }
+
 func (h *fakeHost) SetEffort(level string) error {
 	h.setEfforts = append(h.setEfforts, level)
 	if h.effortErr != nil {

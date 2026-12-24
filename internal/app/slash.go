@@ -7,7 +7,9 @@ import (
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/commands"
+	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/sessions"
+	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tui/state"
 )
@@ -40,10 +42,8 @@ func (c *turnController) ResetDraft() {
 	state.SetCursor(c.store, ranch.InputCursor{})
 }
 
-// effortLevels are the reasoning effort values the providers accept, lowest
-// first. "off" turns reasoning off; the rest map onto each provider's own
-// budget or effort knob.
-var effortLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+// effortLevels are the reasoning effort values the providers accept.
+var effortLevels = config.EffortLevels
 
 // Models implements commands.Host.
 func (c *turnController) Models() []string { return c.app.modelRefs() }
@@ -94,6 +94,9 @@ func (c *turnController) SetEffort(level string) error {
 	state.SetStatus(c.store, status)
 	return nil
 }
+
+// Compact implements commands.Host.
+func (c *turnController) Compact() { c.app.compactSession(c.ctx, payload.ReasonManual) }
 
 // ClearTranscript implements commands.Host.
 func (c *turnController) ClearTranscript() { state.ClearTranscript(c.store) }
@@ -174,11 +177,11 @@ func (a *App) sessionItems(tab int, query string) []state.SessionItem {
 	return items
 }
 
-// replayTranscript replaces the transcript with the active store's messages.
+// replayTranscript replaces the transcript with the active store's entries.
 func (c *turnController) replayTranscript() {
 	var entries []state.Entry
 	if store := c.app.activeStore(); store != nil {
-		entries = replayEntries(store.Transcript())
+		entries = replayEntries(store.ActiveEntries())
 	}
 	state.LoadTranscript(c.store, entries)
 }
@@ -209,19 +212,38 @@ func savedUsage(entries []sessions.Entry, window int) []state.UsageRecord {
 	return records
 }
 
-// replayEntries turns saved messages into transcript entries. A tool message
-// carries only its result, so its arguments come from the assistant message
-// that called it, and an assistant message with only tool calls adds no row:
-// the live screen drops that empty placeholder when the call starts.
-func replayEntries(messages []transport.Message) []state.Entry {
+// replayEntries turns saved session entries into transcript entries. A tool
+// message carries only its result, so its arguments come from the assistant
+// message that called it, and an assistant message with only tool calls adds
+// no row: the live screen drops that empty placeholder when the call starts.
+// A compaction entry replays as the compact row it was drawn as live.
+func replayEntries(saved []sessions.Entry) []state.Entry {
 	args := make(map[string]string)
-	for _, msg := range messages {
-		for _, call := range msg.ToolCalls {
+	for _, entry := range saved {
+		if entry.Message == nil {
+			continue
+		}
+		for _, call := range entry.Message.ToolCalls {
 			args[call.ID] = string(call.Arguments)
 		}
 	}
-	entries := make([]state.Entry, 0, len(messages))
-	for _, msg := range messages {
+	entries := make([]state.Entry, 0, len(saved))
+	var compact *state.Entry
+	for _, entry := range saved {
+		if entry.Compaction != nil {
+			row := state.Entry{
+				Role:         state.RoleCompact,
+				Text:         entry.Compaction.Summary,
+				TokensBefore: entry.Compaction.TokensBefore,
+				TokensAfter:  entry.Compaction.TokensAfter,
+			}
+			compact = &row
+			continue
+		}
+		if entry.Message == nil {
+			continue
+		}
+		msg := *entry.Message
 		switch msg.Role {
 		case transport.RoleUser:
 			entries = append(entries, state.Entry{Role: state.RoleUser, Text: msg.Text})
@@ -231,13 +253,16 @@ func replayEntries(messages []transport.Message) []state.Entry {
 			}
 			entries = append(entries, state.Entry{Role: state.RoleAssistant, Text: msg.Text})
 		case transport.RoleTool:
-			entry := state.Entry{Role: state.RoleTool, Name: msg.ToolName, Args: args[msg.ToolCallID], Result: msg.Text}
+			row := state.Entry{Role: state.RoleTool, Name: msg.ToolName, Args: args[msg.ToolCallID], Result: msg.Text}
 			if msg.IsError {
-				entry.Result = ""
-				entry.Error = msg.Text
+				row.Result = ""
+				row.Error = msg.Text
 			}
-			entries = append(entries, entry)
+			entries = append(entries, row)
 		}
+	}
+	if compact != nil {
+		entries = append(entries, *compact)
 	}
 	return entries
 }

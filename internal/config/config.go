@@ -14,12 +14,13 @@ import (
 
 // Settings is the root of settings.json.
 type Settings struct {
-	DefaultModel   string   `json:"defaultModel"`
-	DefaultEffort  string   `json:"defaultEffort,omitempty"`
-	DefaultShell   string   `json:"defaultShell,omitempty"`
-	FullScreenMode bool     `json:"fullScreenMode,omitempty"`
-	Runtime        *Runtime `json:"runtime,omitempty"`
-	Queue          *Queue   `json:"queue,omitempty"`
+	DefaultModel   string      `json:"defaultModel"`
+	DefaultEffort  string      `json:"defaultEffort,omitempty"`
+	DefaultShell   string      `json:"defaultShell,omitempty"`
+	FullScreenMode bool        `json:"fullScreenMode,omitempty"`
+	Runtime        *Runtime    `json:"runtime,omitempty"`
+	Queue          *Queue      `json:"queue,omitempty"`
+	Compaction     *Compaction `json:"compaction,omitempty"`
 }
 
 func (s Settings) validate() error {
@@ -35,7 +36,10 @@ func (s Settings) validate() error {
 	if err := s.Runtime.validate(); err != nil {
 		return err
 	}
-	return s.Queue.validate()
+	if err := s.Queue.validate(); err != nil {
+		return err
+	}
+	return s.Compaction.validate()
 }
 
 // DecodeSettings parses a JSONC settings object.

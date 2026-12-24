@@ -867,6 +867,17 @@ func entryProjection(record EntryRecord) Entry {
 	if len(record.Data) > 0 {
 		_ = json.Unmarshal(record.Data, &data)
 	}
+	var compaction *CompactionSummary
+	if record.Kind == compactionKind {
+		var details compactionData
+		if len(record.Data) > 0 && json.Unmarshal(record.Data, &details) == nil {
+			compaction = &CompactionSummary{
+				Summary:      details.Summary,
+				TokensBefore: details.TokensBefore,
+				TokensAfter:  details.TokensAfter,
+			}
+		}
+	}
 	return Entry{
 		ID:         strconv.FormatUint(uint64(record.ID), 10),
 		Type:       EntryType(record.Kind),
@@ -876,6 +887,7 @@ func entryProjection(record EntryRecord) Entry {
 		StopReason: data.StopReason,
 		Error:      data.Error,
 		Usage:      cloneUsagePointer(data.Usage),
+		Compaction: compaction,
 	}
 }
 

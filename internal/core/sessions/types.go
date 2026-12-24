@@ -52,6 +52,7 @@ type (
 	EntryType             = schema.EntryType
 	Entry                 = schema.Entry
 	MessageMeta           = schema.MessageMeta
+	CompactionSummary     = schema.CompactionSummary
 )
 
 const (

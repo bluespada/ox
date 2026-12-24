@@ -45,6 +45,14 @@ var turnTopics = []string{
 	events.EventError,
 }
 
+// compactionTopics are the session compaction lifecycle event names.
+var compactionTopics = []string{
+	events.EventSessionCompactStart,
+	events.EventSessionCompactErr,
+	events.EventSessionCompactResult,
+	events.EventSessionCompact,
+}
+
 // runScreen runs the interactive TUI until the loop stops. fullScreenMode in
 // settings selects the alternate screen; false draws inline.
 func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error {
@@ -72,6 +80,16 @@ func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error 
 		Listen: func(handler func(payload.TurnEvent)) error {
 			for _, name := range turnTopics {
 				if err := a.bus.On(name, func(_ context.Context, ev payload.TurnEvent) {
+					handler(ev)
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		ListenCompaction: func(handler func(payload.CompactionPayload)) error {
+			for _, name := range compactionTopics {
+				if err := a.bus.On(name, func(_ context.Context, ev payload.CompactionPayload) {
 					handler(ev)
 				}); err != nil {
 					return err

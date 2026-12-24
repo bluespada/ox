@@ -449,6 +449,17 @@ type Entry struct {
 	StopReason transport.StopReason
 	Error      string
 	Usage      *transport.Usage
+
+	// Compaction, when Type is "compaction", carries the summary and the
+	// token counts the compaction recorded.
+	Compaction *CompactionSummary
+}
+
+// CompactionSummary is one compaction entry's displayed content.
+type CompactionSummary struct {
+	Summary      string `json:"summary"`
+	TokensBefore int    `json:"tokensBefore"`
+	TokensAfter  int    `json:"tokensAfter"`
 }
 
 // MessageMeta holds assistant metadata stored beside a message.

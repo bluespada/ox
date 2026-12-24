@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bluespada/ox/internal/commands"
@@ -63,6 +64,14 @@ type App struct {
 	sessionsRoot string
 	store        *sessions.Store
 	history      []transport.Message
+
+	// compacting serializes compactions, so an auto and a manual run never
+	// build on the same context snapshot at once.
+	compacting atomic.Bool
+	// compactFailedAt is the context size an automatic compaction failed at,
+	// so the next turn retries only after more history grew the context
+	// instead of hammering the provider every prompt.
+	compactFailedAt atomic.Int64
 
 	// quit stops the screen loop; nil outside a running screen.
 	quit func()
