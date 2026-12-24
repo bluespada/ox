@@ -65,16 +65,15 @@ type App struct {
 
 	storeMu      sync.Mutex
 	sessionsRoot string
-	sessions     *agent.SessionManager
 	history      []transport.Message
-
-	// compactor guards and runs session compactions for this agent.
-	compactor *agent.Compactor
 
 	// poolOnce guards layer, the bounded execution layer: the blocking
 	// worker pool and the QuickJS slot manager.
 	poolOnce sync.Once
 	layer    *runtimeLayer
+
+	// state is the process-wide registry: agents, bus, listeners.
+	state *State
 
 	// quit stops the screen loop; nil outside a running screen.
 	quit func()
@@ -165,7 +164,10 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 	if err != nil {
 		return err
 	}
+	process := NewState(eventBus)
+	process.AddListener(localListener{bus: eventBus})
 	a := &App{
+		state:      process,
 		opts:       opts,
 		cwd:        cwd,
 		home:       home,
@@ -181,8 +183,8 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 		commands:   commands.Builtin(),
 		agentID:    agentID,
 	}
+	defer a.state.Shutdown(context.Background())
 	defer a.closeRuntime()
-	defer a.shutdownBus()
 
 	selected, err := a.selectCurrentModel()
 	if err != nil {
@@ -218,10 +220,6 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 		return a.runScreen(ctx, in, out)
 	}
 	return a.runLoop(ctx)
-}
-
-func (a *App) shutdownBus() {
-	_ = a.bus.Shutdown(context.Background())
 }
 
 func listModels(out io.Writer, models *config.Models) error {

@@ -53,7 +53,7 @@ func newTurnController(ctx context.Context, app *App, store *state.Store) *turnC
 		},
 		Emit:    adapter.emit,
 		Observe: adapter,
-		Gate:    func() bool { return app.compactor == nil || !app.compactor.Running() },
+		Gate:    func() bool { return app.compactorGuard() == nil || !app.compactorGuard().Running() },
 	})
 	return adapter
 }
@@ -73,7 +73,7 @@ func (c *turnController) setTurn(turn func(context.Context, string, agent.Hooks)
 		Turn:    turn,
 		Emit:    c.emit,
 		Observe: c,
-		Gate:    func() bool { return c.app.compactor == nil || !c.app.compactor.Running() },
+		Gate:    func() bool { return c.app.compactorGuard() == nil || !c.app.compactorGuard().Running() },
 	})
 }
 
@@ -126,15 +126,12 @@ func (c *turnController) Usage(usage *transport.Usage, contextWindow int) {
 }
 
 func (c *turnController) emit(name string, event any) {
-	if c.app.bus == nil {
-		return
-	}
 	switch typed := event.(type) {
 	case agent.QueueEvent:
 		ev := payload.QueuePayload{Text: typed.Text, Mode: typed.Mode, Reason: typed.Reason}
 		ev.Agent = c.app.agentID.String()
-		_ = c.app.bus.Emit(name, ev)
+		c.app.emit(name, ev)
 	default:
-		_ = c.app.bus.Emit(name, event)
+		c.app.emit(name, event)
 	}
 }

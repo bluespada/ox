@@ -23,6 +23,15 @@ func adoptSessionManager(env *testEnv, store *sessions.Store) *agent.SessionMana
 	return m
 }
 
+// seededState builds a registry with one agent whose session manager already
+// holds store, so a test that opened the store itself sees it through the
+// handle.
+func seededState(env *testEnv, store *sessions.Store, id string) *State {
+	s := NewState(nil)
+	s.AddAgent(&Agent{ID: agent.ID(id), Sessions: adoptSessionManager(env, store)})
+	return s
+}
+
 type failingWriter struct {
 	err error
 }
@@ -174,7 +183,8 @@ func TestShouldReturnStoreErrorWhenStagingUserFails(t *testing.T) {
 		httpClient: server.HTTPClient,
 		lookupEnv:  env.lookupEnv,
 		snapshot:   snapshot,
-		sessions:   adoptSessionManager(env, store),
+		agentID:    agent.ID("test-agent"),
+		state:      seededState(env, store, "test-agent"),
 	}
 
 	err = a.runTurn(context.Background(), "hi")

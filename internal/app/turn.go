@@ -131,7 +131,7 @@ func (a *App) runTurnSteps(ctx context.Context, text string, out turnOutput, hoo
 	publish := func(ev payload.TurnEvent) {
 		ev.Agent = a.agentID.String()
 		ev.Seq = seq.Next()
-		_ = a.bus.Emit(ev.Type, ev)
+		a.emit(ev.Type, ev)
 	}
 	printed := false
 	onEvent := func(ev transport.Event) error {

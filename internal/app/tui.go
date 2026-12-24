@@ -10,7 +10,6 @@ import (
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
 
-	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/tui"
 	"github.com/bluespada/ox/internal/tui/state"
@@ -29,28 +28,6 @@ func fileIsTerminal(v any) bool {
 		return false
 	}
 	return term.IsTerminal(int(file.Fd()))
-}
-
-// turnTopics are the owned event names the screen subscribes to. Each carries
-// payload.TurnEvent; the reducer uses Seq to restore the order the bus's
-// per-name handlers can scramble.
-var turnTopics = []string{
-	events.EventTextDelta,
-	events.EventToolCallStart,
-	events.EventToolCallEnd,
-	events.EventToolCallCanceled,
-	events.EventTurnEnd,
-	events.EventTurnCanceled,
-	events.EventDone,
-	events.EventError,
-}
-
-// compactionTopics are the session compaction lifecycle event names.
-var compactionTopics = []string{
-	events.EventSessionCompactStart,
-	events.EventSessionCompactErr,
-	events.EventSessionCompactResult,
-	events.EventSessionCompact,
 }
 
 // runScreen runs the interactive TUI until the loop stops. fullScreenMode in

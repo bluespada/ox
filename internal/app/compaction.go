@@ -74,20 +74,8 @@ func (s compactionSummarizer) Summarize(ctx context.Context, system, prompt stri
 	return result.text, result.usage, nil
 }
 
-// compactor returns the agent's compaction guard, building it on first use.
-func (a *App) compactorGuard() *agent.Compactor {
-	a.storeMu.Lock()
-	defer a.storeMu.Unlock()
-	if a.compactor == nil {
-		a.compactor = agent.NewCompactor(a.compactionConfig(), agent.CompactionHooks{
-			Active:     a.activeStore,
-			Summarizer: a.compactionSummarizer,
-			Window:     a.compactionWindow,
-			Emit:       a.emitCompaction,
-		})
-	}
-	return a.compactor
-}
+// compactorGuard returns the agent's compaction guard.
+func (a *App) compactorGuard() *agent.Compactor { return a.agentHandle().Compactor }
 
 // compactionConfig returns the compaction settings, defaults when unset.
 func (a *App) compactionConfig() agent.CompactionConfig {
@@ -147,7 +135,7 @@ func (a *App) emitCompaction(name string, ev *agent.CompactionEvent) {
 	if a.bus == nil {
 		return
 	}
-	_ = a.bus.Emit(name, payload.CompactionPayload{
+	a.emit(name, payload.CompactionPayload{
 		Agent:        a.agentID.String(),
 		Cycle:        ev.Cycle,
 		Seq:          ev.Seq,
