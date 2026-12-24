@@ -70,7 +70,7 @@ func BenchmarkTurnToolLeakGrowth(b *testing.B) {
 	}
 	defer func() { _ = eventBus.Shutdown(context.Background()) }()
 	options := DefaultOptions()
-	options.Bus = eventBus
+	wireBus(&options, eventBus)
 
 	run := func(n int) {
 		for i := 0; i < n; i++ {

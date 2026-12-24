@@ -5,8 +5,6 @@ import (
 	"io"
 
 	"github.com/bluespada/qjs"
-
-	"github.com/bluespada/ox/internal/core/bus"
 )
 
 // Default runtime limits.
@@ -31,12 +29,22 @@ type Options struct {
 	CWD                string
 	DisableFS          bool
 	DisableClock       bool
-	// Bus receives tool lifecycle events and cancellation signals. Nil
-	// disables bus integration.
-	Bus *bus.Bus
+	// Emitter publishes tool lifecycle events by name; nil disables event
+	// publishing.
+	Emitter EventEmitter
+	// CancelSignals registers the callback the runtime calls to cancel the
+	// running codemode call, returning the function that removes it. Nil
+	// disables external cancellation.
+	CancelSignals func(onCancel func(name string)) (remove func(), err error)
 	// Middleware observes tool calls around execution. Nil uses no custom
-	// middleware; bus event hooks are still added when Bus is set.
+	// middleware; emitter hooks are still added when Emitter is set.
 	Middleware *ToolMiddleware
+}
+
+// EventEmitter publishes one named event with its payload. The app supplies
+// one backed by its bus or listener.
+type EventEmitter interface {
+	Emit(name string, event any)
 }
 
 // DefaultOptions returns bounded sandboxed runtime defaults.

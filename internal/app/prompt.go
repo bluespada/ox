@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/config"
-	"github.com/bluespada/ox/internal/core/runtime"
 	"github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/core/system_prompt"
+	"github.com/bluespada/ox/internal/runtime"
 )
 
 func (a *App) buildSystemPrompt(selected *selection, skillRegistry *skills.Registry) (string, error) {

@@ -157,7 +157,7 @@ func TestShouldCancelRunningToolWhenBusEmitsCancelSignal(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
 	options := DefaultOptions()
-	options.Bus = eventBus
+	wireBus(&options, eventBus)
 	tool := &blockingTool{started: make(chan struct{})}
 	codemode := NewCodemodeTool(&options, nil, tool)
 
@@ -193,7 +193,7 @@ func TestShouldEmitLifecycleEventsWhenBusConfigured(t *testing.T) {
 		t.Fatalf("On() error = %v", err)
 	}
 	options := DefaultOptions()
-	options.Bus = eventBus
+	wireBus(&options, eventBus)
 	codemode := NewCodemodeTool(&options, nil, concatTool{})
 
 	if _, err := codemode.Call(context.Background(), json.RawMessage(`{"code":"await concat(\"a\", \"b\")","status":"concat"}`)); err != nil {

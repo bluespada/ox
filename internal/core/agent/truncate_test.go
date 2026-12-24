@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluespada/ox/internal/core/runtime"
+	"github.com/bluespada/ox/internal/runtime"
 	"github.com/bluespada/ox/internal/schema/transport"
 )
 

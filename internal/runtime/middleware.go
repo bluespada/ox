@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/bluespada/ox/internal/core/bus"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 )
@@ -146,10 +145,11 @@ func (m *ToolMiddleware) runAfter(ctx context.Context, call *ToolCall) {
 	}
 }
 
-// ToolEventHooks returns hooks that emit tool lifecycle events on the bus.
-func ToolEventHooks(eventsBus *bus.Bus) ToolHooks {
+// ToolEventHooks returns hooks that emit tool lifecycle events through
+// emitter.
+func ToolEventHooks(emitter EventEmitter) ToolHooks {
 	emit := func(name string, call *ToolCall) {
-		if eventsBus == nil {
+		if emitter == nil {
 			return
 		}
 		event := payload.ToolCallPayload{
@@ -163,7 +163,7 @@ func ToolEventHooks(eventsBus *bus.Bus) ToolHooks {
 		} else if text, ok := call.Result.(string); ok {
 			event.Result = text
 		}
-		_ = eventsBus.Emit(name, event)
+		emitter.Emit(name, event)
 	}
 	return ToolHooks{
 		Before: func(_ context.Context, call *ToolCall) (context.Context, error) {

@@ -13,7 +13,6 @@ import (
 
 	"github.com/bluespada/qjs"
 
-	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
 	schematools "github.com/bluespada/ox/internal/schema/tools"
@@ -85,13 +84,13 @@ func NewCodemodeTool(options *Options, out io.Writer, list ...tools.Tool) *Codem
 	if options.Middleware != nil {
 		middleware.hooks = append(middleware.hooks, options.Middleware.hooks...)
 	}
-	if options.Bus != nil {
-		middleware.Use(ToolEventHooks(options.Bus))
+	if options.Emitter != nil {
+		middleware.Use(ToolEventHooks(options.Emitter))
 	}
 	codemode := &CodemodeTool{options: *options, out: out, registry: registry, middleware: middleware}
-	if options.Bus != nil {
-		if remove, err := options.Bus.Subscribe(events.EventToolCancel, func(_ context.Context, signal payload.ToolCancelPayload) {
-			codemode.cancelCurrent(signal)
+	if options.CancelSignals != nil {
+		if remove, err := options.CancelSignals(func(name string) {
+			codemode.cancelCurrent(payload.ToolCancelPayload{Name: name})
 		}); err == nil {
 			codemode.unsub = remove
 		}

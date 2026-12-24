@@ -7,8 +7,8 @@ import (
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
-	"github.com/bluespada/ox/internal/core/runtime"
 	coreskills "github.com/bluespada/ox/internal/core/skills"
+	"github.com/bluespada/ox/internal/runtime"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/schema/sessions"
@@ -258,7 +258,10 @@ func (a *App) runtimeOptions() runtime.Options {
 	opts.CWD = a.cwd
 	opts.Stdout = a.out
 	opts.Stderr = a.errOut
-	opts.Bus = a.bus
+	if a.bus != nil {
+		opts.Emitter = busEmitter{a.bus}
+		opts.CancelSignals = busCancelSignals(a.bus)
+	}
 	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings != nil && snapshot.Settings.Runtime != nil {
 		settings := snapshot.Settings.Runtime
 		if settings.MemoryLimit > 0 {

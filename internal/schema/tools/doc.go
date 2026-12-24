@@ -2,7 +2,7 @@
 // agents.
 //
 // This package contains data definitions only. Behaviour lives in
-// internal/core/runtime: tool validation, declaration rendering, opcode
+// internal/runtime: tool validation, declaration rendering, opcode
 // registration, and argument conversion.
 //
 // A [Tool] is a named function with typed parameters and a typed return value.
@@ -12,9 +12,9 @@
 // A tool definition is the single source for:
 //
 //   - the model-facing tool definition (name, description, parameters);
-//   - the agent-facing declaration rendered in internal/core/runtime;
+//   - the agent-facing declaration rendered in internal/runtime;
 //   - runtime argument validation and opcode registration in
-//     internal/core/runtime.
+//     internal/runtime.
 //
 // Concrete tools live in internal/tools/<name>, one package per tool. Each
 // concrete tool returns a [Tool] definition and executes one call; the core

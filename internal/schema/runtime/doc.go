@@ -2,7 +2,7 @@
 // boundary between Go and the codemode VM.
 //
 // This package contains data definitions only. Behaviour lives in
-// internal/core/runtime: the kind registry, validation, TypeScript rendering,
+// internal/runtime: the kind registry, validation, TypeScript rendering,
 // and conversion between Go and QuickJS.
 //
 // A [Value] is a small JSON-serializable type tree: a [Kind] plus the nested
@@ -11,12 +11,12 @@
 //
 //   - tool parameters and return types in internal/schema/tools;
 //   - TypeScript-like declarations and code examples rendered for agents;
-//   - argument validation and conversion in internal/core/runtime.
+//   - argument validation and conversion in internal/runtime.
 //
 // # Kinds
 //
 // Kinds are open strings rather than a closed enum. Every kind is described by
-// a [Spec] held in a registry in internal/core/runtime. The default registry
+// a [Spec] held in a registry in internal/runtime. The default registry
 // holds the kinds the bundled QuickJS bridge converts today:
 //
 //	null      JavaScript null
@@ -34,7 +34,7 @@
 //	function  JavaScript function, Go func on the Go side
 //
 // New QuickJS conversions are added by registering a [Spec] in
-// internal/core/runtime; existing consumers need no change because they read
+// internal/runtime; existing consumers need no change because they read
 // the registry instead of switching over a closed set.
 //
 // # Conversion notes

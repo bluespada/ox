@@ -1,7 +1,7 @@
 //go:build leakdiag
 
 // Package runtime leak diagnostics for the reused VM and per-turn lifecycle.
-// Run: go test -tags leakdiag -run TestLeak -v ./internal/core/runtime/
+// Run: go test -tags leakdiag -run TestLeak -v ./internal/runtime/
 //
 // Each test asserts one leak-free contract. A failure names the observable
 // that grew, so the suite doubles as the diagnosis.
@@ -104,7 +104,7 @@ func TestLeakShouldReleaseBusHandlerWhenCodemodeToolClosed(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
 	options := DefaultOptions()
-	options.Bus = eventBus
+	wireBus(&options, eventBus)
 	before := runtime.NumGoroutine()
 	for i := 0; i < 20; i++ {
 		tool := NewCodemodeTool(&options, nil)
@@ -157,7 +157,7 @@ func TestLeakShouldReleaseClosedTurnToolWhenBusShared(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
 	options := DefaultOptions()
-	options.Bus = eventBus
+	wireBus(&options, eventBus)
 	collected := make(chan struct{}, 20)
 	for i := 0; i < 20; i++ {
 		tool := NewCodemodeTool(&options, nil)

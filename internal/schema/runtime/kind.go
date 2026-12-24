@@ -1,7 +1,7 @@
 package runtime
 
 // Kind names one JavaScript value category. Kind values are open: register a
-// Spec for a new Kind in internal/core/runtime to make it usable in a Value.
+// Spec for a new Kind in internal/runtime to make it usable in a Value.
 type Kind string
 
 // Kinds converted by the bundled QuickJS bridge.

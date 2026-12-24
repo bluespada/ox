@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bluespada/ox/internal/core/runtime"
+	"github.com/bluespada/ox/internal/runtime"
 	"github.com/bluespada/ox/internal/core/skills"
 )
 

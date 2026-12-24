@@ -132,7 +132,7 @@ func TestShouldIgnoreCancelSignalWhenNoCallActive(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
 	options := DefaultOptions()
-	options.Bus = eventBus
+	wireBus(&options, eventBus)
 	tool := NewCodemodeTool(&options, nil)
 	t.Cleanup(tool.Close)
 
@@ -152,7 +152,7 @@ func TestShouldIgnoreCancelSignalWhenSignalNamesAnotherTool(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
 	options := DefaultOptions()
-	options.Bus = eventBus
+	wireBus(&options, eventBus)
 	blocking := &blockingTool{started: make(chan struct{})}
 	tool := NewCodemodeTool(&options, nil, blocking)
 	t.Cleanup(tool.Close)
