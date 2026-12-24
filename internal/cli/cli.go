@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -25,6 +26,7 @@ func (o Options) NonInteractive() bool { return o.Prompt != "" }
 
 type Command struct {
 	Use     string
+	Aliases []string
 	Short   string
 	Long    string
 	Version string
@@ -74,6 +76,15 @@ func (f *FlagSet) StringVar(p *string, name, value, usage string) {
 
 func (f *FlagSet) StringVarP(p *string, name, short, value, usage string) {
 	f.fs.StringVar(p, name, value, usage)
+	f.bindShort(short, name)
+}
+
+func (f *FlagSet) IntVar(p *int, name string, value int, usage string) {
+	f.IntVarP(p, name, "", value, usage)
+}
+
+func (f *FlagSet) IntVarP(p *int, name, short string, value int, usage string) {
+	f.fs.IntVar(p, name, value, usage)
 	f.bindShort(short, name)
 }
 
@@ -261,11 +272,28 @@ func (c *Command) Err() io.Writer {
 
 func (c *Command) findChild(name string) *Command {
 	for _, sub := range c.children {
-		if sub.Name() == name {
+		if sub.Name() == name || slices.Contains(sub.Aliases, name) {
 			return sub
 		}
 	}
 	return nil
+}
+
+// path is the command's name prefixed by its ancestors: "ox daemon start".
+func (c *Command) path() string {
+	if c.parent == nil {
+		return c.Name()
+	}
+	return c.parent.path() + " " + c.Name()
+}
+
+// usageLine keeps any argument hint written after the first word of Use.
+func (c *Command) usageLine() string {
+	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(c.Use), c.Name()))
+	if rest == "" {
+		return c.path()
+	}
+	return c.path() + " " + rest
 }
 
 func (c *Command) initBuiltins() {
@@ -285,15 +313,28 @@ func (c *Command) printHelp(w io.Writer) {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintf(w, "  %s\n", c.Use)
+	fmt.Fprintf(w, "  %s\n", c.usageLine())
 	if len(c.children) > 0 {
 		fmt.Fprintln(w, "\nCommands:")
-		for _, sub := range c.children {
-			fmt.Fprintf(w, "  %-12s %s\n", sub.Name(), sub.Short)
+		prefix := ""
+		if c.parent != nil {
+			prefix = c.path()
 		}
+		c.printCommands(w, prefix)
 	}
 	fmt.Fprintln(w, "\nFlags:")
 	c.Flags().print(w)
+}
+
+func (c *Command) printCommands(w io.Writer, prefix string) {
+	for _, sub := range c.children {
+		name := sub.Name()
+		if prefix != "" {
+			name = prefix + " " + name
+		}
+		fmt.Fprintf(w, "  %-12s %s\n", name, sub.Short)
+		sub.printCommands(w, name)
+	}
 }
 
 func (c *Command) Execute() error {
@@ -334,6 +375,9 @@ func (c *Command) ExecuteContext(ctx context.Context) error {
 		return nil
 	}
 	if cmd.RunE == nil {
+		if len(cmd.children) > 0 && len(positional) > 0 {
+			return fmt.Errorf("unknown command %q for %q", positional[0], cmd.path())
+		}
 		cmd.printHelp(cmd.Out())
 		return nil
 	}
