@@ -16,6 +16,7 @@ import (
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/bus"
 	"github.com/bluespada/ox/internal/core/sessions"
+	"github.com/bluespada/ox/internal/providers"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/schema/transport"
@@ -47,6 +48,7 @@ type App struct {
 	bus        *bus.Bus
 	httpClient *http.Client
 	lookupEnv  func(string) (string, bool)
+	providers  *providers.Registry
 
 	mu       sync.RWMutex
 	snapshot *config.Snapshot
@@ -79,6 +81,7 @@ type App struct {
 
 type runDeps struct {
 	httpClient   *http.Client
+	providers    *providers.Registry
 	watcher      eventWatcher
 	cwd          string
 	home         string
@@ -149,6 +152,10 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 	if err != nil {
 		return err
 	}
+	registry := deps.providers
+	if registry == nil {
+		registry = providers.Default()
+	}
 	a := &App{
 		opts:       opts,
 		cwd:        cwd,
@@ -160,6 +167,7 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 		bus:        eventBus,
 		httpClient: deps.httpClient,
 		lookupEnv:  deps.lookupEnv,
+		providers:  registry,
 		snapshot:   snapshot,
 		commands:   commands.Builtin(),
 	}
@@ -169,7 +177,7 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 	if err != nil {
 		return err
 	}
-	if _, err := selected.streamFunc(a.httpClient, a.lookupEnv); err != nil {
+	if _, err := selected.streamFunc(a.providerRegistry(), a.httpClient, a.lookupEnv); err != nil {
 		return err
 	}
 	if !opts.NoSession {

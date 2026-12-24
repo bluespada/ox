@@ -101,7 +101,7 @@ func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hook
 	if err != nil {
 		return err
 	}
-	streamFn, err := selected.streamFunc(a.httpClient, a.lookupEnv)
+	streamFn, err := selected.streamFunc(a.providerRegistry(), a.httpClient, a.lookupEnv)
 	if err != nil {
 		return err
 	}

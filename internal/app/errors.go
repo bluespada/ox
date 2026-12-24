@@ -1,6 +1,10 @@
 package app
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/bluespada/ox/internal/providers"
+)
 
 var (
 	// ErrNoModel reports that no model reference was configured or passed.
@@ -12,7 +16,7 @@ var (
 	// ErrModelNotFound reports a model id missing from the provider entry.
 	ErrModelNotFound = errors.New("app: model not found")
 	// ErrUnknownWireAPI reports a provider wireApi without a compat client.
-	ErrUnknownWireAPI = errors.New("app: unknown wire api")
+	ErrUnknownWireAPI = providers.ErrUnknownWireAPI
 	// ErrEnvNotSet reports a $NAME value whose environment variable is unset.
 	ErrEnvNotSet = errors.New("app: environment variable not set")
 	// ErrInvalidEffort reports an effort level outside the accepted set.

@@ -9,8 +9,7 @@ import (
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
-	anthropiccompat "github.com/bluespada/ox/internal/providers/anthropic-compat"
-	openaicompat "github.com/bluespada/ox/internal/providers/openai-compat"
+	"github.com/bluespada/ox/internal/providers"
 	"github.com/bluespada/ox/internal/schema/transport"
 )
 
@@ -19,6 +18,15 @@ type selection struct {
 	modelID    string
 	provider   config.Provider
 	model      config.Model
+}
+
+// providerRegistry returns the registry the app resolves wire APIs through,
+// falling back to the bundled one for an App built without one.
+func (a *App) providerRegistry() *providers.Registry {
+	if a.providers != nil {
+		return a.providers
+	}
+	return providers.Default()
 }
 
 // modelRef returns the model reference in force: the runtime override, then
@@ -143,24 +151,16 @@ func (s *selection) clientConfig(httpClient *http.Client, lookupEnv func(string)
 	}, nil
 }
 
-func (s *selection) streamFunc(httpClient *http.Client, lookupEnv func(string) (string, bool)) (agent.StreamFunc, error) {
+func (s *selection) streamFunc(registry *providers.Registry, httpClient *http.Client, lookupEnv func(string) (string, bool)) (agent.StreamFunc, error) {
 	cfg, err := s.clientConfig(httpClient, lookupEnv)
 	if err != nil {
 		return nil, err
 	}
-	switch transport.WireAPI(s.provider.WireAPI) {
-	case transport.OpenAIResponses:
-		client := openaicompat.New(cfg)
-		return client.StreamResponses, nil
-	case transport.OpenAICompletions:
-		client := openaicompat.New(cfg)
-		return client.StreamCompletions, nil
-	case transport.AnthropicMessages:
-		client := anthropiccompat.New(cfg)
-		return client.StreamMessages, nil
-	default:
-		return nil, fmt.Errorf("%w: provider %s wireApi %q", ErrUnknownWireAPI, s.providerID, s.provider.WireAPI)
+	stream, err := registry.Resolve(transport.WireAPI(s.provider.WireAPI), cfg)
+	if err != nil {
+		return nil, fmt.Errorf("%w: provider %s", err, s.providerID)
 	}
+	return stream, nil
 }
 
 func resolveEnvValue(value string, lookupEnv func(string) (string, bool)) (string, error) {

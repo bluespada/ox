@@ -111,7 +111,7 @@ func (a *App) compactionSummarizerFor() (compactionSummarizer, error) {
 			return compactionSummarizer{}, err
 		}
 	}
-	stream, err := selected.streamFunc(a.httpClient, a.lookupEnv)
+	stream, err := selected.streamFunc(a.providerRegistry(), a.httpClient, a.lookupEnv)
 	if err != nil {
 		return compactionSummarizer{}, err
 	}
