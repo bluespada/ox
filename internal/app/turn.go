@@ -79,6 +79,9 @@ type turnHooks struct {
 	FollowUp    *agent.Queue
 	OnDelivered func(mode, text string)
 	OnAgent     func(*agent.Agent)
+	// OnUsage receives each response's usage with the selected model's
+	// context window, so the status line can show the context and spend.
+	OnUsage func(usage *transport.Usage, contextWindow int)
 	// Seq numbers the turn's events. A controller shares one across turns so
 	// the screen reducer never sees sequence numbers restart while it still
 	// buffers the previous turn's tail.
@@ -174,6 +177,9 @@ func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hook
 	onStep := func(step agent.Step) error {
 		if step.Usage != nil {
 			step.Usage.Cost = config.CalculateCost(selected.model.Cost, step.Usage)
+			if hooks.OnUsage != nil {
+				hooks.OnUsage(step.Usage, selected.model.MaxContext)
+			}
 		}
 		if store == nil {
 			return nil

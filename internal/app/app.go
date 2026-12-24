@@ -216,6 +216,16 @@ func (a *App) selectCurrentModel() (selection, error) {
 	return selectModel(a.currentSnapshot(), a.opts.Model)
 }
 
+// contextWindow is the configured context window of the current model, or
+// zero when no model is selected or the model leaves it unset.
+func (a *App) contextWindow() int {
+	selected, err := a.selectCurrentModel()
+	if err != nil {
+		return 0
+	}
+	return selected.model.MaxContext
+}
+
 func (a *App) currentSnapshot() *config.Snapshot {
 	a.mu.RLock()
 	defer a.mu.RUnlock()

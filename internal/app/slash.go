@@ -4,6 +4,7 @@ import (
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/commands"
+	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tui/state"
 )
@@ -48,6 +49,7 @@ func (c *turnController) Quit() { c.app.requestQuit() }
 // NewSession implements commands.Host.
 func (c *turnController) NewSession() error {
 	c.app.newSession()
+	state.ResetStatusFigures(c.store, state.StatusFigures{})
 	return nil
 }
 
@@ -61,6 +63,7 @@ func (c *turnController) ResumeSession(id string) error {
 		return err
 	}
 	c.replayTranscript()
+	c.replayFigures()
 	return nil
 }
 
@@ -98,6 +101,32 @@ func (c *turnController) replayTranscript() {
 		entries = replayEntries(store.Transcript())
 	}
 	state.LoadTranscript(c.store, entries)
+}
+
+// replayFigures restores the status line's context, cache, and spend
+// figures from the resumed session's saved entries, so they read as the
+// conversation left them instead of resetting until the next response.
+func (c *turnController) replayFigures() {
+	store := c.app.activeStore()
+	if store == nil {
+		state.ResetStatusFigures(c.store, state.StatusFigures{})
+		return
+	}
+	window := c.app.contextWindow()
+	state.ResetStatusFigures(c.store, state.RollupUsage(savedUsage(store.Entries(), window)))
+}
+
+// savedUsage projects saved session entries into the usage records the
+// status figures roll up. Only responses with usage count.
+func savedUsage(entries []sessions.Entry, window int) []state.UsageRecord {
+	records := make([]state.UsageRecord, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Usage == nil {
+			continue
+		}
+		records = append(records, state.UsageRecord{Usage: *entry.Usage, ContextWindow: window})
+	}
+	return records
 }
 
 // replayEntries turns saved messages into transcript entries. A tool message

@@ -12,6 +12,7 @@ import (
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
+	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
@@ -203,6 +204,9 @@ func (c *turnController) startTurn(prompt string) {
 			c.mu.Lock()
 			c.current = a
 			c.mu.Unlock()
+		},
+		OnUsage: func(usage *transport.Usage, contextWindow int) {
+			state.UpdateUsage(c.store, usage, contextWindow)
 		},
 	}
 	ranch.Go(func() {
