@@ -184,6 +184,86 @@ func TestShouldIgnoreCancelSignalWhenSignalNamesAnotherTool(t *testing.T) {
 	}
 }
 
+// stuckTool ignores ctx, so only the detached tool goroutine lets the call
+// cancel while it blocks. started closes on entry so tests cancel after the
+// tool is actually running, never racing VM startup.
+type stuckTool struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *stuckTool) Definition() schematools.Tool {
+	return schematools.Tool{Name: "stuck", Returns: schemaruntime.String()}
+}
+
+func (s *stuckTool) Call(context.Context, json.RawMessage) (any, error) {
+	close(s.started)
+	<-s.release
+	return "late", nil
+}
+
+func TestShouldCancelCallWhenToolIgnoresContext(t *testing.T) {
+	stuck := &stuckTool{started: make(chan struct{}), release: make(chan struct{})}
+	options := DefaultOptions()
+	tool := NewCodemodeTool(&options, nil, stuck)
+	t.Cleanup(tool.Close)
+	t.Cleanup(func() { close(stuck.release) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, callErr := tool.Call(ctx, json.RawMessage("{\"code\":\"await stuck()\",\"status\":\"s\"}"))
+		done <- callErr
+	}()
+	select {
+	case <-stuck.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tool never started")
+	}
+	cancel()
+	select {
+	case callErr := <-done:
+		if !errors.Is(callErr, context.Canceled) {
+			t.Fatalf("Call() error = %v, want context.Canceled; a canceled select arm that reports nil fails here", callErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Call() did not return after cancel while the tool ignored its context; dropping the ctx.Done select arm fails here")
+	}
+}
+
+func TestShouldDropRuntimeWhenToolCallCanceled(t *testing.T) {
+	stuck := &stuckTool{started: make(chan struct{}), release: make(chan struct{})}
+	options := DefaultOptions()
+	tool := NewCodemodeTool(&options, nil, stuck)
+	t.Cleanup(tool.Close)
+	t.Cleanup(func() { close(stuck.release) })
+
+	if _, err := callCodemode(t, tool, context.Background(), "var kept = 1", 0); err != nil {
+		t.Fatalf("seed Call() error = %v", err)
+	}
+	first := tool.rt
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, callErr := tool.Call(ctx, json.RawMessage("{\"code\":\"await stuck()\",\"status\":\"s\"}"))
+		done <- callErr
+	}()
+	select {
+	case <-stuck.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tool never started")
+	}
+	cancel()
+	<-done
+	if tool.rt == first {
+		t.Fatal("tool.rt kept after cancel during a tool call, want it dropped")
+	}
+	got, err := callCodemode(t, tool, context.Background(), "typeof kept", 0)
+	if err != nil || got != "undefined" {
+		t.Fatalf("Call() after cancel = %q err=%v, want fresh VM without kept; keeping the canceled runtime fails here", got, err)
+	}
+}
+
 func TestShouldRunOptionMiddlewareWhenCodemodeCallsTool(t *testing.T) {
 	seen := make(chan string, 1)
 	middleware := NewToolMiddleware(ToolHooks{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func benchCall(b *testing.B, tool *CodemodeTool, raw []byte) {
@@ -92,6 +93,41 @@ func BenchmarkRuntimeEval(b *testing.B) {
 		if _, err := rt.Eval("bench.js", "1"); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// BenchmarkCodemodeFailingToolCall measures a Call whose bound tool returns
+// an error, covering the goroutine spawn, outcome channel, and rejectPromise.
+func BenchmarkCodemodeFailingToolCall(b *testing.B) {
+	options := DefaultOptions()
+	tool := NewCodemodeTool(&options, nil, failingTool{})
+	defer tool.Close()
+	raw, _ := json.Marshal(map[string]any{"code": "await failing()", "status": "s"})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := tool.Call(context.Background(), raw); err == nil {
+			b.Fatal("Call() error = nil, want tool error")
+		}
+	}
+}
+
+// BenchmarkCodemodeCanceledToolCall measures a Call that is canceled while a
+// bound tool blocks, covering the select cancel arm and the runtime drop.
+func BenchmarkCodemodeCanceledToolCall(b *testing.B) {
+	options := DefaultOptions()
+	blocking := &blockingTool{started: make(chan struct{})}
+	tool := NewCodemodeTool(&options, nil, blocking)
+	defer tool.Close()
+	raw, _ := json.Marshal(map[string]any{"code": "await blocking()", "status": "s"})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+		if _, err := tool.Call(ctx, raw); err == nil {
+			b.Fatal("Call() error = nil, want cancel")
+		}
+		cancel()
 	}
 }
 

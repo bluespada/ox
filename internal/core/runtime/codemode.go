@@ -317,21 +317,38 @@ func (r *Runtime) bindTools(
 				onStart(definition.Name)
 			}
 			ctx := callCtx()
-			var result any
-			runErr := middleware.Run(ctx, call, func(callCtx context.Context) error {
-				value, err := bound.Call(callCtx, arguments)
-				if err != nil {
-					return err
-				}
-				result = value
-				call.Result = result
-				return nil
-			})
-			if runErr != nil {
-				rejectPromise(this, runErr)
+			// Run the tool on its own goroutine so a blocked tool cannot hold
+			// the VM call open: when ctx ends the promise rejects and Eval
+			// unwinds while the tool finishes on its own.
+			type outcome struct {
+				result any
+				err    error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				var out outcome
+				out.err = middleware.Run(ctx, call, func(callCtx context.Context) error {
+					value, err := bound.Call(callCtx, arguments)
+					if err != nil {
+						return err
+					}
+					out.result = value
+					call.Result = value
+					return nil
+				})
+				done <- out
+			}()
+			var out outcome
+			select {
+			case out = <-done:
+			case <-ctx.Done():
+				out.err = ctx.Err()
+			}
+			if out.err != nil {
+				rejectPromise(this, out.err)
 				return
 			}
-			value, err := opcodeResult(this.Context(), result)
+			value, err := opcodeResult(this.Context(), out.result)
 			if err != nil {
 				rejectPromise(this, err)
 				return

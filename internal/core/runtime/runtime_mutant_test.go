@@ -87,3 +87,17 @@ func TestShouldReportTimeoutErrorWhenTimeoutMsFires(t *testing.T) {
 		t.Errorf("Call() error = %q, want it to name timeoutMs=10", err)
 	}
 }
+
+func TestShouldRejectPromiseWithToolErrorNameWhenToolFails(t *testing.T) {
+	options := DefaultOptions()
+	withFailing := NewCodemodeTool(&options, nil, failingTool{})
+	t.Cleanup(withFailing.Close)
+
+	_, err := callCodemode(t, withFailing, context.Background(), "await failing()", 0)
+	if err == nil {
+		t.Fatal("Call() error = nil, want the tool error")
+	}
+	if !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Call() error = %q, want it to carry the tool error boom; dropping the rejectPromise path fails here", err)
+	}
+}
