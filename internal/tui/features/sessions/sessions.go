@@ -94,20 +94,37 @@ func (c *Component) header(picker state.SessionPicker, colors uikit.Colors) ranc
 type columns struct {
 	title     int
 	workspace int
+	model     int
 	age       int
 	turns     int
 }
 
+// measureColumns sizes the fixed metadata columns across the visible rows in
+// one pass, so no per-row work repeats in row.
 func measureColumns(items []state.SessionItem) columns {
 	cols := columns{title: minTitleColumn}
 	for _, item := range items {
 		cols.title = max(cols.title, ranch.StringWidth(titleText(item)))
 		cols.workspace = max(cols.workspace, ranch.StringWidth(workspaceLabel(item.CWD)))
+		cols.model = max(cols.model, ranch.StringWidth(settingsLabel(item)))
 		cols.age = max(cols.age, ranch.StringWidth(item.Age))
 		cols.turns = max(cols.turns, ranch.StringWidth(turnsLabel(item.Turns)))
 	}
 	cols.title = min(cols.title, maxTitleColumn)
 	return cols
+}
+
+// settingsLabel is the session's saved model and effort, "provider/model ·
+// effort", dropping the effort when the session saved none. An empty result
+// hides the column for every row.
+func settingsLabel(item state.SessionItem) string {
+	if item.Model == "" {
+		return ""
+	}
+	if item.Effort == "" {
+		return item.Model
+	}
+	return item.Model + separator + item.Effort
 }
 
 func titleText(item state.SessionItem) string {
@@ -168,9 +185,14 @@ func row(item state.SessionItem, selected bool, cols columns, colors uikit.Color
 	if width > 0 && width <= 4 {
 		indent = 0
 	}
-	cluster := cols.workspace + len(separator) + cols.age + len(separator) + cols.turns
+	modelWidth := 0
+	if cols.model > 0 {
+		modelWidth = cols.model + len(separator)
+	}
+	cluster := cols.workspace + len(separator) + modelWidth + cols.age + len(separator) + cols.turns
 	available := width - 1 - indent - columnGap - cluster
 	showMeta := width <= 0 || available >= minTitleColumn
+	showModel := showMeta && cols.model > 0
 	titleWidth := width - indent
 	if showMeta {
 		titleWidth = min(cols.title, available)
@@ -195,9 +217,14 @@ func row(item state.SessionItem, selected bool, cols columns, colors uikit.Color
 	}
 	if showMeta {
 		age := strings.Repeat(" ", max(0, cols.age-ranch.StringWidth(item.Age))) + item.Age
+		meta := pad(workspaceLabel(item.CWD), cols.workspace) + separator
+		if showModel {
+			meta += pad(settingsLabel(item), cols.model) + separator
+		}
+		meta += age + separator + turnsLabel(item.Turns)
 		spans = append(spans,
 			ranch.Span{Text: strings.Repeat(" ", columnGap), Style: titleStyle},
-			ranch.Span{Text: pad(workspaceLabel(item.CWD), cols.workspace) + separator + age + separator + turnsLabel(item.Turns), Style: titleStyle},
+			ranch.Span{Text: meta, Style: titleStyle},
 		)
 	}
 	return ranch.Spans{Lines: [][]ranch.Span{spans}}

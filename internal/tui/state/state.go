@@ -112,6 +112,10 @@ type SessionItem struct {
 	Age       string
 	Entries   int
 	Turns     int
+	// Model and Effort are the session's saved choices, empty when it
+	// followed the configured defaults.
+	Model  string
+	Effort string
 }
 
 // SessionPicker is the /resume list drawn over the transcript. Items holds
