@@ -12,6 +12,8 @@ const (
 // carries the reason and the tokens before; Result carries the summary and
 // both token counts; Err carries Error; End closes the cycle.
 type CompactionPayload struct {
+	// Agent is the ID of the agent that ran the compaction.
+	Agent string `json:"agent,omitempty"`
 	// Cycle identifies one compaction; Seq orders its events within it. The
 	// bus runs a handler goroutine per event name, so a listener subscribed to
 	// several names reassembles order from Cycle and Seq.

@@ -32,6 +32,7 @@ type Step struct {
 
 // Agent runs provider streams and tool calls for one conversation.
 type Agent struct {
+	id             ID
 	tools          []Tool
 	onStep         func(Step) error
 	maxOutputChars int
@@ -45,12 +46,13 @@ type Agent struct {
 }
 
 // New builds an Agent with the given options.
-func New(opts Options) *Agent {
+func New(id ID, opts Options) *Agent {
 	maxOutputChars := opts.MaxOutputChars
 	if maxOutputChars == 0 {
 		maxOutputChars = runtime.DefaultMaxOutputChars
 	}
 	return &Agent{
+		id:             id,
 		tools:          append([]Tool(nil), opts.Tools...),
 		onStep:         opts.OnStep,
 		maxOutputChars: maxOutputChars,
@@ -59,6 +61,9 @@ func New(opts Options) *Agent {
 		onDelivered:    opts.OnDelivered,
 	}
 }
+
+// ID returns the agent's ID.
+func (a *Agent) ID() ID { return a.id }
 
 // Cancel stops the running turn: the current stream and any later request
 // end, and Run returns ErrCanceled.

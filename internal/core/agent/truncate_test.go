@@ -19,7 +19,7 @@ func TestShouldTruncateToolMessageWhenSendingToProvider(t *testing.T) {
 		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
 	}}
 	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New(Options{Tools: []Tool{tool}, MaxOutputChars: 10})
+	a := New("", Options{Tools: []Tool{tool}, MaxOutputChars: 10})
 
 	steps, err := a.Run(context.Background(), script.stream, base, nil)
 	if err != nil {
@@ -52,7 +52,7 @@ func TestShouldKeepTranscriptFullWhenToolResultTruncated(t *testing.T) {
 		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
 	}}
 	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New(Options{Tools: []Tool{tool}, MaxOutputChars: 10})
+	a := New("", Options{Tools: []Tool{tool}, MaxOutputChars: 10})
 
 	steps, err := a.Run(context.Background(), script.stream, base, nil)
 	if err != nil {
@@ -73,7 +73,7 @@ func TestShouldTruncateEveryToolMessageWhenSendingToProvider(t *testing.T) {
 		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
 	}}
 	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New(Options{Tools: []Tool{tool}, MaxOutputChars: 10})
+	a := New("", Options{Tools: []Tool{tool}, MaxOutputChars: 10})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -97,7 +97,7 @@ func TestShouldLeaveToolOutputUnchangedWhenMaxOutputCharsNegative(t *testing.T) 
 		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
 	}}
 	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New(Options{Tools: []Tool{tool}, MaxOutputChars: -1})
+	a := New("", Options{Tools: []Tool{tool}, MaxOutputChars: -1})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)

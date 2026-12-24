@@ -17,7 +17,7 @@ func TestShouldStopAfterResponseWhenToolUseHasNoToolCalls(t *testing.T) {
 	}}}
 	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
 
-	steps, err := New(Options{Tools: []Tool{&fakeTool{definition: transport.Tool{Name: "codemode"}}}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", Options{Tools: []Tool{&fakeTool{definition: transport.Tool{Name: "codemode"}}}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -40,7 +40,7 @@ func TestShouldRunConsecutiveToolRoundsWhenModelCallsToolsTwice(t *testing.T) {
 	}}
 	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
 
-	steps, err := New(Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -81,7 +81,7 @@ func TestShouldReturnCallbackErrorBeforeRunningToolWhenStartEventFails(t *testin
 	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
 	stopErr := errors.New("stop")
 
-	steps, err := New(Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, func(ev transport.Event) error {
+	steps, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, func(ev transport.Event) error {
 		if ev.Type == events.EventToolCallStart {
 			return stopErr
 		}

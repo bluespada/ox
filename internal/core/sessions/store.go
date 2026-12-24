@@ -79,6 +79,7 @@ type Store struct {
 	parent    string
 	model     string
 	effort    string
+	agentID   string
 
 	storage *JSONLStorage
 	session *Session
@@ -250,6 +251,10 @@ func (s *Store) applyMeta(meta JSONObject) {
 	if value, ok := meta["effort"].(string); ok {
 		s.effort = value
 	}
+	if value, ok := meta["agentID"].(string); ok {
+		s.agentID = value
+	}
+
 	if value, ok := meta["conversationId"]; ok {
 		switch typed := value.(type) {
 		case json.Number:

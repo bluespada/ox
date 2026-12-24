@@ -7,6 +7,8 @@ import "encoding/json"
 // separate handler goroutine per name, so a listener subscribed to several
 // names reassembles order from Seq.
 type TurnEvent struct {
+	// Agent is the ID of the agent that produced the event.
+	Agent     string          `json:"agent,omitempty"`
 	Seq       uint64          `json:"seq"`
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
