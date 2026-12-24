@@ -2,7 +2,7 @@ package agent
 
 import (
 	"errors"
-	"sync"
+	"sync/atomic"
 )
 
 // ErrEmptyMessage reports an empty queued message.
@@ -24,42 +24,54 @@ const (
 	QueueAll QueueMode = "all"
 )
 
+// queueData is an immutable snapshot of the queue contents. Every mutation
+// swaps in a fresh snapshot with a CAS, so producers take no lock.
+type queueData struct {
+	mode  QueueMode
+	items []string
+	bytes int
+}
+
 // Queue is a bounded FIFO of user messages shared by the app and the agent
-// loop. It is safe for concurrent use.
+// loop. It is safe for concurrent use and takes no locks.
 type Queue struct {
-	mu           sync.Mutex
-	mode         QueueMode
-	items        []string
-	drained      []string
-	bytes        int
 	maxItems     int
 	maxItemBytes int
 	maxBytes     int
+	data         atomic.Pointer[queueData]
 }
 
 // NewQueue returns a queue with the given mode and limits. Zero limits mean
 // unbounded; an empty or unknown mode means QueueOneAtATime.
 func NewQueue(mode QueueMode, maxItems, maxItemBytes, maxBytes int) *Queue {
-	if mode != QueueAll {
-		mode = QueueOneAtATime
+	q := &Queue{maxItems: maxItems, maxItemBytes: maxItemBytes, maxBytes: maxBytes}
+	q.data.Store(&queueData{mode: normalizeMode(mode)})
+	return q
+}
+
+func normalizeMode(mode QueueMode) QueueMode {
+	if mode == QueueAll {
+		return QueueAll
 	}
-	return &Queue{
-		mode:         mode,
-		maxItems:     maxItems,
-		maxItemBytes: maxItemBytes,
-		maxBytes:     maxBytes,
+	return QueueOneAtATime
+}
+
+func (q *Queue) load() *queueData {
+	if d := q.data.Load(); d != nil {
+		return d
 	}
+	return &queueData{mode: QueueOneAtATime}
 }
 
 // SetMode replaces the drain mode.
 func (q *Queue) SetMode(mode QueueMode) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if mode == QueueAll {
-		q.mode = QueueAll
-		return
+	for {
+		d := q.load()
+		next := &queueData{mode: normalizeMode(mode), items: d.items, bytes: d.bytes}
+		if q.data.CompareAndSwap(d, next) {
+			return
+		}
 	}
-	q.mode = QueueOneAtATime
 }
 
 // Enqueue appends text to the queue. It rejects empty messages, messages over
@@ -68,98 +80,111 @@ func (q *Queue) Enqueue(text string) error {
 	if text == "" {
 		return ErrEmptyMessage
 	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	n := len(text)
-	if q.maxItemBytes > 0 && n > q.maxItemBytes {
-		return ErrMessageTooLarge
+	for {
+		d := q.load()
+		n := len(text)
+		if q.maxItemBytes > 0 && n > q.maxItemBytes {
+			return ErrMessageTooLarge
+		}
+		if q.maxItems > 0 && len(d.items) >= q.maxItems {
+			return ErrQueueFull
+		}
+		if q.maxBytes > 0 && d.bytes+n > q.maxBytes {
+			return ErrQueueFull
+		}
+		items := make([]string, len(d.items)+1)
+		copy(items, d.items)
+		items[len(d.items)] = text
+		next := &queueData{mode: d.mode, items: items, bytes: d.bytes + n}
+		if q.data.CompareAndSwap(d, next) {
+			return nil
+		}
 	}
-	if q.maxItems > 0 && len(q.items) >= q.maxItems {
-		return ErrQueueFull
+}
+
+// swap replaces the snapshot when it still holds the one read, reporting
+// whether the swap happened and the slice the caller took out of it.
+func (q *Queue) swap(compute func(d *queueData) (*queueData, bool)) bool {
+	for {
+		d := q.load()
+		next, ok := compute(d)
+		if !ok {
+			return false
+		}
+		if q.data.CompareAndSwap(d, next) {
+			return true
+		}
 	}
-	if q.maxBytes > 0 && q.bytes+n > q.maxBytes {
-		return ErrQueueFull
-	}
-	q.items = append(q.items, text)
-	q.bytes += n
-	return nil
 }
 
 // Drain removes and returns the messages due at this boundary according to
-// the drain mode. The returned slice is reused by the queue: it stays valid
-// until the next Drain, DequeueLast, or Clear.
+// the drain mode.
 func (q *Queue) Drain() []string {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.items) == 0 {
-		return nil
-	}
-	n := 1
-	if q.mode == QueueAll {
-		n = len(q.items)
-	}
-	q.drained = append(q.drained[:0], q.items[:n]...)
-	out := q.drained
-	for _, item := range out {
-		q.bytes -= len(item)
-	}
-	remaining := copy(q.items, q.items[n:])
-	clear(q.items[remaining:])
-	q.items = q.items[:remaining]
+	var out []string
+	q.swap(func(d *queueData) (*queueData, bool) {
+		if len(d.items) == 0 {
+			return nil, false
+		}
+		n := 1
+		if d.mode == QueueAll {
+			n = len(d.items)
+		}
+		out = append([]string(nil), d.items[:n]...)
+		rest := append([]string(nil), d.items[n:]...)
+		bytes := d.bytes
+		for _, item := range out {
+			bytes -= len(item)
+		}
+		return &queueData{mode: d.mode, items: rest, bytes: bytes}, true
+	})
 	return out
 }
 
 // Pop removes and returns the oldest queued message regardless of the drain
 // mode, for starting the next turn.
 func (q *Queue) Pop() (string, bool) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.items) == 0 {
-		return "", false
-	}
-	text := q.items[0]
-	remaining := copy(q.items, q.items[1:])
-	clear(q.items[remaining:])
-	q.items = q.items[:remaining]
-	q.bytes -= len(text)
-	return text, true
+	var text string
+	ok := q.swap(func(d *queueData) (*queueData, bool) {
+		if len(d.items) == 0 {
+			return nil, false
+		}
+		text = d.items[0]
+		rest := append([]string(nil), d.items[1:]...)
+		return &queueData{mode: d.mode, items: rest, bytes: d.bytes - len(text)}, true
+	})
+	return text, ok
 }
 
 // DequeueLast removes and returns the newest queued message.
 func (q *Queue) DequeueLast() (string, bool) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.items) == 0 {
-		return "", false
-	}
-	last := len(q.items) - 1
-	text := q.items[last]
-	q.items[last] = ""
-	q.items = q.items[:last]
-	q.bytes -= len(text)
-	return text, true
+	var text string
+	ok := q.swap(func(d *queueData) (*queueData, bool) {
+		if len(d.items) == 0 {
+			return nil, false
+		}
+		last := len(d.items) - 1
+		text = d.items[last]
+		rest := append([]string(nil), d.items[:last]...)
+		return &queueData{mode: d.mode, items: rest, bytes: d.bytes - len(text)}, true
+	})
+	return text, ok
 }
 
 // Clear removes every queued message and returns them oldest first.
 func (q *Queue) Clear() []string {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	out := q.items
-	q.items = nil
-	q.bytes = 0
+	var out []string
+	q.swap(func(d *queueData) (*queueData, bool) {
+		if len(d.items) == 0 {
+			return nil, false
+		}
+		out = append([]string(nil), d.items...)
+		return &queueData{mode: d.mode}, true
+	})
 	return out
 }
 
 // Len reports the number of queued messages.
-func (q *Queue) Len() int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return len(q.items)
-}
+func (q *Queue) Len() int { return len(q.load().items) }
 
 // Snapshot returns a copy of the queued messages, oldest first.
-func (q *Queue) Snapshot() []string {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return append([]string(nil), q.items...)
-}
+func (q *Queue) Snapshot() []string { return append([]string(nil), q.load().items...) }

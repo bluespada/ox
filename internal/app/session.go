@@ -65,6 +65,8 @@ func (c *turnController) Busy() bool { return c.control.Busy() }
 // drive the state machine with a fake turn instead of a provider.
 func (c *turnController) setTurn(turn func(context.Context, string, agent.Hooks) error) {
 	queue := c.control.Queue()
+	old := c.control
+	defer old.Close()
 	c.control = agent.NewController(agent.ControllerOptions{
 		Context: c.ctx,
 		Queue:   queue,

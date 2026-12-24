@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
+	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/core/runtime"
 	"github.com/bluespada/ox/internal/schema/events"
@@ -40,9 +40,8 @@ type Agent struct {
 	followUp       *Queue
 	onDelivered    func(mode, text string)
 
-	mu       sync.Mutex
-	turnStop context.CancelFunc
-	canceled bool
+	turnStop atomic.Pointer[context.CancelFunc]
+	canceled atomic.Bool
 }
 
 // New builds an Agent with the given options.
@@ -68,12 +67,9 @@ func (a *Agent) ID() ID { return a.id }
 // Cancel stops the running turn: the current stream and any later request
 // end, and Run returns ErrCanceled.
 func (a *Agent) Cancel() {
-	a.mu.Lock()
-	a.canceled = true
-	turnStop := a.turnStop
-	a.mu.Unlock()
-	if turnStop != nil {
-		turnStop()
+	a.canceled.Store(true)
+	if turnStop := a.turnStop.Load(); turnStop != nil {
+		(*turnStop)()
 	}
 }
 
@@ -99,14 +95,10 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 	pending := a.drainSteering()
 
 	turnCtx, turnStop := context.WithCancel(ctx)
-	a.mu.Lock()
-	a.turnStop = turnStop
-	a.canceled = false
-	a.mu.Unlock()
+	a.turnStop.Store(&turnStop)
+	a.canceled.Store(false)
 	defer func() {
-		a.mu.Lock()
-		a.turnStop = nil
-		a.mu.Unlock()
+		a.turnStop.Store(nil)
 		turnStop()
 	}()
 
@@ -196,11 +188,7 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 	}
 }
 
-func (a *Agent) wasCanceled() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.canceled
-}
+func (a *Agent) wasCanceled() bool { return a.canceled.Load() }
 
 func (a *Agent) turnError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {

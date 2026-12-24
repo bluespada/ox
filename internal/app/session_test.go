@@ -22,6 +22,10 @@ func newTestController() (controller *turnController, store *state.Store) {
 	return c, initial
 }
 
+// settle waits until the controller's actor applied every message sent
+// before it, so the test can observe effects that are applied asynchronously.
+func settle(c *turnController) { c.control.State(func(agent.State) {}) }
+
 func waitIdle(t *testing.T, c *turnController) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -76,6 +80,7 @@ func TestShouldQueueSteerWhenSubmitWhileBusy(t *testing.T) {
 	})
 	c.submit("first")
 	c.submit("second")
+	settle(c)
 	if got := store.Get().Queue; len(got) != 1 || got[0].Text != "second" || got[0].Mode != payload.ModeSteer {
 		t.Fatalf("queue = %+v, want [second steer]", got)
 	}
@@ -98,6 +103,7 @@ func TestShouldQueueFollowUpWhenSubmitWithFollowUpModeWhileBusy(t *testing.T) {
 	})
 	c.submit("first")
 	c.control.Enqueue("later", payload.ModeFollowUp)
+	settle(c)
 	if got := store.Get().Queue; len(got) != 1 || got[0].Mode != payload.ModeFollowUp {
 		t.Fatalf("queue = %+v, want [later followup]", got)
 	}
@@ -123,6 +129,7 @@ func TestShouldRecordNoteWhenQueueRejectsOversizeMessage(t *testing.T) {
 	c.submit("first")
 	<-started
 	c.submit("too long")
+	settle(c)
 	entries := store.Get().Entries
 	last := entries[len(entries)-1]
 	if last.Role != state.RoleSystem || last.Text != "message is too large to queue" {
@@ -307,6 +314,7 @@ func TestShouldNoteQueueFullWhenQueueRejectsAtLimit(t *testing.T) {
 	<-started
 	c.submit("one")
 	c.submit("two")
+	settle(c)
 	entries := store.Get().Entries
 	last := entries[len(entries)-1]
 	if last.Role != state.RoleSystem || last.Text != "queue is full" {

@@ -3,10 +3,11 @@ package agent
 import (
 	"context"
 	"errors"
-	"strings"
+	"runtime"
 	"sync"
+	"sync/atomic"
 
-	"github.com/bluespada/ox/internal/schema/events"
+	"github.com/bluespada/ox/internal/core/state"
 	"github.com/bluespada/ox/internal/schema/transport"
 )
 
@@ -14,40 +15,37 @@ import (
 // the app maps it to its bus payload and fills the agent ID.
 type EmitFunc func(name string, event any)
 
-// Controller owns one agent's active turn and the steering and follow-up
-// queues. It lives for the whole session, unlike the per-turn Agent it hands
-// to the turn function, so a queued message outlives one turn. It is safe for
-// concurrent use.
+// Controller owns one agent's turn state machine. All state lives in the
+// actor it runs, and every transition is a message applied on the owner
+// goroutine, so no state field is guarded by a mutex.
 type Controller struct {
 	ctx     context.Context
+	actor   *state.Actor[State, Message]
 	queue   *OrderedQueue
-	spawn   func(func())
-	turn    TurnFunc
+	turn    atomic.Pointer[TurnFunc]
 	emit    EmitFunc
 	observe Observer
 	seq     *Seq
-	// gate reports whether a turn may start; a false result leaves the
-	// prompt queued instead of starting it.
-	gate func() bool
+	gate    atomic.Pointer[func() bool]
 
-	mu      sync.Mutex
-	busy    bool
-	current *Agent
+	current atomic.Pointer[Agent]
+	runDone chan struct{}
+	close   sync.Once
+	closed  atomic.Bool
 }
 
-// ControllerOptions configures a Controller. Spawn runs a turn on its own
-// goroutine; nil uses go. Emit and Observe may be nil.
+// ControllerOptions configures a Controller. Emit and Observe may be nil.
 type ControllerOptions struct {
-	Context context.Context
-	Queue   *OrderedQueue
-	Spawn   func(func())
-	Turn    TurnFunc
-	Emit    EmitFunc
-	Observe Observer
-	Gate    func() bool
+	Context  context.Context
+	Capacity int
+	Queue    *OrderedQueue
+	Turn     TurnFunc
+	Emit     EmitFunc
+	Observe  Observer
+	Gate     func() bool
 }
 
-// NewController builds a controller with an empty queue.
+// NewController builds a controller and starts its owner loop on opts.Context.
 func NewController(opts ControllerOptions) *Controller {
 	ctx := opts.Context
 	if ctx == nil {
@@ -57,20 +55,36 @@ func NewController(opts ControllerOptions) *Controller {
 	if queue == nil {
 		queue = NewOrderedQueue(QueueOneAtATime, QueueOneAtATime, 0, 0, 0)
 	}
-	spawn := opts.Spawn
-	if spawn == nil {
-		spawn = func(fn func()) { go fn() }
-	}
-	return &Controller{
+	c := &Controller{
 		ctx:     ctx,
 		queue:   queue,
-		spawn:   spawn,
-		turn:    opts.Turn,
 		emit:    opts.Emit,
 		observe: opts.Observe,
 		seq:     &Seq{},
-		gate:    opts.Gate,
+		runDone: make(chan struct{}),
 	}
+	c.setTurn(opts.Turn)
+	c.setGate(opts.Gate)
+	initial := State{Queue: queue}
+	actor, err := NewActor(initial, opts.Capacity, func(s *State, m Message) {
+		c.exec(Apply(s, m))
+	})
+	if err != nil {
+		panic(err)
+	}
+	c.actor = actor
+	go func() {
+		defer close(c.runDone)
+		_ = actor.Run(ctx)
+	}()
+	return c
+}
+
+// Run is the owner loop; NewController starts it. Calling it again blocks
+// until the actor stops.
+func (c *Controller) Run(context.Context) error {
+	<-c.runDone
+	return nil
 }
 
 // Queue returns the ordered queue the controller drains.
@@ -81,123 +95,151 @@ func (c *Controller) Seq() *Seq { return c.seq }
 
 // Busy reports whether a turn is running.
 func (c *Controller) Busy() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.busy
+	busy := false
+	_ = read(c.actor, func(s *State) { busy = s.Status == StatusBusy })
+	return busy
+}
+
+// State runs fn with a copy of the live state for observation.
+func (c *Controller) State(fn func(State)) {
+	_ = read(c.actor, func(s *State) {
+		if fn != nil {
+			fn(*s)
+		}
+	})
+}
+
+// setTurn replaces the turn function; nil runs an empty turn.
+func (c *Controller) setTurn(turn TurnFunc) { c.turn.Store(&turn) }
+
+// setGate replaces the turn-start gate; nil always allows a turn.
+func (c *Controller) setGate(gate func() bool) {
+	if gate == nil {
+		gate = func() bool { return true }
+	}
+	c.gate.Store(&gate)
+}
+
+func (c *Controller) gateAllows() bool {
+	gate := c.gate.Load()
+	return gate == nil || (*gate)()
+}
+
+func (c *Controller) send(m Message) {
+	if c.closed.Load() {
+		return
+	}
+	for {
+		err := c.actor.Send(m)
+		if err == nil || errors.Is(err, state.ErrClosed) {
+			return
+		}
+		runtime.Gosched()
+	}
 }
 
 // Submit starts a turn when idle, or queues the message as steering when a
 // turn runs or cannot start.
 func (c *Controller) Submit(prompt string) {
-	c.emitEvent(events.EventInputSubmit, QueueEvent{Text: prompt, Mode: ModeSteer})
-	if c.Begin(prompt) {
-		return
-	}
-	c.Enqueue(prompt, ModeSteer)
-}
-
-// Begin starts a turn for prompt when the controller is idle and the gate
-// allows it.
-func (c *Controller) Begin(prompt string) bool {
-	c.mu.Lock()
-	if c.busy || (c.gate != nil && !c.gate()) {
-		c.mu.Unlock()
-		return false
-	}
-	c.busy = true
-	c.mu.Unlock()
-	c.notifySubmitted(prompt)
-	c.startTurn(prompt)
-	return true
+	c.send(SubmitMsg{Prompt: prompt, Allowed: c.gateAllows()})
 }
 
 // Enqueue appends prompt in mode, or records the rejection when the queue
 // refuses it.
 func (c *Controller) Enqueue(prompt, mode string) {
-	if err := c.queue.Enqueue(prompt, mode); err != nil {
-		reason := rejectionReason(err)
-		c.notifyNoted(reason)
-		c.emitEvent(events.EventQueueDropped, QueueEvent{Text: prompt, Mode: mode, Reason: reason})
-		return
-	}
-	c.notifyEnqueued(prompt, mode)
-	c.emitEvent(events.EventQueueEnqueued, QueueEvent{Text: prompt, Mode: mode})
+	c.send(EnqueueMsg{Text: prompt, Mode: mode})
 }
 
 // Flush restores every queued message, oldest first, and reports the joined
 // text to put back in the composer draft.
 func (c *Controller) Flush() (string, bool) {
-	items := c.queue.Flush()
-	if len(items) == 0 {
+	reply := make(chan flushedQueue, 1)
+	c.send(FlushMsg{Reply: reply})
+	select {
+	case got := <-reply:
+		return got.Text, got.OK
+	case <-c.runDone:
 		return "", false
 	}
-	texts := make([]string, 0, len(items))
-	for _, item := range items {
-		texts = append(texts, item.Text)
-	}
-	c.notifyQueueCleared()
-	c.emitEvent(events.EventQueueCleared, QueueEvent{})
-	return strings.Join(texts, "\n"), true
 }
 
 // Cancel stops the running turn and returns what is still queued to the
 // draft.
 func (c *Controller) Cancel() {
-	c.mu.Lock()
-	current := c.current
-	c.mu.Unlock()
-	if current != nil {
-		current.Cancel()
+	done := make(chan struct{})
+	c.send(CancelMsg{Done: done})
+	select {
+	case <-done:
+	case <-c.runDone:
 	}
-	c.DrainToDraft()
-}
-
-// DrainToDraft clears the queues and appends their messages to the draft, so
-// nothing queued is lost to a cancel or a failed turn.
-func (c *Controller) DrainToDraft() {
-	items := c.queue.Flush()
-	if len(items) == 0 {
-		return
-	}
-	texts := make([]string, 0, len(items))
-	for _, item := range items {
-		texts = append(texts, item.Text)
-	}
-	c.notifyDraftAppend(strings.Join(texts, "\n"))
-	c.notifyQueueCleared()
-	c.emitEvent(events.EventQueueCleared, QueueEvent{})
 }
 
 // Delivered records that the agent injected a queued message into the
 // conversation.
 func (c *Controller) Delivered(mode, text string) {
-	c.queue.Delivered(text)
-	c.notifyDelivered(text)
-	c.emitEvent(events.EventQueueDelivered, QueueEvent{Text: text, Mode: mode})
+	c.send(DeliveredMsg{Mode: mode, Text: text})
 }
 
 // FinishTurn releases the turn. A failed or canceled turn returns leftover
 // messages to the draft; leftovers after a clean turn start the next turn.
 func (c *Controller) FinishTurn(err error) {
-	if err != nil {
-		c.DrainToDraft()
-		c.mu.Lock()
-		c.current = nil
-		c.busy = false
-		c.mu.Unlock()
+	c.send(TurnEndMsg{Err: err})
+}
+
+// Close stops the owner loop after draining accepted messages.
+func (c *Controller) Close() {
+	c.close.Do(func() {
+		c.closed.Store(true)
+		c.actor.Close()
+		<-c.runDone
+	})
+}
+
+func (c *Controller) exec(actions []Action) {
+	for _, action := range actions {
+		switch a := action.(type) {
+		case StartTurn:
+			c.startTurn(a.Prompt)
+		case StopTurn:
+			if current := c.current.Load(); current != nil {
+				current.Cancel()
+			}
+		case Emit:
+			if c.emit != nil {
+				c.emit(a.Name, a.Event)
+			}
+		case Notify:
+			c.notify(a)
+		case DraftAppend:
+			if c.observe != nil {
+				c.observe.DraftAppend(a.Text)
+			}
+		case ObserveUsage:
+			if c.observe != nil {
+				c.observe.Usage(a.Usage, a.ContextWindow)
+			}
+		case CompleteCancel:
+			close(a.Done)
+		}
+	}
+}
+
+func (c *Controller) notify(n Notify) {
+	if c.observe == nil {
 		return
 	}
-	c.mu.Lock()
-	c.current = nil
-	next, ok := c.queue.PopNext()
-	c.busy = ok
-	c.mu.Unlock()
-	if !ok {
-		return
+	switch n.Kind {
+	case NotifySubmitted:
+		c.observe.Submitted(n.Text)
+	case NotifyEnqueued:
+		c.observe.Enqueued(n.Text, n.Mode)
+	case NotifyDelivered:
+		c.observe.Delivered(n.Text)
+	case NotifyNoted:
+		c.observe.Noted(n.Text)
+	case NotifyQueueCleared:
+		c.observe.QueueCleared()
 	}
-	c.notifyDelivered(next.Text)
-	c.emitEvent(events.EventQueueDelivered, QueueEvent{Text: next.Text, Mode: next.Mode})
-	c.startTurn(next.Text)
 }
 
 func (c *Controller) startTurn(prompt string) {
@@ -206,73 +248,19 @@ func (c *Controller) startTurn(prompt string) {
 		FollowUp:    c.queue.FollowUp(),
 		OnDelivered: c.Delivered,
 		Seq:         c.seq,
-		OnAgent: func(a *Agent) {
-			c.mu.Lock()
-			c.current = a
-			c.mu.Unlock()
+		OnAgent:     func(a *Agent) { c.current.Store(a) },
+		OnUsage: func(usage *transport.Usage, contextWindow int) {
+			c.send(UsageMsg{Usage: usage, ContextWindow: contextWindow})
 		},
-		OnUsage: c.notifyUsage,
 	}
-	c.spawn(func() {
-		c.FinishTurn(c.turn(c.ctx, prompt, hooks))
-	})
-}
-
-func (c *Controller) emitEvent(name string, event QueueEvent) {
-	if c.emit != nil {
-		c.emit(name, event)
-	}
-}
-
-func (c *Controller) notifySubmitted(prompt string) {
-	if c.observe != nil {
-		c.observe.Submitted(prompt)
-	}
-}
-
-func (c *Controller) notifyEnqueued(text, mode string) {
-	if c.observe != nil {
-		c.observe.Enqueued(text, mode)
-	}
-}
-
-func (c *Controller) notifyDelivered(text string) {
-	if c.observe != nil {
-		c.observe.Delivered(text)
-	}
-}
-
-func (c *Controller) notifyNoted(text string) {
-	if c.observe != nil {
-		c.observe.Noted(text)
-	}
-}
-
-func (c *Controller) notifyQueueCleared() {
-	if c.observe != nil {
-		c.observe.QueueCleared()
-	}
-}
-
-func (c *Controller) notifyDraftAppend(text string) {
-	if c.observe != nil {
-		c.observe.DraftAppend(text)
-	}
-}
-
-func (c *Controller) notifyUsage(usage *transport.Usage, contextWindow int) {
-	if c.observe != nil {
-		c.observe.Usage(usage, contextWindow)
-	}
-}
-
-func rejectionReason(err error) string {
-	switch {
-	case errors.Is(err, ErrMessageTooLarge):
-		return "message is too large to queue"
-	case errors.Is(err, ErrQueueFull):
-		return "queue is full"
-	default:
-		return "could not queue message"
-	}
+	turn := c.turn.Load()
+	ctx := c.ctx
+	go func() {
+		var err error
+		if turn != nil {
+			err = (*turn)(ctx, prompt, hooks)
+		}
+		c.current.Store(nil)
+		c.FinishTurn(err)
+	}()
 }

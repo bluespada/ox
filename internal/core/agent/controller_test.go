@@ -53,32 +53,60 @@ type recordedEvent struct {
 	ev   QueueEvent
 }
 
-func newTestController(t *testing.T) (*Controller, *recordingObserver, *[]recordedEvent) {
+type eventLog struct {
+	mu  sync.Mutex
+	evs []recordedEvent
+}
+
+func (l *eventLog) all() []recordedEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]recordedEvent(nil), l.evs...)
+}
+
+func (l *eventLog) emit(name string, event any) {
+	l.mu.Lock()
+	l.evs = append(l.evs, recordedEvent{name: name, ev: event.(QueueEvent)})
+	l.mu.Unlock()
+}
+
+func newTestController(t *testing.T) (*Controller, *recordingObserver, *eventLog) {
 	t.Helper()
 	obs := &recordingObserver{}
-	var mu sync.Mutex
-	var evs []recordedEvent
+	events := &eventLog{}
 	c := NewController(ControllerOptions{
 		Context: context.Background(),
 		Observe: obs,
-		Emit: func(name string, event any) {
-			mu.Lock()
-			evs = append(evs, recordedEvent{name: name, ev: event.(QueueEvent)})
-			mu.Unlock()
-		},
+		Emit:    events.emit,
 	})
-	return c, obs, &evs
+	t.Cleanup(c.Close)
+	return c, obs, events
+}
+
+func newLimitedController(t *testing.T, maxItems, maxItemBytes int) (*Controller, *recordingObserver, *eventLog) {
+	t.Helper()
+	obs := &recordingObserver{}
+	events := &eventLog{}
+	queue := NewOrderedQueue(QueueOneAtATime, QueueOneAtATime, maxItems, maxItemBytes, 0)
+	c := NewController(ControllerOptions{
+		Context: context.Background(),
+		Queue:   queue,
+		Observe: obs,
+		Emit:    events.emit,
+	})
+	t.Cleanup(c.Close)
+	return c, obs, events
 }
 
 func TestShouldStartTurnWhenSubmittedWhileIdle(t *testing.T) {
 	c, obs, _ := newTestController(t)
 	started := make(chan string, 1)
 	release := make(chan struct{})
-	c.turn = func(_ context.Context, prompt string, _ Hooks) error {
+	c.setTurn(func(_ context.Context, prompt string, _ Hooks) error {
 		started <- prompt
 		<-release
 		return nil
-	}
+	})
 
 	c.Submit("hello")
 
@@ -95,20 +123,27 @@ func TestShouldStartTurnWhenSubmittedWhileIdle(t *testing.T) {
 	waitIdle(t, c)
 }
 
+// settle waits until the actor applied every message sent before it, so a
+// test can observe effects queued by earlier calls.
+func settle(c *Controller) {
+	_ = read(c.actor, func(*State) {})
+}
+
 func TestShouldQueueSteerWhenSubmittedWhileBusy(t *testing.T) {
 	c, obs, evs := newTestController(t)
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var once sync.Once
-	c.turn = func(_ context.Context, _ string, _ Hooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ Hooks) error {
 		once.Do(func() { close(started) })
 		<-release
 		return nil
-	}
+	})
 	c.Submit("first")
 	<-started
 
 	c.Submit("second")
+	settle(c)
 
 	if got := c.Queue().Steering().Len(); got != 1 {
 		t.Fatalf("steering len = %d, want 1", got)
@@ -119,29 +154,28 @@ func TestShouldQueueSteerWhenSubmittedWhileBusy(t *testing.T) {
 	if got := obs.find("enqueued"); len(got) != 1 || got[0].text != "second" || got[0].mode != ModeSteer {
 		t.Fatalf("enqueued calls = %+v, want one for second/steer", got)
 	}
-	if len(*evs) < 1 || (*evs)[0].name != events.EventInputSubmit {
-		t.Fatalf("first event = %+v, want input_submit", *evs)
+	if all := evs.all(); len(all) < 1 || all[0].name != events.EventInputSubmit {
+		t.Fatalf("first event = %+v, want input_submit", all)
 	}
 	close(release)
 	waitIdle(t, c)
 }
 
 func TestShouldNoteReasonWhenQueueRejectsMessage(t *testing.T) {
-	c, obs, _ := newTestController(t)
+	c, obs, _ := newLimitedController(t, 1, 0)
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var once sync.Once
-	c.turn = func(_ context.Context, _ string, _ Hooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ Hooks) error {
 		once.Do(func() { close(started) })
 		<-release
 		return nil
-	}
+	})
 	c.Submit("first")
 	<-started
-	c.Queue().steering = NewQueue(QueueOneAtATime, 1, 0, 0)
-	c.Queue().followUp = NewQueue(QueueOneAtATime, 1, 0, 0)
 	c.Submit("one")
 	c.Submit("two")
+	settle(c)
 
 	noted := obs.find("noted")
 	if len(noted) != 1 || noted[0].text != "queue is full" {
@@ -155,11 +189,10 @@ func TestShouldNoteReasonWhenQueueRejectsMessage(t *testing.T) {
 }
 
 func TestShouldNoteReasonWhenQueueRejectsOversizeMessage(t *testing.T) {
-	c, obs, _ := newTestController(t)
-	c.Queue().steering = NewQueue(QueueOneAtATime, 4, 2, 0)
-	c.Queue().followUp = NewQueue(QueueOneAtATime, 4, 2, 0)
+	c, obs, _ := newLimitedController(t, 4, 2)
 
 	c.Enqueue("too long", ModeSteer)
+	settle(c)
 
 	noted := obs.find("noted")
 	if len(noted) != 1 || noted[0].text != "message is too large to queue" {
@@ -172,11 +205,11 @@ func TestShouldReturnQueuedMessagesToDraftWhenTurnFails(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var once sync.Once
-	c.turn = func(_ context.Context, _ string, _ Hooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ Hooks) error {
 		once.Do(func() { close(started) })
 		<-release
 		return errors.New("boom")
-	}
+	})
 	c.Submit("first")
 	<-started
 	c.Submit("left over")
@@ -193,13 +226,13 @@ func TestShouldStartNextTurnWhenFollowUpQueuedAfterCleanTurn(t *testing.T) {
 	c, obs, _ := newTestController(t)
 	prompts := make(chan string, 2)
 	release := make(chan struct{})
-	c.turn = func(_ context.Context, prompt string, _ Hooks) error {
+	c.setTurn(func(_ context.Context, prompt string, _ Hooks) error {
 		prompts <- prompt
 		if prompt == "first" {
 			<-release
 		}
 		return nil
-	}
+	})
 	c.Submit("first")
 	if got := <-prompts; got != "first" {
 		t.Fatalf("first prompt = %q, want first", got)
@@ -224,7 +257,7 @@ func TestShouldStartNextTurnWhenFollowUpQueuedAfterCleanTurn(t *testing.T) {
 func TestShouldCancelCurrentAgentWhenCancelCalled(t *testing.T) {
 	c, _, _ := newTestController(t)
 	started := make(chan struct{}, 1)
-	c.turn = func(ctx context.Context, _ string, hooks Hooks) error {
+	c.setTurn(func(ctx context.Context, _ string, hooks Hooks) error {
 		a := New("a", Options{})
 		hooks.OnAgent(a)
 		stream := func(sctx context.Context, _ *transport.Request) (transport.Stream, error) {
@@ -233,7 +266,7 @@ func TestShouldCancelCurrentAgentWhenCancelCalled(t *testing.T) {
 		}
 		_, err := a.Run(ctx, stream, &transport.Request{}, nil)
 		return err
-	}
+	})
 	c.Submit("first")
 	<-started
 
@@ -257,11 +290,11 @@ func TestShouldJoinQueuedMessagesOldestFirstWhenFlushed(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var once sync.Once
-	c.turn = func(_ context.Context, _ string, _ Hooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ Hooks) error {
 		once.Do(func() { close(started) })
 		<-release
 		return nil
-	}
+	})
 	c.Submit("first")
 	<-started
 	c.Submit("second")
@@ -269,9 +302,11 @@ func TestShouldJoinQueuedMessagesOldestFirstWhenFlushed(t *testing.T) {
 
 	text, ok := c.Flush()
 
-	if !ok || text != "second\nthird" {
-		t.Fatalf("Flush() = %q/%v, want second\nthird/true", text, ok)
+	if !ok || text != `second
+third` {
+		t.Fatalf("Flush() = %q/%v, want second\\nthird/true", text, ok)
 	}
+	settle(c)
 	if got := c.Queue().Len(); got != 0 {
 		t.Fatalf("queue len after Flush = %d, want 0", got)
 	}
@@ -284,7 +319,7 @@ func TestShouldJoinQueuedMessagesOldestFirstWhenFlushed(t *testing.T) {
 
 func TestShouldSkipTurnStartWhenGateRefuses(t *testing.T) {
 	c, obs, _ := newTestController(t)
-	c.gate = func() bool { return false }
+	c.setGate(func() bool { return false })
 
 	c.Submit("hello")
 
@@ -301,11 +336,11 @@ func TestShouldKeepTurnBusyWhileMessagesArriveConcurrently(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var once sync.Once
-	c.turn = func(_ context.Context, _ string, _ Hooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ Hooks) error {
 		once.Do(func() { close(started) })
 		<-release
 		return nil
-	}
+	})
 	c.Submit("first")
 	<-started
 
@@ -322,6 +357,24 @@ func TestShouldKeepTurnBusyWhileMessagesArriveConcurrently(t *testing.T) {
 	wg.Wait()
 	close(release)
 	waitIdle(t, c)
+}
+
+func TestShouldStopOwnerGoroutineWhenClosed(t *testing.T) {
+	c := NewController(ControllerOptions{Context: context.Background()})
+	done := make(chan struct{})
+	go func() {
+		_ = c.Run(context.Background())
+		close(done)
+	}()
+	c.Close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("owner loop never exited after Close")
+	}
+	if c.Busy() {
+		t.Fatal("Busy() after Close = true, want the state frozen idle")
+	}
 }
 
 // cancelableStream blocks in Next until its context ends.

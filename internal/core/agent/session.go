@@ -3,7 +3,7 @@ package agent
 import (
 	"errors"
 	"strings"
-	"sync"
+	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/core/sessions"
 )
@@ -35,14 +35,18 @@ type SessionConfig struct {
 	NoSession bool
 }
 
+// sessionSlot is the active store plus the ownership flag that says whether
+// the manager opened it.
+type sessionSlot struct {
+	store *sessions.Store
+}
+
 // SessionManager owns which sessions.Store is active for one agent: creation
 // on first use, close, new, resume, and lookup by exact, prefix, or unique
-// substring query. It is safe for concurrent use.
+// substring query. It is safe for concurrent use and takes no locks.
 type SessionManager struct {
-	cfg SessionConfig
-
-	mu    sync.Mutex
-	store *sessions.Store
+	cfg  SessionConfig
+	slot atomic.Pointer[sessionSlot]
 }
 
 // NewSessionManager builds a manager with no active store.
@@ -63,10 +67,8 @@ func (m *SessionManager) root() (string, error) {
 //
 //nolint:nilnil // a nil store with no error is the disabled-session result.
 func (m *SessionManager) Ensure() (*sessions.Store, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.store != nil {
-		return m.store, nil
+	if slot := m.slot.Load(); slot != nil {
+		return slot.store, nil
 	}
 	if m.cfg.NoSession {
 		return nil, nil
@@ -79,7 +81,10 @@ func (m *SessionManager) Ensure() (*sessions.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	m.store = store
+	if !m.slot.CompareAndSwap(nil, &sessionSlot{store: store}) {
+		_ = store.Close()
+		return m.slot.Load().store, nil
+	}
 	return store, nil
 }
 
@@ -87,30 +92,25 @@ func (m *SessionManager) Ensure() (*sessions.Store, error) {
 // one. A caller that opened the store itself, such as a daemon restoring a
 // session, hands ownership to the manager this way.
 func (m *SessionManager) Adopt(store *sessions.Store) {
-	m.mu.Lock()
-	previous := m.store
-	m.store = store
-	m.mu.Unlock()
-	if previous != nil && previous != store {
-		_ = previous.Close()
+	previous := m.slot.Swap(&sessionSlot{store: store})
+	if previous != nil && previous.store != store {
+		_ = previous.store.Close()
 	}
 }
 
 // Active returns the current store without creating one.
 func (m *SessionManager) Active() *sessions.Store {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.store
+	if slot := m.slot.Load(); slot != nil {
+		return slot.store
+	}
+	return nil
 }
 
 // Close closes and clears the active store.
 func (m *SessionManager) Close() {
-	m.mu.Lock()
-	store := m.store
-	m.store = nil
-	m.mu.Unlock()
-	if store != nil {
-		_ = store.Close()
+	previous := m.slot.Swap(nil)
+	if previous != nil && previous.store != nil {
+		_ = previous.store.Close()
 	}
 }
 
@@ -127,13 +127,7 @@ func (m *SessionManager) Resume(id string) error {
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	previous := m.store
-	m.store = store
-	m.mu.Unlock()
-	if previous != nil {
-		_ = previous.Close()
-	}
+	m.Adopt(store)
 	return nil
 }
 

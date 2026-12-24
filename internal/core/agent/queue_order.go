@@ -1,6 +1,9 @@
 package agent
 
-import "sync"
+import (
+	"slices"
+	"sync/atomic"
+)
 
 // Queue modes a queued message can carry.
 const (
@@ -14,14 +17,15 @@ type OrderedItem struct {
 	Text string
 }
 
+type orderData []OrderedItem
+
 // OrderedQueue keeps the steering and follow-up queues in one global
 // enqueue order, so delivery and flush match the order the user sent them.
-// It is safe for concurrent use.
+// It is safe for concurrent use and takes no locks.
 type OrderedQueue struct {
-	mu       sync.Mutex
 	steering *Queue
 	followUp *Queue
-	order    []OrderedItem
+	order    atomic.Pointer[orderData]
 }
 
 // NewOrderedQueue builds the ordered queue over two queues with the given
@@ -46,6 +50,18 @@ func (q *OrderedQueue) queueFor(mode string) *Queue {
 	return q.steering
 }
 
+func (q *OrderedQueue) load() []OrderedItem {
+	if p := q.order.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (q *OrderedQueue) store(items []OrderedItem) {
+	next := orderData(items)
+	q.order.Store(&next)
+}
+
 // Enqueue appends text in mode. A rejected message is not recorded in the
 // order and returns the queue's error.
 func (q *OrderedQueue) Enqueue(text, mode string) error {
@@ -55,34 +71,64 @@ func (q *OrderedQueue) Enqueue(text, mode string) error {
 	if err := q.queueFor(mode).Enqueue(text); err != nil {
 		return err
 	}
-	q.mu.Lock()
-	q.order = append(q.order, OrderedItem{Mode: mode, Text: text})
-	q.mu.Unlock()
-	return nil
+	for {
+		cur := q.order.Load()
+		items := append([]OrderedItem(nil), q.load()...)
+		items = append(items, OrderedItem{Mode: mode, Text: text})
+		next := orderData(items)
+		if q.order.CompareAndSwap(cur, &next) {
+			return nil
+		}
+	}
 }
 
 // PopNext removes the oldest queued message in enqueue order and returns it.
+// An ordered entry whose message already left its queue, as after a drain
+// that was not yet reported through Delivered, is skipped.
 func (q *OrderedQueue) PopNext() (OrderedItem, bool) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	for i, item := range q.order {
-		if _, ok := q.queueFor(item.Mode).Pop(); !ok {
-			continue
+	for {
+		cur := q.order.Load()
+		items := q.load()
+		idx := -1
+		for i, item := range items {
+			if slices.Contains(q.queueFor(item.Mode).Snapshot(), item.Text) {
+				idx = i
+				break
+			}
 		}
-		q.order = append(q.order[:i], q.order[i+1:]...)
-		return item, true
+		if idx < 0 {
+			return OrderedItem{}, false
+		}
+		item := items[idx]
+		rest := append(append([]OrderedItem(nil), items[:idx]...), items[idx+1:]...)
+		next := orderData(rest)
+		if q.order.CompareAndSwap(cur, &next) {
+			_, _ = q.queueFor(item.Mode).Pop()
+			return item, true
+		}
 	}
-	return OrderedItem{}, false
 }
 
 // Delivered forgets the oldest ordered entry matching text, recorded when the
 // agent injected the queued message into the conversation.
 func (q *OrderedQueue) Delivered(text string) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	for i, item := range q.order {
-		if item.Text == text {
-			q.order = append(q.order[:i], q.order[i+1:]...)
+	for {
+		cur := q.order.Load()
+		items := q.load()
+		found := false
+		for i, item := range items {
+			if item.Text != text {
+				continue
+			}
+			rest := append(append([]OrderedItem(nil), items[:i]...), items[i+1:]...)
+			next := orderData(rest)
+			if q.order.CompareAndSwap(cur, &next) {
+				return
+			}
+			found = true
+			break
+		}
+		if !found {
 			return
 		}
 	}
@@ -91,18 +137,12 @@ func (q *OrderedQueue) Delivered(text string) {
 // Flush clears the order and both queues and returns the messages oldest
 // first.
 func (q *OrderedQueue) Flush() []OrderedItem {
-	q.mu.Lock()
-	items := q.order
-	q.order = nil
-	q.mu.Unlock()
+	items := append([]OrderedItem(nil), q.load()...)
+	q.store(nil)
 	q.steering.Clear()
 	q.followUp.Clear()
 	return items
 }
 
 // Len reports how many messages are queued in enqueue order.
-func (q *OrderedQueue) Len() int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return len(q.order)
-}
+func (q *OrderedQueue) Len() int { return len(q.load()) }

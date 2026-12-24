@@ -1,6 +1,6 @@
 package agent
 
-import "sync"
+import "sync/atomic"
 
 // Selection is the model and effort a turn runs with: the runtime override,
 // then the flag, then the settings default.
@@ -21,40 +21,38 @@ func ResolveSelection(override, flag, defaults Selection) Selection {
 
 // SelectionStore holds the runtime overrides chosen for the active session:
 // the /model and /effort choices, empty when the session follows the flag
-// or the configured default. It is safe for concurrent use.
+// or the configured default. It is safe for concurrent use and takes no locks.
 type SelectionStore struct {
-	mu       sync.RWMutex
-	override Selection
+	state atomic.Pointer[Selection]
 }
 
 // Override returns the current override.
 func (s *SelectionStore) Override() Selection {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.override
+	if p := s.state.Load(); p != nil {
+		return *p
+	}
+	return Selection{}
 }
+
+func (s *SelectionStore) store(next Selection) { s.state.Store(&next) }
 
 // SetModel records the /model choice.
 func (s *SelectionStore) SetModel(ref string) {
-	s.mu.Lock()
-	s.override.Model = ref
-	s.mu.Unlock()
+	next := s.Override()
+	next.Model = ref
+	s.store(next)
 }
 
 // SetEffort records the /effort choice.
 func (s *SelectionStore) SetEffort(level string) {
-	s.mu.Lock()
-	s.override.Effort = level
-	s.mu.Unlock()
+	next := s.Override()
+	next.Effort = level
+	s.store(next)
 }
 
 // Clear drops both choices, so the next session follows the flags and
 // settings again.
-func (s *SelectionStore) Clear() {
-	s.mu.Lock()
-	s.override = Selection{}
-	s.mu.Unlock()
-}
+func (s *SelectionStore) Clear() { s.state.Store(nil) }
 
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
