@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/bus"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
@@ -32,11 +33,11 @@ func TestShouldEmitQueueEventsOnBusWhenQueuedAndDelivered(t *testing.T) {
 	store := state.New(state.State{})
 	c := newTurnController(context.Background(), &App{bus: eventBus}, store)
 	release := make(chan struct{})
-	c.run = func(_ context.Context, _ string, _ turnOutput, hooks turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, hooks agent.Hooks) error {
 		<-release
 		hooks.OnDelivered(payload.ModeSteer, "second")
 		return nil
-	}
+	})
 	c.submit("first")
 	if got := <-submits; got.Text != "first" || got.Mode != payload.ModeSteer {
 		t.Fatalf("input_submit = %+v, want first/steer", got)

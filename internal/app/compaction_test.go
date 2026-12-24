@@ -228,7 +228,7 @@ func TestShouldSkipCompactionDueAtThresholdAfterOneFailedAtSameSize(t *testing.T
 		t.Fatalf("ensureStore() error = %v", err)
 	}
 	seedLongMessages(t, a, 1)
-	a.compactFailedAt.Store(int64(store.ContextTokens()))
+	a.compactorGuard().SetFailedAt(store.ContextTokens())
 	if a.compactionDue(store) {
 		t.Fatal("compactionDue() = true after a failed compaction at the same context size, want false")
 	}

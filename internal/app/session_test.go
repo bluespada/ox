@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 )
 
 // newTestController builds a controller over an App with no bus. Each test
-// replaces c.run with its own fake turn.
+// replaces the turn with c.setTurn and its own fake.
 func newTestController() (controller *turnController, store *state.Store) {
 	initial := state.New(state.State{})
 	c := newTurnController(context.Background(), &App{}, initial)
@@ -25,27 +26,12 @@ func waitIdle(t *testing.T, c *turnController) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		c.mu.Lock()
-		busy := c.busy
-		c.mu.Unlock()
-		if !busy {
+		if !c.Busy() {
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("controller never became idle")
-}
-
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("condition never became true")
 }
 
 // cancelableStream blocks in Next until its context ends.
@@ -62,11 +48,11 @@ func TestShouldStartTurnWhenSubmitWhileIdle(t *testing.T) {
 	started := make(chan string, 1)
 	release := make(chan struct{})
 	c, store := newTestController()
-	c.run = func(_ context.Context, prompt string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, prompt string, _ agent.Hooks) error {
 		started <- prompt
 		<-release
 		return nil
-	}
+	})
 	c.submit("hello")
 	if got := <-started; got != "hello" {
 		t.Fatalf("started = %q, want hello", got)
@@ -84,19 +70,19 @@ func TestShouldStartTurnWhenSubmitWhileIdle(t *testing.T) {
 func TestShouldQueueSteerWhenSubmitWhileBusy(t *testing.T) {
 	release := make(chan struct{})
 	c, store := newTestController()
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
 		<-release
 		return nil
-	}
+	})
 	c.submit("first")
 	c.submit("second")
 	if got := store.Get().Queue; len(got) != 1 || got[0].Text != "second" || got[0].Mode != payload.ModeSteer {
 		t.Fatalf("queue = %+v, want [second steer]", got)
 	}
-	if got := c.steering.Len(); got != 1 {
+	if got := c.control.Queue().Steering().Len(); got != 1 {
 		t.Fatalf("steering queue len = %d, want 1", got)
 	}
-	if got := c.followUp.Len(); got != 0 {
+	if got := c.control.Queue().FollowUp().Len(); got != 0 {
 		t.Fatalf("follow-up queue len = %d, want 0", got)
 	}
 	close(release)
@@ -106,16 +92,16 @@ func TestShouldQueueSteerWhenSubmitWhileBusy(t *testing.T) {
 func TestShouldQueueFollowUpWhenSubmitWithFollowUpModeWhileBusy(t *testing.T) {
 	release := make(chan struct{})
 	c, store := newTestController()
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
 		<-release
 		return nil
-	}
+	})
 	c.submit("first")
-	c.enqueue("later", payload.ModeFollowUp)
+	c.control.Enqueue("later", payload.ModeFollowUp)
 	if got := store.Get().Queue; len(got) != 1 || got[0].Mode != payload.ModeFollowUp {
 		t.Fatalf("queue = %+v, want [later followup]", got)
 	}
-	if got := c.followUp.Len(); got != 1 {
+	if got := c.control.Queue().FollowUp().Len(); got != 1 {
 		t.Fatalf("follow-up queue len = %d, want 1", got)
 	}
 	close(release)
@@ -124,14 +110,18 @@ func TestShouldQueueFollowUpWhenSubmitWithFollowUpModeWhileBusy(t *testing.T) {
 
 func TestShouldRecordNoteWhenQueueRejectsOversizeMessage(t *testing.T) {
 	release := make(chan struct{})
-	c, store := newTestController()
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	started := make(chan struct{})
+	a := &App{snapshot: &config.Snapshot{Settings: &config.Settings{Queue: &config.Queue{MaxItems: 4, MaxItemBytes: 3}}}}
+	store := state.New(state.State{})
+	c := newTurnController(context.Background(), a, store)
+	var once sync.Once
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
+		once.Do(func() { close(started) })
 		<-release
 		return nil
-	}
+	})
 	c.submit("first")
-	c.steering = agent.NewQueue(agent.QueueOneAtATime, 4, 3, 0)
-	c.followUp = agent.NewQueue(agent.QueueOneAtATime, 4, 3, 0)
+	<-started
 	c.submit("too long")
 	entries := store.Get().Entries
 	last := entries[len(entries)-1]
@@ -148,8 +138,8 @@ func TestShouldRecordNoteWhenQueueRejectsOversizeMessage(t *testing.T) {
 func TestShouldCancelRunningTurnWhenCancel(t *testing.T) {
 	c, _ := newTestController()
 	started := make(chan struct{}, 1)
-	c.run = func(ctx context.Context, _ string, _ turnOutput, hooks turnHooks) error {
-		a := agent.New(agent.Options{})
+	c.setTurn(func(ctx context.Context, _ string, hooks agent.Hooks) error {
+		a := agent.New("test", agent.Options{})
 		hooks.OnAgent(a)
 		stream := func(sctx context.Context, _ *transport.Request) (transport.Stream, error) {
 			started <- struct{}{}
@@ -157,7 +147,7 @@ func TestShouldCancelRunningTurnWhenCancel(t *testing.T) {
 		}
 		_, err := a.Run(ctx, stream, &transport.Request{}, nil)
 		return err
-	}
+	})
 	c.submit("first")
 	select {
 	case <-started:
@@ -171,22 +161,27 @@ func TestShouldCancelRunningTurnWhenCancel(t *testing.T) {
 func TestShouldReturnQueuedItemsToDraftWhenCancel(t *testing.T) {
 	c, store := newTestController()
 	release := make(chan struct{})
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	started := make(chan struct{})
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
+		close(started)
 		<-release
 		return nil
-	}
+	})
 	c.submit("first")
+	<-started
 	c.submit("second")
-	c.enqueue("third", payload.ModeFollowUp)
+	c.control.Enqueue("third", payload.ModeFollowUp)
+
 	c.cancel()
+
 	if got := store.Get().Draft; got != "second\nthird" {
 		t.Fatalf("draft = %q, want second\nthird", got)
 	}
 	if got := store.Get().Queue; len(got) != 0 {
 		t.Fatalf("queue = %+v, want empty after cancel", got)
 	}
-	if c.steering.Len() != 0 || c.followUp.Len() != 0 {
-		t.Fatalf("backing queues = %d/%d, want 0/0", c.steering.Len(), c.followUp.Len())
+	if c.control.Queue().Steering().Len() != 0 || c.control.Queue().FollowUp().Len() != 0 {
+		t.Fatalf("backing queues = %d/%d, want 0/0", c.control.Queue().Steering().Len(), c.control.Queue().FollowUp().Len())
 	}
 	close(release)
 	waitIdle(t, c)
@@ -196,18 +191,18 @@ func TestShouldStartNextTurnWhenFollowUpQueuedAtTurnEnd(t *testing.T) {
 	prompts := make(chan string, 2)
 	release := make(chan struct{})
 	c, _ := newTestController()
-	c.run = func(_ context.Context, prompt string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, prompt string, _ agent.Hooks) error {
 		prompts <- prompt
 		if prompt == "first" {
 			<-release
 		}
 		return nil
-	}
+	})
 	c.submit("first")
 	if got := <-prompts; got != "first" {
 		t.Fatalf("first prompt = %q, want first", got)
 	}
-	c.enqueue("next", payload.ModeFollowUp)
+	c.control.Enqueue("next", payload.ModeFollowUp)
 	close(release)
 	select {
 	case got := <-prompts:
@@ -222,19 +217,18 @@ func TestShouldStartNextTurnWhenFollowUpQueuedAtTurnEnd(t *testing.T) {
 
 func TestShouldReturnLeftoversToDraftWhenTurnFails(t *testing.T) {
 	release := make(chan struct{})
+	started := make(chan struct{})
 	c, store := newTestController()
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
+		close(started)
 		<-release
 		return errors.New("boom")
-	}
+	})
 	c.submit("first")
+	<-started
 	c.submit("left over")
 	close(release)
-	waitFor(t, func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return !c.busy && c.current == nil
-	})
+	waitIdle(t, c)
 	if got := store.Get().Draft; got != "left over" {
 		t.Fatalf("draft = %q, want left over", got)
 	}
@@ -242,13 +236,16 @@ func TestShouldReturnLeftoversToDraftWhenTurnFails(t *testing.T) {
 
 func TestShouldDeliverQueuedMessageIntoTranscriptWhenAgentDelivers(t *testing.T) {
 	release := make(chan struct{})
+	started := make(chan struct{})
 	c, store := newTestController()
-	c.run = func(_ context.Context, _ string, _ turnOutput, hooks turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, hooks agent.Hooks) error {
+		close(started)
 		<-release
 		hooks.OnDelivered("steer", "second")
 		return nil
-	}
+	})
 	c.submit("first")
+	<-started
 	c.submit("second")
 	close(release)
 	waitIdle(t, c)
@@ -277,33 +274,37 @@ func TestShouldUseConfiguredQueueModesAndLimitsWhenControllerBuilt(t *testing.T)
 		MaxBytes:     32,
 	}}}}
 	c := newTurnController(context.Background(), a, store)
-	if err := c.steering.Enqueue("a"); err != nil {
+	if err := c.control.Queue().Steering().Enqueue("a"); err != nil {
 		t.Fatalf("steering Enqueue error = %v", err)
 	}
-	if err := c.steering.Enqueue("b"); err != nil {
+	if err := c.control.Queue().Steering().Enqueue("b"); err != nil {
 		t.Fatalf("steering Enqueue error = %v", err)
 	}
-	if err := c.steering.Enqueue("c"); !errors.Is(err, agent.ErrQueueFull) {
+	if err := c.control.Queue().Steering().Enqueue("c"); !errors.Is(err, agent.ErrQueueFull) {
 		t.Fatalf("third steering Enqueue error = %v, want ErrQueueFull", err)
 	}
-	if got := c.steering.Drain(); len(got) != 2 {
+	if got := c.control.Queue().Steering().Drain(); len(got) != 2 {
 		t.Fatalf("steering Drain = %v, want both items under all mode", got)
 	}
-	if err := c.followUp.Enqueue("12345678901234567"); !errors.Is(err, agent.ErrMessageTooLarge) {
+	if err := c.control.Queue().FollowUp().Enqueue("12345678901234567"); !errors.Is(err, agent.ErrMessageTooLarge) {
 		t.Fatalf("oversize follow-up Enqueue error = %v, want ErrMessageTooLarge", err)
 	}
 }
 
 func TestShouldNoteQueueFullWhenQueueRejectsAtLimit(t *testing.T) {
 	release := make(chan struct{})
-	c, store := newTestController()
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	started := make(chan struct{})
+	a := &App{snapshot: &config.Snapshot{Settings: &config.Settings{Queue: &config.Queue{MaxItems: 1}}}}
+	store := state.New(state.State{})
+	c := newTurnController(context.Background(), a, store)
+	var once sync.Once
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
+		once.Do(func() { close(started) })
 		<-release
 		return nil
-	}
+	})
 	c.submit("first")
-	c.steering = agent.NewQueue(agent.QueueOneAtATime, 1, 0, 0)
-	c.followUp = agent.NewQueue(agent.QueueOneAtATime, 1, 0, 0)
+	<-started
 	c.submit("one")
 	c.submit("two")
 	entries := store.Get().Entries

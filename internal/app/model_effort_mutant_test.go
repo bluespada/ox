@@ -6,16 +6,17 @@ import (
 	"testing"
 
 	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
 func TestShouldRefuseModelSwitchWhenTurnBusy(t *testing.T) {
 	c, store := newModelController(t)
 	release := make(chan struct{})
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
 		<-release
 		return nil
-	}
+	})
 	c.submit("hello")
 
 	c.submit("/model test/m2")
@@ -49,10 +50,10 @@ func TestShouldRejectModelRefWithoutSlashWhenModelCommandRuns(t *testing.T) {
 func TestShouldRejectEffortWhenTurnBusy(t *testing.T) {
 	c, store := newModelController(t)
 	release := make(chan struct{})
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
 		<-release
 		return nil
-	}
+	})
 	c.submit("hello")
 
 	c.submit("/effort high")

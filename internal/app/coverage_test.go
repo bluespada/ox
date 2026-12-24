@@ -10,9 +10,18 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/tui"
 )
+
+// adoptSessionManager builds a session manager holding store as its active
+// session, for tests that open the store themselves.
+func adoptSessionManager(env *testEnv, store *sessions.Store) *agent.SessionManager {
+	m := agent.NewSessionManager(agent.SessionConfig{Root: env.sessionsRoot, CWD: env.cwd})
+	m.Adopt(store)
+	return m
+}
 
 type failingWriter struct {
 	err error
@@ -165,7 +174,7 @@ func TestShouldReturnStoreErrorWhenStagingUserFails(t *testing.T) {
 		httpClient: server.HTTPClient,
 		lookupEnv:  env.lookupEnv,
 		snapshot:   snapshot,
-		store:      store,
+		sessions:   adoptSessionManager(env, store),
 	}
 
 	err = a.runTurn(context.Background(), "hi")

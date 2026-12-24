@@ -3,41 +3,16 @@ package app
 import (
 	"context"
 	"errors"
-	"sync/atomic"
+	"time"
 
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/sessions"
-	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/schema/transport"
 )
-
-// compactionCycles numbers compactions across the process. Each cycle
-// numbers its own events from 1, so a screen that joins mid-run still sees
-// the cycle's start at sequence 1.
-var compactionCycles atomic.Uint64
-
-// compactionCycle collects the events of one compaction and publishes them
-// with a shared cycle number and per-cycle sequence numbers.
-type compactionCycle struct {
-	cycle uint64
-	seq   atomic.Uint64
-	app   *App
-}
-
-func (a *App) newCompactionCycle() *compactionCycle {
-	return &compactionCycle{cycle: compactionCycles.Add(1), app: a}
-}
-
-func (c *compactionCycle) emit(name string, body *payload.CompactionPayload) {
-	body.Cycle = c.cycle
-	body.Seq = c.seq.Add(1)
-	body.Type = name
-	c.app.publishCompaction(name, *body)
-}
 
 // compactionSummarizer drives a fresh, tool-less agent instance for one
 // summarization call, so the session store stays free of provider code.
@@ -56,7 +31,11 @@ func (s compactionSummarizer) Summarize(ctx context.Context, system, prompt stri
 		usage *transport.Usage
 		err   error
 	}
-	runner := agent.New(agent.Options{
+	id, err := agent.NewID(time.Now(), nil)
+	if err != nil {
+		return "", nil, err
+	}
+	runner := agent.New(id, agent.Options{
 		OnStep: func(step agent.Step) error {
 			if step.Message.Role != transport.RoleAssistant {
 				return nil
@@ -97,27 +76,65 @@ func (s compactionSummarizer) Summarize(ctx context.Context, system, prompt stri
 	return result.text, result.usage, nil
 }
 
-// compactionSummarizerFor builds the summarizer for the configured compaction
-// model and effort, falling back to the session's.
-func (a *App) compactionSummarizerFor() (compactionSummarizer, error) {
+// compactor returns the agent's compaction guard, building it on first use.
+func (a *App) compactorGuard() *agent.Compactor {
+	a.storeMu.Lock()
+	defer a.storeMu.Unlock()
+	if a.compactor == nil {
+		a.compactor = agent.NewCompactor(a.compactionConfig(), agent.CompactionHooks{
+			Active:     a.activeStore,
+			Summarizer: a.compactionSummarizer,
+			Window:     a.compactionWindow,
+			Emit:       a.emitCompaction,
+		})
+	}
+	return a.compactor
+}
+
+// compactionConfig returns the compaction settings, defaults when unset.
+func (a *App) compactionConfig() agent.CompactionConfig {
+	settings := config.DefaultCompaction()
+	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings != nil && snapshot.Settings.Compaction != nil {
+		settings = *snapshot.Settings.Compaction
+	}
+	return agent.CompactionConfig{
+		Enabled:          settings.EnabledValue(),
+		TriggerPercent:   settings.TriggerPercent,
+		KeepRecentTokens: settings.KeepRecentTokensValue(),
+		Model:            settings.Model,
+		Effort:           settings.Effort,
+	}
+}
+
+// compactionWindow returns the selected model's context window and output cap.
+func (a *App) compactionWindow() (maxContext, maxOutput int) {
 	selected, err := a.selectCurrentModel()
 	if err != nil {
-		return compactionSummarizer{}, err
+		return 0, 0
 	}
-	settings := a.compactionConfig()
-	if settings.Model != "" {
-		selected, err = selectModel(a.currentSnapshot(), settings.Model)
+	return selected.model.MaxContext, selected.model.MaxOutput
+}
+
+// compactionSummarizer builds the summarizer for the configured compaction
+// model and effort, falling back to the session's.
+func (a *App) compactionSummarizer(cfg agent.CompactionConfig) (sessions.Summarizer, error) {
+	selected, err := a.selectCurrentModel()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Model != "" {
+		selected, err = selectModel(a.currentSnapshot(), cfg.Model)
 		if err != nil {
-			return compactionSummarizer{}, err
+			return nil, err
 		}
 	}
 	stream, err := selected.streamFunc(a.providerRegistry(), a.httpClient, a.lookupEnv)
 	if err != nil {
-		return compactionSummarizer{}, err
+		return nil, err
 	}
 	effort := a.effort()
-	if settings.Effort != "" {
-		effort = settings.Effort
+	if cfg.Effort != "" {
+		effort = cfg.Effort
 	}
 	return compactionSummarizer{
 		model:  selected.transportModel(),
@@ -126,33 +143,34 @@ func (a *App) compactionSummarizerFor() (compactionSummarizer, error) {
 	}, nil
 }
 
-// compactionConfig returns the compaction settings, defaults when unset.
-func (a *App) compactionConfig() config.Compaction {
-	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings != nil && snapshot.Settings.Compaction != nil {
-		return *snapshot.Settings.Compaction
+// emitCompaction publishes a compaction lifecycle event on the bus, stamped
+// with the agent ID.
+func (a *App) emitCompaction(name string, ev *agent.CompactionEvent) {
+	if a.bus == nil {
+		return
 	}
-	return config.DefaultCompaction()
+	_ = a.bus.Emit(name, payload.CompactionPayload{
+		Agent:        a.agentID.String(),
+		Cycle:        ev.Cycle,
+		Seq:          ev.Seq,
+		Type:         ev.Type,
+		Reason:       ev.Reason,
+		TokensBefore: ev.TokensBefore,
+		TokensAfter:  ev.TokensAfter,
+		Summary:      ev.Summary,
+		DropRows:     ev.DropRows,
+		Error:        ev.Error,
+		Usage:        ev.Usage,
+		Aborted:      ev.Aborted,
+	})
 }
 
 // compactionDue reports whether the active context exceeds the configured
-// share of the model's usable window. A context no larger than one an
-// automatic compaction already failed on is skipped, so a failing provider is
-// retried only after more history grew the context.
+// share of the model's usable window.
 func (a *App) compactionDue(store *sessions.Store) bool {
-	settings := a.compactionConfig()
-	if !settings.EnabledValue() {
-		return false
-	}
-	selected, err := a.selectCurrentModel()
-	if err != nil {
-		return false
-	}
-	tokens := store.ContextTokens()
-	if tokens <= int(a.compactFailedAt.Load()) {
-		return false
-	}
-	trigger := settings.TriggerPercentFor(selected.model.MaxContext)
-	return sessions.ShouldCompact(tokens, selected.model.MaxContext, selected.model.MaxOutput, trigger)
+	guard := a.compactorGuard()
+	guard.SetConfig(a.compactionConfig())
+	return guard.Due(store)
 }
 
 // compactSession runs one compaction on its own goroutine, so the render
@@ -161,11 +179,7 @@ func (a *App) compactionDue(store *sessions.Store) bool {
 func (a *App) compactSession(ctx context.Context, reason string) {
 	ranch.Go(func() {
 		if _, err := a.compactActiveSession(ctx, reason); errors.Is(err, ErrCompactionRunning) {
-			a.newCompactionCycle().emit(events.EventSessionCompactErr, &payload.CompactionPayload{
-				Reason:  reason,
-				Error:   ErrCompactionRunning.Error(),
-				Aborted: true,
-			})
+			a.compactorGuard().NewCycle().EmitError(reason, ErrCompactionRunning.Error())
 		}
 	})
 }
@@ -174,60 +188,7 @@ func (a *App) compactSession(ctx context.Context, reason string) {
 // result or error, and end events. It reports ErrCompactionRunning without
 // publishing when another compaction holds the in-flight flag.
 func (a *App) compactActiveSession(ctx context.Context, reason string) (sessions.CompactionResult, error) {
-	if !a.compacting.CompareAndSwap(false, true) {
-		return sessions.CompactionResult{}, ErrCompactionRunning
-	}
-	defer a.compacting.Store(false)
-	cycle := a.newCompactionCycle()
-	cycle.emit(events.EventSessionCompactStart, &payload.CompactionPayload{Reason: reason})
-	store := a.activeStore()
-	if store == nil {
-		return a.compactionFailed(cycle, reason, ErrNoActiveSession)
-	}
-	tokens := store.ContextTokens()
-	summarizer, err := a.compactionSummarizerFor()
-	if err != nil {
-		return a.compactionFailed(cycle, reason, err)
-	}
-	settings := a.compactionConfig()
-	result, err := store.Compact(ctx, settings.KeepRecentTokensValue(), summarizer)
-	if err != nil {
-		if reason == payload.ReasonThreshold {
-			a.compactFailedAt.Store(int64(tokens))
-		}
-		return a.compactionFailed(cycle, reason, err)
-	}
-	a.compactFailedAt.Store(0)
-	cycle.emit(events.EventSessionCompactResult, &payload.CompactionPayload{
-		Reason:       reason,
-		TokensBefore: result.TokensBefore,
-		TokensAfter:  result.TokensAfter,
-		Summary:      result.Summary,
-		DropRows:     result.DroppedRows,
-		Usage:        result.Usage,
-	})
-	cycle.emit(events.EventSessionCompact, &payload.CompactionPayload{
-		Reason:       reason,
-		TokensBefore: result.TokensBefore,
-		TokensAfter:  result.TokensAfter,
-	})
-	return result, nil
-}
-
-func (a *App) compactionFailed(cycle *compactionCycle, reason string, err error) (sessions.CompactionResult, error) {
-	aborted := errors.Is(err, context.Canceled) || ctxAborted(err)
-	cycle.emit(events.EventSessionCompactErr, &payload.CompactionPayload{Reason: reason, Error: err.Error(), Aborted: aborted})
-	cycle.emit(events.EventSessionCompact, &payload.CompactionPayload{Reason: reason, Aborted: aborted})
-	return sessions.CompactionResult{}, err
-}
-
-func ctxAborted(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded)
-}
-
-func (a *App) publishCompaction(name string, ev payload.CompactionPayload) {
-	if a.bus == nil {
-		return
-	}
-	_ = a.bus.Emit(name, ev)
+	guard := a.compactorGuard()
+	guard.SetConfig(a.compactionConfig())
+	return guard.Run(ctx, reason)
 }

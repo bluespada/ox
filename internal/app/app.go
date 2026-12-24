@@ -9,11 +9,11 @@ import (
 	"os"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/bluespada/ox/internal/commands"
 	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/bus"
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/providers"
@@ -49,6 +49,8 @@ type App struct {
 	httpClient *http.Client
 	lookupEnv  func(string) (string, bool)
 	providers  *providers.Registry
+	// agentID identifies this process's agent on every payload it emits.
+	agentID agent.ID
 
 	mu       sync.RWMutex
 	snapshot *config.Snapshot
@@ -56,24 +58,18 @@ type App struct {
 
 	commands *commands.Registry
 
-	// modelOverride and effortOverride are the /model and /effort choices for
-	// the active session; empty falls back to the flags and settings.
-	modelMu        sync.RWMutex
-	modelOverride  string
-	effortOverride string
+	// modelMu guards selection, the /model and /effort choices for the active
+	// session; empty falls back to the flags and settings.
+	modelMu   sync.RWMutex
+	selection *agent.SelectionStore
 
 	storeMu      sync.Mutex
 	sessionsRoot string
-	store        *sessions.Store
+	sessions     *agent.SessionManager
 	history      []transport.Message
 
-	// compacting serializes compactions, so an auto and a manual run never
-	// build on the same context snapshot at once.
-	compacting atomic.Bool
-	// compactFailedAt is the context size an automatic compaction failed at,
-	// so the next turn retries only after more history grew the context
-	// instead of hammering the provider every prompt.
-	compactFailedAt atomic.Int64
+	// compactor guards and runs session compactions for this agent.
+	compactor *agent.Compactor
 
 	// quit stops the screen loop; nil outside a running screen.
 	quit func()
@@ -156,6 +152,14 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 	if registry == nil {
 		registry = providers.Default()
 	}
+	now := deps.now
+	if now == nil {
+		now = time.Now
+	}
+	agentID, err := agent.NewID(now(), nil)
+	if err != nil {
+		return err
+	}
 	a := &App{
 		opts:       opts,
 		cwd:        cwd,
@@ -170,6 +174,7 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 		providers:  registry,
 		snapshot:   snapshot,
 		commands:   commands.Builtin(),
+		agentID:    agentID,
 	}
 	defer a.shutdownBus()
 

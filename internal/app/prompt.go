@@ -93,15 +93,4 @@ func (a *App) now() time.Time {
 	return time.Now()
 }
 
-func (a *App) effort() string {
-	if override := a.effortOverrideValue(); override != "" {
-		return override
-	}
-	if a.opts.Effort != "" {
-		return a.opts.Effort
-	}
-	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings != nil {
-		return snapshot.Settings.DefaultEffort
-	}
-	return ""
-}
+func (a *App) effort() string { return a.currentSelection().Effort }

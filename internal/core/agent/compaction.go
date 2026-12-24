@@ -1,0 +1,220 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+
+	"github.com/bluespada/ox/internal/core/sessions"
+	"github.com/bluespada/ox/internal/schema/transport"
+)
+
+var (
+	// ErrCompactionRunning reports a compaction requested while one runs.
+	ErrCompactionRunning = errors.New("compaction: another compaction is running")
+	// ErrNoActiveSession reports a compaction before a session exists.
+	ErrNoActiveSession = errors.New("compaction: no active session")
+)
+
+// CompactionConfig is the compaction policy the agent applies: whether
+// automatic compaction runs, the trigger share, the recent-token keep, and
+// the optional model and effort the summarizer uses instead of the session's.
+type CompactionConfig struct {
+	Enabled          bool
+	TriggerPercent   int
+	KeepRecentTokens int
+	Model            string
+	Effort           string
+}
+
+// CompactionHooks supply what the guard needs from the app: the active store,
+// the summarizer's stream, and the selected model's window and output cap.
+type CompactionHooks struct {
+	Active     func() *sessions.Store
+	Summarizer func(cfg CompactionConfig) (sessions.Summarizer, error)
+	// Window returns the selected model's context window and output cap.
+	Window func() (maxContext, maxOutput int)
+	// Emit publishes a compaction lifecycle event by name.
+	Emit func(name string, payload *CompactionEvent)
+}
+
+// CompactionEvent carries one compaction lifecycle payload.
+type CompactionEvent struct {
+	Cycle        uint64
+	Seq          uint64
+	Type         string
+	Reason       string
+	TokensBefore int
+	TokensAfter  int
+	Summary      string
+	DropRows     int
+	Error        string
+	Usage        *transport.Usage
+	Aborted      bool
+}
+
+// Compaction lifecycle event names.
+const (
+	CompactionStart  = "app.session_compact_start"
+	CompactionResult = "app.session_compact_result"
+	CompactionErr    = "app.session_compact_error"
+	CompactionEnd    = "app.session_compact_end"
+)
+
+// Compaction reasons.
+const (
+	ReasonManual    = "manual"
+	ReasonThreshold = "threshold"
+)
+
+// Compactor guards and runs session compactions for one agent. The in-flight
+// flag serializes them, and the failed-at watermark stops an automatic
+// compaction from retrying until more history grew the context.
+// It is safe for concurrent use.
+type Compactor struct {
+	cfg   CompactionConfig
+	hooks CompactionHooks
+
+	compacting   atomic.Bool
+	failedAt     atomic.Int64
+	cycleCounter atomic.Uint64
+}
+
+// NewCompactor builds a compaction guard.
+func NewCompactor(cfg CompactionConfig, hooks CompactionHooks) *Compactor {
+	return &Compactor{cfg: cfg, hooks: hooks}
+}
+
+// SetConfig replaces the compaction policy.
+func (c *Compactor) SetConfig(cfg CompactionConfig) { c.cfg = cfg }
+
+// Config returns the current policy.
+func (c *Compactor) Config() CompactionConfig { return c.cfg }
+
+// Due reports whether the active store's context is past the configured share
+// of the selected model's usable window. A context no larger than one a
+// previous automatic compaction failed at is skipped.
+func (c *Compactor) Due(store *sessions.Store) bool {
+	if store == nil || !c.cfg.Enabled {
+		return false
+	}
+	tokens := store.ContextTokens()
+	if tokens <= int(c.failedAt.Load()) {
+		return false
+	}
+	maxContext, maxOutput := c.hooks.Window()
+	trigger := TriggerPercentFor(c.cfg.TriggerPercent, maxContext)
+	return sessions.ShouldCompact(tokens, maxContext, maxOutput, trigger)
+}
+
+// SetFailedAt records the context size an automatic compaction failed at.
+func (c *Compactor) SetFailedAt(tokens int) { c.failedAt.Store(int64(tokens)) }
+
+// FailedAt returns the failed-at watermark.
+func (c *Compactor) FailedAt() int { return int(c.failedAt.Load()) }
+
+// Running reports whether a compaction holds the in-flight flag.
+func (c *Compactor) Running() bool { return c.compacting.Load() }
+
+// Reserve claims the in-flight flag for the caller. The caller releases it.
+func (c *Compactor) Reserve() bool { return c.compacting.CompareAndSwap(false, true) }
+
+// Release clears the in-flight flag.
+func (c *Compactor) Release() { c.compacting.Store(false) }
+
+// Run summarizes the active session and publishes the start, result or error,
+// and end events. It reports ErrCompactionRunning without publishing when
+// another compaction holds the in-flight flag.
+func (c *Compactor) Run(ctx context.Context, reason string) (sessions.CompactionResult, error) {
+	if !c.Reserve() {
+		return sessions.CompactionResult{}, ErrCompactionRunning
+	}
+	defer c.Release()
+	cycle := c.NewCycle()
+	cycle.emit(CompactionStart, &CompactionEvent{Reason: reason})
+	store := c.hooks.Active()
+	if store == nil {
+		return c.failed(cycle, reason, ErrNoActiveSession)
+	}
+	tokens := store.ContextTokens()
+	summarizer, err := c.hooks.Summarizer(c.cfg)
+	if err != nil {
+		return c.failed(cycle, reason, err)
+	}
+	result, err := store.Compact(ctx, c.cfg.KeepRecentTokens, summarizer)
+	if err != nil {
+		if reason == ReasonThreshold {
+			c.SetFailedAt(tokens)
+		}
+		return c.failed(cycle, reason, err)
+	}
+	c.SetFailedAt(0)
+	cycle.emit(CompactionResult, &CompactionEvent{
+		Reason:       reason,
+		TokensBefore: result.TokensBefore,
+		TokensAfter:  result.TokensAfter,
+		Summary:      result.Summary,
+		DropRows:     result.DroppedRows,
+		Usage:        result.Usage,
+	})
+	cycle.emit(CompactionEnd, &CompactionEvent{
+		Reason:       reason,
+		TokensBefore: result.TokensBefore,
+		TokensAfter:  result.TokensAfter,
+	})
+	return result, nil
+}
+
+func (c *Compactor) failed(cycle *compactionCycle, reason string, err error) (sessions.CompactionResult, error) {
+	aborted := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	cycle.emit(CompactionErr, &CompactionEvent{Reason: reason, Error: err.Error(), Aborted: aborted})
+	cycle.emit(CompactionEnd, &CompactionEvent{Reason: reason, Aborted: aborted})
+	return sessions.CompactionResult{}, err
+}
+
+// NewCycle numbers one compaction and its events from sequence 1.
+func (c *Compactor) NewCycle() *compactionCycle {
+	return &compactionCycle{cycle: c.cycleCounter.Add(1), compactor: c}
+}
+
+type compactionCycle struct {
+	cycle     uint64
+	seq       atomic.Uint64
+	compactor *Compactor
+}
+
+// EmitError publishes a compaction error event for this cycle, used when a
+// request is refused before a cycle's own run starts.
+func (c *compactionCycle) EmitError(reason, message string) {
+	c.emit(CompactionErr, &CompactionEvent{Reason: reason, Error: message, Aborted: true})
+}
+
+func (c *compactionCycle) emit(name string, ev *CompactionEvent) {
+	ev.Cycle = c.cycle
+	ev.Seq = c.seq.Add(1)
+	ev.Type = name
+	c.compactor.hooks.Emit(name, ev)
+}
+
+// Default trigger shares and the window size where the share drops: a large
+// window triggers at 65%, a smaller one at 85%.
+const (
+	compactionLargeContext        = 200_000
+	compactionLargeTriggerPercent = 65
+	compactionSmallTriggerPercent = 85
+)
+
+// TriggerPercentFor returns the configured share, else the window-derived
+// default. A zero or negative window disables the trigger.
+func TriggerPercentFor(configured, maxContext int) int {
+	if configured > 0 {
+		return configured
+	}
+	if maxContext <= 0 {
+		return 0
+	}
+	if maxContext < compactionLargeContext {
+		return compactionSmallTriggerPercent
+	}
+	return compactionLargeTriggerPercent
+}

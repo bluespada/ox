@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
@@ -72,62 +71,63 @@ func (o lineTurnOutput) ToolCancel(name string) error {
 	return o.term.WriteLine("tool_call_canceled: " + name)
 }
 
-// turnHooks connects a turn to the steering and follow-up queues. Nil fields
-// disable the hook.
-type turnHooks struct {
-	Steering    *agent.Queue
-	FollowUp    *agent.Queue
-	OnDelivered func(mode, text string)
-	OnAgent     func(*agent.Agent)
-	// OnUsage receives each response's usage with the selected model's
-	// context window, so the status line can show the context and spend.
-	OnUsage func(usage *transport.Usage, contextWindow int)
-	// Seq numbers the turn's events. A controller shares one across turns so
-	// the screen reducer never sees sequence numbers restart while it still
-	// buffers the previous turn's tail.
-	Seq *turnSeq
-}
-
 func (a *App) runTurn(ctx context.Context, text string) error {
 	return a.runTurnTo(ctx, text, lineTurnOutput{term: a.term, out: a.out})
 }
 
 func (a *App) runTurnTo(ctx context.Context, text string, out turnOutput) error {
-	return a.runTurnWith(ctx, text, out, turnHooks{})
+	return a.runTurnWith(ctx, text, out, agent.Hooks{})
 }
 
-func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hooks turnHooks) error {
+// runTurnHooks runs one controller-started turn on the screen: output goes to
+// the bus, so the screen's subscription folds it into the store.
+func (a *App) runTurnHooks(ctx context.Context, text string, hooks agent.Hooks) ([]agent.Step, error) {
+	return a.runTurnSteps(ctx, text, discardTurnOutput{}, hooks)
+}
+
+func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hooks agent.Hooks) error {
+	_, err := a.runTurnSteps(ctx, text, out, hooks)
+	return err
+}
+
+func (a *App) runTurnSteps(ctx context.Context, text string, out turnOutput, hooks agent.Hooks) ([]agent.Step, error) {
 	selected, err := a.selectCurrentModel()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	streamFn, err := selected.streamFunc(a.providerRegistry(), a.httpClient, a.lookupEnv)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	skillRegistry := a.skillRegistry()
 	list := a.buildTools(skillRegistry)
 	system, err := a.buildSystemPrompt(&selected, skillRegistry)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	store, err := a.ensureStore()
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if store != nil && a.agentID != "" && store.AgentID() != a.agentID.String() {
+		if err := store.SetAgentID(a.agentID.String()); err != nil {
+			return nil, err
+		}
 	}
 	request := a.buildRequest(&selected, text, system)
 	if store != nil {
 		user := transport.Message{Role: transport.RoleUser, Text: text}
 		if _, err := store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	seq := hooks.Seq
 	if seq == nil {
-		seq = &turnSeq{}
+		seq = &agent.Seq{}
 	}
 	publish := func(ev payload.TurnEvent) {
-		ev.Seq = seq.next()
+		ev.Agent = a.agentID.String()
+		ev.Seq = seq.Next()
 		_ = a.bus.Emit(ev.Type, ev)
 	}
 	printed := false
@@ -209,18 +209,18 @@ func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hook
 		if printed {
 			_ = out.Newline()
 		}
-		return err
+		return nil, err
 	}
 	publish(payload.TurnEvent{Type: events.EventTurnEnd})
 	if store != nil {
-		return nil
+		return nil, nil
 	}
 	user := transport.Message{Role: transport.RoleUser, Text: text}
 	a.history = append(a.history, user)
 	for i := range steps {
 		a.history = append(a.history, steps[i].Message)
 	}
-	return nil
+	return steps, nil
 }
 
 func (a *App) buildCodemode(list []tools.Tool, out io.Writer) *runtime.CodemodeTool {
@@ -230,8 +230,8 @@ func (a *App) buildCodemode(list []tools.Tool, out io.Writer) *runtime.CodemodeT
 	return runtime.NewCodemodeTool(&options, out, list...)
 }
 
-func (a *App) buildAgent(onStep func(agent.Step) error, codemode *runtime.CodemodeTool, hooks turnHooks) *agent.Agent {
-	return agent.New(agent.Options{
+func (a *App) buildAgent(onStep func(agent.Step) error, codemode *runtime.CodemodeTool, hooks agent.Hooks) *agent.Agent {
+	return agent.New(a.agentID, agent.Options{
 		Tools:       []agent.Tool{codemode},
 		OnStep:      onStep,
 		Steering:    hooks.Steering,
@@ -309,11 +309,3 @@ func (a *App) messages() []transport.Message {
 	}
 	return append([]transport.Message(nil), a.history...)
 }
-
-// turnSeq numbers one turn's published events so listeners subscribed to
-// several event names can restore the order the turn produced them in.
-type turnSeq struct {
-	n atomic.Uint64
-}
-
-func (s *turnSeq) next() uint64 { return s.n.Add(1) }

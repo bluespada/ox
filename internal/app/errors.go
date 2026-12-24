@@ -3,10 +3,15 @@ package app
 import (
 	"errors"
 
+	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/providers"
 )
 
 var (
+	// errSessionNotFound reports a /resume argument that matched no session.
+	errSessionNotFound = errors.New("no session matched")
+	// errSessionAmbiguous reports a /resume query matching more than one.
+	errSessionAmbiguous = errors.New("more than one session matched")
 	// ErrNoModel reports that no model reference was configured or passed.
 	ErrNoModel = errors.New("app: no model configured")
 	// ErrInvalidModelRef reports a model reference without provider/model form.
@@ -28,7 +33,7 @@ var (
 	// ErrCompactionEmpty reports a summarization with no text.
 	ErrCompactionEmpty = errors.New("compaction: empty summary")
 	// ErrNoActiveSession reports a compaction before a session exists.
-	ErrNoActiveSession = errors.New("compaction: no active session")
+	ErrNoActiveSession = agent.ErrNoActiveSession
 	// ErrCompactionRunning reports a compaction requested while one runs.
-	ErrCompactionRunning = errors.New("compaction: another compaction is running")
+	ErrCompactionRunning = agent.ErrCompactionRunning
 )

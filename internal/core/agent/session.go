@@ -1,0 +1,199 @@
+package agent
+
+import (
+	"errors"
+	"strings"
+	"sync"
+
+	"github.com/bluespada/ox/internal/core/sessions"
+)
+
+var (
+	// ErrSessionNotFound reports a session query that matched no session.
+	ErrSessionNotFound = errors.New("agent: no session matched")
+	// ErrSessionAmbiguous reports a session query matching more than one.
+	ErrSessionAmbiguous = errors.New("agent: more than one session matched")
+)
+
+// SessionRow is one session the resume picker lists.
+type SessionRow struct {
+	ID        string
+	CWD       string
+	Preview   string
+	UpdatedAt string
+	Entries   int
+	Turns     int
+	Model     string
+	Effort    string
+}
+
+// SessionConfig selects the sessions store and the workspace its rows are
+// filtered by.
+type SessionConfig struct {
+	Root      string
+	CWD       string
+	NoSession bool
+}
+
+// SessionManager owns which sessions.Store is active for one agent: creation
+// on first use, close, new, resume, and lookup by exact, prefix, or unique
+// substring query. It is safe for concurrent use.
+type SessionManager struct {
+	cfg SessionConfig
+
+	mu    sync.Mutex
+	store *sessions.Store
+}
+
+// NewSessionManager builds a manager with no active store.
+func NewSessionManager(cfg SessionConfig) *SessionManager {
+	return &SessionManager{cfg: cfg}
+}
+
+func (m *SessionManager) root() (string, error) {
+	if m.cfg.Root != "" {
+		return m.cfg.Root, nil
+	}
+	return sessions.DefaultRoot()
+}
+
+// Ensure returns the active store, creating a new session on first use. A
+// manager with NoSession enabled returns nil without creating one; the nil
+// store is the "no session" answer, not a failure.
+//
+//nolint:nilnil // a nil store with no error is the disabled-session result.
+func (m *SessionManager) Ensure() (*sessions.Store, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.store != nil {
+		return m.store, nil
+	}
+	if m.cfg.NoSession {
+		return nil, nil
+	}
+	root, err := m.root()
+	if err != nil {
+		return nil, err
+	}
+	store, err := sessions.CreateStore(root, m.cfg.CWD, sessions.StoreOptions{})
+	if err != nil {
+		return nil, err
+	}
+	m.store = store
+	return store, nil
+}
+
+// Adopt makes an already-open store the active session, closing any previous
+// one. A caller that opened the store itself, such as a daemon restoring a
+// session, hands ownership to the manager this way.
+func (m *SessionManager) Adopt(store *sessions.Store) {
+	m.mu.Lock()
+	previous := m.store
+	m.store = store
+	m.mu.Unlock()
+	if previous != nil && previous != store {
+		_ = previous.Close()
+	}
+}
+
+// Active returns the current store without creating one.
+func (m *SessionManager) Active() *sessions.Store {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.store
+}
+
+// Close closes and clears the active store.
+func (m *SessionManager) Close() {
+	m.mu.Lock()
+	store := m.store
+	m.store = nil
+	m.mu.Unlock()
+	if store != nil {
+		_ = store.Close()
+	}
+}
+
+// New ends the active session so the next turn starts a fresh one.
+func (m *SessionManager) New() { m.Close() }
+
+// Resume opens an existing session by ID and makes it active.
+func (m *SessionManager) Resume(id string) error {
+	root, err := m.root()
+	if err != nil {
+		return err
+	}
+	store, err := sessions.OpenStore(root, id, sessions.StoreOptions{})
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	previous := m.store
+	m.store = store
+	m.mu.Unlock()
+	if previous != nil {
+		_ = previous.Close()
+	}
+	return nil
+}
+
+// Rows lists the sessions matching query. When tab is 0 the list is limited
+// to the current workspace; any other tab lists every workspace.
+func (m *SessionManager) Rows(tab int, query string) []SessionRow {
+	root, err := m.root()
+	if err != nil {
+		return nil
+	}
+	q := sessions.SessionQuery{Root: root, Query: query}
+	if tab == 0 {
+		q.CWD = m.cfg.CWD
+	}
+	summaries, err := sessions.Search(q)
+	if err != nil {
+		return nil
+	}
+	rows := make([]SessionRow, 0, len(summaries))
+	for i := range summaries {
+		summary := &summaries[i]
+		rows = append(rows, SessionRow{
+			ID:        summary.ID,
+			CWD:       summary.CWD,
+			Preview:   summary.Preview,
+			UpdatedAt: summary.UpdatedAt,
+			Entries:   summary.Entries,
+			Turns:     summary.Turns,
+			Model:     summary.Model,
+			Effort:    summary.Effort,
+		})
+	}
+	return rows
+}
+
+// Resolve turns a resume query into one session ID. An exact ID wins;
+// otherwise a unique prefix or unique substring match resolves.
+func (m *SessionManager) Resolve(query string) (string, error) {
+	rows := m.Rows(1, query)
+	if len(rows) == 0 {
+		return "", ErrSessionNotFound
+	}
+	for _, row := range rows {
+		if row.ID == query {
+			return row.ID, nil
+		}
+	}
+	var prefix []SessionRow
+	for _, row := range rows {
+		if strings.HasPrefix(row.ID, query) {
+			prefix = append(prefix, row)
+		}
+	}
+	switch {
+	case len(prefix) == 1:
+		return prefix[0].ID, nil
+	case len(prefix) > 1:
+		return "", ErrSessionAmbiguous
+	case len(rows) == 1:
+		return rows[0].ID, nil
+	}
+	return "", ErrSessionAmbiguous
+}

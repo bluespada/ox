@@ -6,16 +6,17 @@ import (
 	"testing"
 
 	"github.com/bluespada/ox/internal/commands"
+	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
 func TestShouldClearTranscriptWhenClearCommandSubmitted(t *testing.T) {
 	c, store := newTestController()
 	started := false
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
 		started = true
 		return nil
-	}
+	})
 	state.Note(store, "old entry")
 	state.SetDraft(store, "/clear ")
 
@@ -35,10 +36,10 @@ func TestShouldClearTranscriptWhenClearCommandSubmitted(t *testing.T) {
 func TestShouldRefuseClearWhileTurnBusy(t *testing.T) {
 	c, store := newTestController()
 	release := make(chan struct{})
-	c.run = func(_ context.Context, _ string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, _ string, _ agent.Hooks) error {
 		<-release
 		return nil
-	}
+	})
 	c.submit("hello")
 	state.Note(store, "keep me")
 
@@ -102,11 +103,11 @@ func TestShouldSendToModelWhenSlashWordIsNotACommand(t *testing.T) {
 	c, _ := newTestController()
 	started := make(chan string, 1)
 	release := make(chan struct{})
-	c.run = func(_ context.Context, prompt string, _ turnOutput, _ turnHooks) error {
+	c.setTurn(func(_ context.Context, prompt string, _ agent.Hooks) error {
 		started <- prompt
 		<-release
 		return nil
-	}
+	})
 
 	c.submit("/unknown thing")
 	if got := <-started; got != "/unknown thing" {

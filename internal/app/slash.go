@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/bluespada/ranch"
-
 	"github.com/bluespada/ox/internal/commands"
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/sessions"
@@ -27,19 +25,6 @@ func (a *App) commandRegistry() *commands.Registry {
 // unknown /word is not a command, so it is sent to the model as typed.
 func (c *turnController) dispatch(prompt string) bool {
 	return c.app.commandRegistry().Dispatch(prompt, c)
-}
-
-// Busy implements commands.Host.
-func (c *turnController) Busy() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.busy
-}
-
-// ResetDraft implements commands.Host.
-func (c *turnController) ResetDraft() {
-	state.SetDraft(c.store, "")
-	state.SetCursor(c.store, ranch.InputCursor{})
 }
 
 // effortLevels are the reasoning effort values the providers accept.

@@ -29,53 +29,57 @@ func (a *App) providerRegistry() *providers.Registry {
 	return providers.Default()
 }
 
-// modelRef returns the model reference in force: the runtime override, then
-// the -model flag, then the configured default.
-func (a *App) modelRef() string {
-	a.modelMu.RLock()
-	override := a.modelOverride
-	a.modelMu.RUnlock()
-	if override != "" {
-		return override
+// selectionStore returns the runtime override store for the active session,
+// building it on first use.
+func (a *App) selectionStore() *agent.SelectionStore {
+	a.modelMu.Lock()
+	defer a.modelMu.Unlock()
+	if a.selection == nil {
+		a.selection = &agent.SelectionStore{}
 	}
-	return a.opts.Model
+	return a.selection
+}
+
+// currentSelection returns the model and effort in force: the runtime
+// override, then the flag, then the configured default.
+func (a *App) currentSelection() agent.Selection {
+	return agent.ResolveSelection(a.selectionStore().Override(), a.flagSelection(), a.defaultSelection())
+}
+
+// modelRef returns the model reference in force: the runtime override, then
+// the -model flag. An empty result leaves the configured default to
+// selectModel.
+func (a *App) modelRef() string {
+	return agent.ResolveSelection(a.selectionStore().Override(), a.flagSelection(), agent.Selection{}).Model
 }
 
 // modelOverrideValue returns the current /model choice, empty when none.
-func (a *App) modelOverrideValue() string {
-	a.modelMu.RLock()
-	defer a.modelMu.RUnlock()
-	return a.modelOverride
-}
+func (a *App) modelOverrideValue() string { return a.selectionStore().Override().Model }
 
 // modelOverrideSet records the /model choice for the active session.
-func (a *App) modelOverrideSet(ref string) {
-	a.modelMu.Lock()
-	a.modelOverride = ref
-	a.modelMu.Unlock()
-}
+func (a *App) modelOverrideSet(ref string) { a.selectionStore().SetModel(ref) }
 
 // effortOverrideSet records the /effort choice for the active session.
-func (a *App) effortOverrideSet(level string) {
-	a.modelMu.Lock()
-	a.effortOverride = level
-	a.modelMu.Unlock()
-}
+func (a *App) effortOverrideSet(level string) { a.selectionStore().SetEffort(level) }
 
 // effortOverrideValue returns the current /effort choice, empty when none.
-func (a *App) effortOverrideValue() string {
-	a.modelMu.RLock()
-	defer a.modelMu.RUnlock()
-	return a.effortOverride
-}
+func (a *App) effortOverrideValue() string { return a.selectionStore().Override().Effort }
 
 // clearOverrides drops the runtime model and effort choices, so a new session
 // follows the flags and settings again.
-func (a *App) clearOverrides() {
-	a.modelMu.Lock()
-	a.modelOverride = ""
-	a.effortOverride = ""
-	a.modelMu.Unlock()
+func (a *App) clearOverrides() { a.selectionStore().Clear() }
+
+// flagSelection returns the model and effort passed as command-line flags.
+func (a *App) flagSelection() agent.Selection {
+	return agent.Selection{Model: a.opts.Model, Effort: a.opts.Effort}
+}
+
+// defaultSelection returns the model and effort from the configured settings.
+func (a *App) defaultSelection() agent.Selection {
+	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings != nil {
+		return agent.Selection{Model: snapshot.Settings.DefaultModel, Effort: snapshot.Settings.DefaultEffort}
+	}
+	return agent.Selection{}
 }
 
 // modelRefs returns every configured model reference, provider/model form,

@@ -2,43 +2,24 @@ package app
 
 import (
 	"context"
-	"errors"
-	"strings"
-	"sync"
 
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
-	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
-// queuedItem is one message in the screen controller's queues, kept in global
-// enqueue order so flush and delivery match the order the user sent them.
-type queuedItem struct {
-	mode string
-	text string
-}
-
-// turnController owns the screen's active turn and the steering and
-// follow-up queues. It lives for the whole screen, unlike the per-turn Agent
-// it hands to runTurnWith, so a queued message outlives one turn.
+// turnController connects the screen's store to the agent controller: it
+// implements commands.Host and mirrors controller changes into the TUI store.
+// The turn state machine itself lives in core/agent.Controller.
 type turnController struct {
-	app      *App
-	ctx      context.Context
-	store    *state.Store
-	steering *agent.Queue
-	followUp *agent.Queue
-	seq      *turnSeq
-	run      func(context.Context, string, turnOutput, turnHooks) error
-
-	mu      sync.Mutex
-	busy    bool
-	current *agent.Agent
-	order   []queuedItem
+	app     *App
+	store   *state.Store
+	control *agent.Controller
+	ctx     context.Context
 }
 
 func newTurnController(ctx context.Context, app *App, store *state.Store) *turnController {
@@ -61,227 +42,97 @@ func newTurnController(ctx context.Context, app *App, store *state.Store) *turnC
 			maxBytes = q.MaxBytes
 		}
 	}
-	return &turnController{
-		app:      app,
-		ctx:      ctx,
-		store:    store,
-		steering: agent.NewQueue(agent.QueueMode(steeringMode), maxItems, maxItemBytes, maxBytes),
-		followUp: agent.NewQueue(agent.QueueMode(followUpMode), maxItems, maxItemBytes, maxBytes),
-		seq:      &turnSeq{},
-		run:      app.runTurnWith,
-	}
+	queue := agent.NewOrderedQueue(agent.QueueMode(steeringMode), agent.QueueMode(followUpMode), maxItems, maxItemBytes, maxBytes)
+	adapter := &turnController{app: app, store: store, ctx: ctx}
+	adapter.control = agent.NewController(agent.ControllerOptions{
+		Context: ctx,
+		Queue:   queue,
+		Turn: func(ctx context.Context, prompt string, hooks agent.Hooks) error {
+			_, err := adapter.app.runTurnHooks(ctx, prompt, hooks)
+			return err
+		},
+		Emit:    adapter.emit,
+		Observe: adapter,
+		Gate:    func() bool { return app.compactor == nil || !app.compactor.Running() },
+	})
+	return adapter
 }
 
-// submit starts a turn when idle, or queues the message as steering or
-// follow-up when a turn runs.
+// Busy implements commands.Host.
+func (c *turnController) Busy() bool { return c.control.Busy() }
+
+// setTurn replaces the turn function the controller spawns, for tests that
+// drive the state machine with a fake turn instead of a provider.
+func (c *turnController) setTurn(turn func(context.Context, string, agent.Hooks) error) {
+	queue := c.control.Queue()
+	c.control = agent.NewController(agent.ControllerOptions{
+		Context: c.ctx,
+		Queue:   queue,
+		Turn:    turn,
+		Emit:    c.emit,
+		Observe: c,
+		Gate:    func() bool { return c.app.compactor == nil || !c.app.compactor.Running() },
+	})
+}
+
 func (c *turnController) submit(prompt string) {
 	if c.dispatch(prompt) {
 		return
 	}
-	c.emitQueue(events.EventInputSubmit, payload.QueuePayload{Text: prompt, Mode: payload.ModeSteer})
-	if c.begin(prompt) {
-		return
-	}
-	c.enqueue(prompt, payload.ModeSteer)
+	c.control.Submit(prompt)
 }
 
-// begin starts a turn for prompt when the controller is idle.
-func (c *turnController) begin(prompt string) bool {
-	c.mu.Lock()
-	if c.busy || c.app.compacting.Load() {
-		c.mu.Unlock()
-		return false
-	}
-	c.busy = true
-	c.mu.Unlock()
-	state.Submit(c.store, prompt)
-	c.startTurn(prompt)
-	return true
+func (c *turnController) flush() (string, bool) { return c.control.Flush() }
+
+func (c *turnController) cancel() { c.control.Cancel() }
+
+// ResetDraft implements commands.Host.
+func (c *turnController) ResetDraft() {
+	state.SetDraft(c.store, "")
+	state.SetCursor(c.store, ranch.InputCursor{})
 }
 
-func (c *turnController) enqueue(prompt, mode string) {
-	queue := c.steering
-	if mode == payload.ModeFollowUp {
-		queue = c.followUp
-	}
-	if err := queue.Enqueue(prompt); err != nil {
-		reason := queueRejection(err)
-		state.Note(c.store, reason)
-		c.emitQueue(events.EventQueueDropped, payload.QueuePayload{Text: prompt, Mode: mode, Reason: reason})
-		return
-	}
-	c.mu.Lock()
-	c.order = append(c.order, queuedItem{mode: mode, text: prompt})
-	current := c.current
-	c.mu.Unlock()
-	state.Enqueue(c.store, prompt, mode)
-	c.emitQueue(events.EventQueueEnqueued, payload.QueuePayload{Text: prompt, Mode: mode})
-	_ = current
-}
+// Submitted records a submitted prompt in the screen's transcript.
+func (c *turnController) Submitted(prompt string) { state.Submit(c.store, prompt) }
 
-// flush restores every queued message, oldest first, to the composer draft.
-func (c *turnController) flush() (string, bool) {
-	c.mu.Lock()
-	items := c.order
-	c.order = nil
-	c.mu.Unlock()
-	if len(items) == 0 {
-		return "", false
-	}
-	c.steering.Clear()
-	c.followUp.Clear()
-	texts := make([]string, 0, len(items))
-	for _, item := range items {
-		texts = append(texts, item.text)
-	}
-	c.store.Update(func(st *state.State) { st.Queue = nil })
-	c.emitQueue(events.EventQueueCleared, payload.QueuePayload{})
-	return strings.Join(texts, "\n"), true
-}
+// Enqueued adds a queued message to the visible queue.
+func (c *turnController) Enqueued(text, mode string) { state.Enqueue(c.store, text, mode) }
 
-// cancel stops the running turn and returns what is still queued to the draft.
-func (c *turnController) cancel() {
-	c.mu.Lock()
-	current := c.current
-	c.mu.Unlock()
-	if current != nil {
-		current.Cancel()
-	}
-	c.drainToDraft()
-}
+// Delivered records a queued message entering the transcript.
+func (c *turnController) Delivered(text string) { state.DeliverQueued(c.store, text) }
 
-// drainToDraft clears both queues and appends their messages to the draft so
-// nothing queued is lost to a cancel or a failed turn.
-func (c *turnController) drainToDraft() {
-	c.mu.Lock()
-	items := c.order
-	c.order = nil
-	c.mu.Unlock()
-	c.steering.Clear()
-	c.followUp.Clear()
-	if len(items) == 0 {
-		return
-	}
-	texts := make([]string, 0, len(items))
-	for _, item := range items {
-		texts = append(texts, item.text)
-	}
+// Noted appends a system note.
+func (c *turnController) Noted(text string) { state.Note(c.store, text) }
+
+// QueueCleared empties the visible queue.
+func (c *turnController) QueueCleared() { state.ClearQueue(c.store) }
+
+// DraftAppend returns leftovers to the composer draft.
+func (c *turnController) DraftAppend(text string) {
 	c.store.Update(func(st *state.State) {
-		st.Queue = nil
-		joined := strings.Join(texts, "\n")
 		if st.Draft == "" {
-			st.Draft = joined
+			st.Draft = text
 			return
 		}
-		st.Draft += "\n" + joined
-	})
-	c.emitQueue(events.EventQueueCleared, payload.QueuePayload{})
-}
-
-// delivered records that the agent injected a queued message into the
-// conversation.
-func (c *turnController) delivered(mode, text string) {
-	c.mu.Lock()
-	for i, item := range c.order {
-		if item.text == text {
-			c.order = append(c.order[:i], c.order[i+1:]...)
-			break
-		}
-	}
-	c.mu.Unlock()
-	state.DeliverQueued(c.store, text)
-	c.emitQueue(events.EventQueueDelivered, payload.QueuePayload{Text: text, Mode: mode})
-}
-
-// startTurn runs one turn on its own goroutine. Automatic compaction runs
-// before the turn's first request on the same goroutine, never on the render
-// goroutine, so the model sees the summarized transcript.
-func (c *turnController) startTurn(prompt string) {
-	hooks := turnHooks{
-		Steering:    c.steering,
-		FollowUp:    c.followUp,
-		OnDelivered: c.delivered,
-		Seq:         c.seq,
-		OnAgent: func(a *agent.Agent) {
-			c.mu.Lock()
-			c.current = a
-			c.mu.Unlock()
-		},
-		OnUsage: func(usage *transport.Usage, contextWindow int) {
-			state.UpdateUsage(c.store, usage, contextWindow)
-		},
-	}
-	ranch.Go(func() {
-		if store := c.app.activeStore(); store != nil && c.app.compactionDue(store) {
-			_, _ = c.app.compactActiveSession(c.ctx, payload.ReasonThreshold)
-		}
-		err := c.run(c.ctx, prompt, discardTurnOutput{}, hooks)
-		c.finishTurn(err)
+		st.Draft += "\n" + text
 	})
 }
 
-// finishTurn releases the turn. A failed or canceled turn returns leftover
-// messages to the draft; leftovers after a clean turn (a follow-up queued as
-// the loop stopped) start the next turn.
-func (c *turnController) finishTurn(err error) {
-	if err != nil {
-		c.drainToDraft()
-		c.mu.Lock()
-		c.current = nil
-		c.busy = false
-		c.mu.Unlock()
-		return
-	}
-	c.mu.Lock()
-	c.current = nil
-	next, mode := c.popNext()
-	c.busy = false
-	restart := next != ""
-	if restart {
-		c.busy = true
-	}
-	c.mu.Unlock()
-	if !restart {
-		return
-	}
-	state.DeliverQueued(c.store, next)
-	c.emitQueue(events.EventQueueDelivered, payload.QueuePayload{Text: next, Mode: mode})
-	c.startTurn(next)
+// Usage folds a response's usage into the status figures.
+func (c *turnController) Usage(usage *transport.Usage, contextWindow int) {
+	state.UpdateUsage(c.store, usage, contextWindow)
 }
 
-// popNext removes the oldest queued message, in enqueue order, and returns
-// it with its mode. The caller holds c.mu.
-func (c *turnController) popNext() (text, mode string) {
-	if len(c.order) == 0 {
-		return "", ""
-	}
-	item := c.order[0]
-	queue := c.steering
-	if item.mode == payload.ModeFollowUp {
-		queue = c.followUp
-	}
-	text, ok := queue.Pop()
-	if !ok {
-		return "", ""
-	}
-	c.order = c.order[1:]
-	return text, item.mode
-}
-
-func (c *turnController) emitQueue(key string, ev payload.QueuePayload) {
+func (c *turnController) emit(name string, event any) {
 	if c.app.bus == nil {
 		return
 	}
-	_ = c.app.bus.Emit(key, ev)
-}
-
-func queueRejection(err error) string {
-	switch {
-	case errors.Is(err, agent.ErrMessageTooLarge):
-		return "message is too large to queue"
-	case errors.Is(err, agent.ErrQueueFull):
-		return "queue is full"
+	switch typed := event.(type) {
+	case agent.QueueEvent:
+		ev := payload.QueuePayload{Text: typed.Text, Mode: typed.Mode, Reason: typed.Reason}
+		ev.Agent = c.app.agentID.String()
+		_ = c.app.bus.Emit(name, ev)
 	default:
-		return "could not queue message"
+		_ = c.app.bus.Emit(name, event)
 	}
 }
