@@ -18,11 +18,14 @@ const (
 )
 
 // Completion is one suggestion: the value inserted into the draft, the label
-// the menu draws, and a short description.
+// the menu draws, an optional argument hint, a short description, and the
+// category the menu groups it under.
 type Completion struct {
 	Value       string
 	Label       string
+	Args        string
 	Description string
+	Category    string
 }
 
 // Match is the token under the caret. Start and End are rune offsets into the

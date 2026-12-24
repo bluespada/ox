@@ -34,7 +34,7 @@ func FileLister(root string) func(query string) []Completion {
 			if entry.IsDir() {
 				value += "/"
 			}
-			out = append(out, Completion{Value: value, Label: "@" + value})
+			out = append(out, Completion{Value: value, Label: "@" + value, Category: "File"})
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })
 		return out

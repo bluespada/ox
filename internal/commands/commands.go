@@ -53,7 +53,9 @@ type Host interface {
 // is not sent to the model.
 type Command struct {
 	Name        string
+	Args        string
 	Description string
+	Category    string
 	Run         func(r *Registry, h Host, args string)
 }
 
@@ -72,11 +74,11 @@ func New() *Registry {
 func Builtin() *Registry {
 	r := New()
 	for _, cmd := range []Command{
-		{Name: "help", Description: "Show the keys and commands", Run: cmdHelp},
-		{Name: "new", Description: "Start a new session", Run: cmdNew},
-		{Name: "resume", Description: "Resume an earlier session", Run: cmdResume},
-		{Name: "clear", Description: "Clear the transcript", Run: cmdClear},
-		{Name: "quit", Description: "Leave ox", Run: cmdQuit},
+		{Name: "help", Description: "Show the keys and commands", Category: "General", Run: cmdHelp},
+		{Name: "new", Description: "Start a new session", Category: "Session", Run: cmdNew},
+		{Name: "resume", Args: "[session-id]", Description: "Resume an earlier session", Category: "Session", Run: cmdResume},
+		{Name: "clear", Description: "Clear the transcript", Category: "General", Run: cmdClear},
+		{Name: "quit", Description: "Leave ox", Category: "General", Run: cmdQuit},
 	} {
 		_ = r.Register(cmd)
 	}
@@ -119,7 +121,13 @@ func (r *Registry) Completions() []complete.Completion {
 	cmds := r.List()
 	out := make([]complete.Completion, 0, len(cmds))
 	for _, cmd := range cmds {
-		out = append(out, complete.Completion{Value: cmd.Name, Label: cmd.Name, Description: cmd.Description})
+		out = append(out, complete.Completion{
+			Value:       cmd.Name,
+			Label:       "/" + cmd.Name,
+			Args:        cmd.Args,
+			Description: cmd.Description,
+			Category:    cmd.Category,
+		})
 	}
 	return out
 }

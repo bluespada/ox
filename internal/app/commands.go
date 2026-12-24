@@ -20,6 +20,7 @@ func (a *App) screenSources() complete.Sources {
 			Value:       skill.Name,
 			Label:       "$" + skill.Name,
 			Description: skill.Description,
+			Category:    "Skill",
 		})
 	}
 	return complete.Sources{

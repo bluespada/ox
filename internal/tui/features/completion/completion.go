@@ -16,6 +16,12 @@ import (
 // footer off the screen.
 const maxVisible = 8
 
+const columnGap = 2
+
+// minDescWidth is the narrowest description column worth drawing; below it the
+// description is dropped and the category moves next to the name.
+const minDescWidth = 8
+
 // Component draws one row per suggestion, the selected row highlighted.
 type Component struct {
 	Store *state.Store
@@ -29,33 +35,116 @@ func (c *Component) Render() ranch.Element {
 		return nil
 	}
 	colors := uikit.UseColors()
-	start := 0
-	if menu.Selected >= maxVisible {
-		start = menu.Selected - maxVisible + 1
-	}
-	end := min(start+maxVisible, len(menu.Items))
+	start, end := window(len(menu.Items), menu.Selected)
+	width := ranch.TerminalSize().Width
+	cols := measureColumns(menu.Items, width)
 	rows := make([]ranch.Element, 0, end-start)
 	for i := start; i < end; i++ {
-		item := menu.Items[i]
-		marker, markerColor := "  ", colors.Muted
-		labelColor := colors.Muted
-		if i == menu.Selected {
-			marker, markerColor = "→ ", colors.Accent
-			labelColor = colors.Foreground
-		}
-		spans := []ranch.Span{
-			{Text: marker, Style: ranch.TextStyle{Color: markerColor}},
-			{Text: item.Label, Style: ranch.TextStyle{Color: labelColor}},
-		}
-		if item.Description != "" {
-			spans = append(spans, ranch.Span{
-				Text:  "  " + firstLine(item.Description),
-				Style: ranch.TextStyle{Color: colors.Muted},
-			})
-		}
-		rows = append(rows, ranch.Spans{Lines: [][]ranch.Span{spans}})
+		rows = append(rows, row(menu.Items[i], i == menu.Selected, cols, colors, width))
 	}
 	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: rows}
+}
+
+// window returns the slice of items to draw. The selection stays in the
+// middle row of the window until the list runs out at either end.
+func window(total, selected int) (int, int) {
+	if total <= maxVisible {
+		return 0, total
+	}
+	start := selected - maxVisible/2
+	start = min(max(start, 0), total-maxVisible)
+	return start, start + maxVisible
+}
+
+type columns struct {
+	name int
+	cat  int
+	desc int
+}
+
+// measureColumns sizes the three columns across every item so rows line up
+// while the window scrolls. The description takes whatever width is left
+// after the name, category, and the gaps between them.
+func measureColumns(items []state.Completion, width int) columns {
+	cols := columns{}
+	for _, item := range items {
+		cols.name = max(cols.name, ranch.StringWidth(leftText(item)))
+		cols.cat = max(cols.cat, ranch.StringWidth(item.Category))
+	}
+	if width <= 0 {
+		return cols
+	}
+	rest := width - cols.name - cols.cat
+	if cols.cat > 0 {
+		rest -= columnGap
+	}
+	cols.desc = rest - columnGap
+	if cols.desc < minDescWidth {
+		cols.desc = 0
+	}
+	return cols
+}
+
+func leftText(item state.Completion) string {
+	label := item.Label
+	if label == "" {
+		label = item.Value
+	}
+	return "  " + label
+}
+
+// row draws one suggestion: name on the left, the description in the middle
+// with an ellipsis when it overflows, and the category on the right. The row
+// is a flex row whose gaps take the spare space.
+func row(item state.Completion, selected bool, cols columns, colors uikit.Colors, width int) ranch.Element {
+	marker, markerColor := "  ", colors.Muted
+	nameColor := colors.Muted
+	bold := false
+	if selected {
+		marker, markerColor = "→ ", colors.Accent
+		nameColor = colors.Foreground
+		bold = true
+	}
+	label := item.Label
+	if label == "" {
+		label = item.Value
+	}
+	spans := []ranch.Span{{Text: marker, Style: ranch.TextStyle{Color: markerColor}}}
+	spans = append(spans, ranch.Span{Text: label, Style: ranch.TextStyle{Color: nameColor, Bold: bold}})
+	children := []ranch.Element{ranch.Box{
+		Style:    ranch.BoxStyle{Width: cols.name},
+		Children: []ranch.Element{ranch.Spans{Lines: [][]ranch.Span{spans}}},
+	}}
+	desc := firstLine(item.Description)
+	if cols.desc > 0 && desc != "" {
+		children = append(children, ranch.Box{
+			Style: ranch.BoxStyle{Width: cols.desc},
+			Children: []ranch.Element{ranch.Text{
+				Child: desc,
+				Style: ranch.TextStyle{
+					Color: colors.Muted,
+					Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis},
+				},
+			}},
+		})
+	}
+	if item.Category != "" {
+		children = append(children, ranch.Box{
+			Style: ranch.BoxStyle{Width: cols.cat},
+			Children: []ranch.Element{ranch.Spans{
+				Style: ranch.TextStyle{Alignment: ranch.AlignmentRight},
+				Lines: [][]ranch.Span{{{
+					Text:  item.Category,
+					Style: ranch.TextStyle{Color: colors.Muted},
+				}}},
+			}},
+		})
+	}
+	style := ranch.BoxStyle{Flex: ranch.StyleFlexRow, Justify: ranch.JustifySpaceBetween}
+	if width > 0 {
+		style.Width = width
+	}
+	return ranch.Box{Style: style, Children: children}
 }
 
 func cloneMenu(menu state.Menu) state.Menu {
