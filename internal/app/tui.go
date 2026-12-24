@@ -67,6 +67,8 @@ func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error 
 				controls.Note("could not resume session: " + err.Error())
 			}
 		},
+		CWD:  a.cwd,
+		Home: a.home,
 		Listen: func(handler func(payload.TurnEvent)) error {
 			for _, name := range turnTopics {
 				if err := a.bus.On(name, func(_ context.Context, ev payload.TurnEvent) {

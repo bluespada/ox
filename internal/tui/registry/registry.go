@@ -72,6 +72,11 @@ type Deps struct {
 	Sessions func(tab int, query string) []state.SessionItem
 	// OnResume receives the session ID chosen in the picker.
 	OnResume func(id string)
+	// CWD is the workspace path the status line shows, abbreviated under
+	// Home to ~.
+	CWD string
+	// Home is the home directory CWD is abbreviated against.
+	Home string
 }
 
 // Entry is one registered native component. Build runs once, before the first

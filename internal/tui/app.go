@@ -49,6 +49,11 @@ type Options struct {
 	// turn event through it instead of being written to directly; nil
 	// leaves the screen driven only by its own actions.
 	Listen func(handler func(payload.TurnEvent)) error
+	// CWD is the workspace path the status line shows on its first row,
+	// abbreviated under Home to ~.
+	CWD string
+	// Home is the home directory CWD is abbreviated against.
+	Home string
 }
 
 // ErrNoListener reports a Listen callback that could not be attached.
@@ -106,6 +111,8 @@ func New(opts Options) (*App, error) {
 		Submit:   app.submit,
 		Flush:    app.flush,
 		Cancel:   app.cancel,
+		CWD:      opts.CWD,
+		Home:     opts.Home,
 		Quit: func() {
 			if app.quit != nil {
 				app.quit()

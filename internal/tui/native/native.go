@@ -9,6 +9,7 @@ import (
 	"github.com/bluespada/ox/internal/tui/features/loading"
 	"github.com/bluespada/ox/internal/tui/features/queue"
 	"github.com/bluespada/ox/internal/tui/features/sessions"
+	"github.com/bluespada/ox/internal/tui/features/statusline"
 	"github.com/bluespada/ox/internal/tui/features/transcript"
 	"github.com/bluespada/ox/internal/tui/registry"
 )
@@ -69,6 +70,13 @@ func Register(r *registry.Registry) error {
 			Order: -1,
 			Build: func(deps registry.Deps) ranch.Component {
 				return &queue.Component{Store: deps.Store}
+			},
+		},
+		{
+			Name: "statusline",
+			Slot: registry.SlotFooter,
+			Build: func(deps registry.Deps) ranch.Component {
+				return &statusline.Component{Store: deps.Store, CWD: deps.CWD, Home: deps.Home}
 			},
 		},
 	}

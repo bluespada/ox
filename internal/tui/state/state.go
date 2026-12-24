@@ -12,6 +12,7 @@ import (
 
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
+	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tui/complete"
 )
 
@@ -58,14 +59,23 @@ func bump(entry *Entry) {
 // entryVersion numbers entry versions across the process.
 var entryVersion atomic.Uint64
 
-// Status is the state of the footer and loading indicator: the model, effort,
-// whether a turn is running, and the tool the loading indicator names while
-// one runs.
+// Status is the state of the status line and loading indicator: the model,
+// effort, whether a turn is running, the tool the loading indicator names
+// while one runs, and the context window and spend figures the status line
+// shows.
 type Status struct {
 	Model    string
 	Effort   string
 	Busy     bool
 	Activity string
+	// ContextUsed and ContextWindow bound the context figure; a zero window
+	// hides it.
+	ContextUsed   int
+	ContextWindow int
+	// Usage sums the conversation's responses; LastUsage is the newest one
+	// that reported a prompt, so the cache hit share matches the last request.
+	Usage     *transport.Usage
+	LastUsage *transport.Usage
 }
 
 // Queued is one message waiting in the steering or follow-up queue. Mode is
@@ -125,6 +135,8 @@ type State struct {
 	Status   Status
 	Inline   bool
 	Sessions SessionPicker
+	// Shortcuts is true while the ? help panel lists the key bindings.
+	Shortcuts bool
 
 	// savedDraft is the composer draft set aside while a query menu owns the
 	// input, given back when the picker closes.

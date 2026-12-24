@@ -93,6 +93,15 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 			}
 			return 0, 0, errNotCursorKey
 		}
+		// ? toggles the shortcut help from an empty draft, like a which-key
+		// map; inside a prompt it types the question mark itself.
+		if key.Mods == 0 && key.Code == '?' {
+			current := c.Store.Get()
+			if current.Shortcuts || current.Draft == "" {
+				state.ToggleShortcuts(c.Store)
+				return x, y, nil
+			}
+		}
 		if key.Mods == 0 {
 			switch key.Code {
 			case ranch.KeyEnter:
@@ -141,6 +150,9 @@ func (c *Component) OnKey(key ranch.Key) bool {
 	// composer in the slot order, so the composer stays out of its way.
 	if c.Store.Get().Sessions.Open {
 		return false
+	}
+	if key.Code == ranch.KeyEsc && key.Mods == 0 && state.CloseShortcuts(c.Store) {
+		return true
 	}
 	if isCtrlC(key) {
 		c.ctrlC()
