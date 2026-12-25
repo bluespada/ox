@@ -136,6 +136,12 @@ func (a *App) runTurnSteps(ctx context.Context, text string, out turnOutput, hoo
 	printed := false
 	onEvent := func(ev transport.Event) error {
 		switch ev.Type {
+		case events.EventReasoningDelta:
+			if ev.Delta == "" {
+				return nil
+			}
+			publish(payload.TurnEvent{Type: events.EventReasoningDelta})
+			return nil
 		case events.EventTextDelta:
 			if ev.Delta == "" {
 				return nil

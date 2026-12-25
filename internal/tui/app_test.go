@@ -66,7 +66,7 @@ func TestAppForwardsEveryEnterSubmitWhileBusy(t *testing.T) {
 	if got := <-prompts; got != "first" {
 		t.Fatalf("first submit = %q, want first", got)
 	}
-	if !h.WaitText("Working...") {
+	if !h.WaitText("Working") {
 		t.Fatalf("screen = %q, want the loading indicator", h.Text())
 	}
 
@@ -240,7 +240,7 @@ func TestCtrlCClearsDraftThenCancelsBusyTurn(t *testing.T) {
 	h.Type("hello")
 	h.Key(ranch.KeyEnter)
 	<-prompts
-	if !h.WaitText("Working...") {
+	if !h.WaitText("Working") {
 		t.Fatalf("screen = %q, want the loading indicator", h.Text())
 	}
 

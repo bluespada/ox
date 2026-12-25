@@ -1,44 +1,141 @@
-// Package loading renders the animated loading indicator while a turn or
-// compaction runs.
+// Package loading renders the loading indicator while a turn or compaction
+// runs: one row of spinner, status text, phase, turn token counts, and
+// elapsed time. The status text shrinks and ellipsizes when the row is narrow.
 package loading
 
 import (
+	"time"
+	"unicode"
+
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/components"
 
 	"github.com/bluespada/ox/internal/tui/state"
+	"github.com/bluespada/ox/internal/util/format"
 )
 
-// Component draws a spinner and label while a turn or compaction is running,
-// and an empty row otherwise so the layout does not jump. The label names the
-// running tool or compaction when one is active.
+// Component draws the loading indicator while a turn or compaction runs, and
+// an empty row otherwise so the layout does not jump.
 type Component struct {
 	Store *state.Store
 }
 
+// snapshot is one frame's inputs, selected out of the store.
+type snapshot struct {
+	busy       bool
+	compacting bool
+	activity   string
+	started    time.Time
+	tokensIn   int
+	tokensOut  int
+	reasoning  bool
+}
+
 // Render implements ranch.Component.
 func (c *Component) Render() ranch.Element {
-	busy := ranch.Use(c.Store, func(s *state.State) bool {
-		return s.Status.Busy || s.Status.Compacting
+	snap := ranch.Use(c.Store, func(s *state.State) snapshot {
+		return snapshot{
+			busy:       s.Status.Busy || s.Status.Compacting,
+			compacting: s.Status.Compacting,
+			activity:   s.Status.Activity,
+			started:    s.Status.TurnStart,
+			tokensIn:   s.Status.TurnInput,
+			tokensOut:  s.Status.TurnOutput,
+			reasoning:  s.Status.Reasoning,
+		}
 	})
-	if !busy {
+	if !snap.busy {
 		return nil
 	}
-	activity := ranch.Use(c.Store, func(s *state.State) string { return s.Status.Activity })
-	label := "Working..."
-	if activity != "" {
-		label = activity
-	}
 	colors := uikit.UseColors()
+	if snap.started.IsZero() {
+		return tree(snap, 0, colors)
+	}
+	return &components.Tick{Start: snap.started, Build: func(tMs int) ranch.Element {
+		return tree(snap, time.Duration(tMs)*time.Millisecond, colors)
+	}}
+}
+
+// tree lays out one row: spinner, status text, then tokens in, tokens out,
+// and elapsed time in parentheses.
+func tree(snap snapshot, elapsed time.Duration, colors uikit.Colors) ranch.Element {
+	label := snap.activity
+	if label == "" {
+		label = phase(snap)
+	}
+	label = capitalize(label)
+	var figures []ranch.Element
+	if snap.tokensIn > 0 {
+		figures = append(figures, text("↓ "+format.Tokens(snap.tokensIn), colors.Muted))
+	}
+	if snap.tokensOut > 0 {
+		figures = append(figures, text("↑ "+format.Tokens(snap.tokensOut), colors.Muted))
+	}
+	if elapsed > 0 {
+		figures = append(figures, text(format.Duration(elapsed), colors.Muted))
+	}
+	children := []ranch.Element{
+		components.Spinner{Style: colors.StreamStyle()},
+		ranch.Box{
+			Style: ranch.BoxStyle{
+				Flex:   ranch.StyleFlexRow,
+				Shrink: 1,
+			},
+			Children: []ranch.Element{ranch.Text{
+				Style: ranch.TextStyle{
+					Color: colors.Foreground,
+					Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis},
+				},
+				Child: label,
+			}},
+		},
+	}
+	if len(figures) > 0 {
+		children = append(children, ranch.Box{
+			Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow},
+			Children: []ranch.Element{
+				text("(", colors.Muted),
+				ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1}, Children: figures},
+				text(")", colors.Muted),
+			},
+		})
+	}
 	return ranch.Box{
 		Style: ranch.BoxStyle{
 			Flex:   ranch.StyleFlexRow,
+			Gap:    1,
 			Margin: ranch.Padding{Top: 1, Bottom: 1},
 		},
-		Children: []ranch.Element{components.Spinner{
-			Label: label,
-			Style: colors.StreamStyle(),
-		}},
+		Children: children,
 	}
+}
+
+// phase is the status text when no tool reports activity: Compacting while
+// a compaction runs, Thinking while the model streams hidden reasoning, and
+// Working otherwise.
+func phase(snap snapshot) string {
+	switch {
+	case snap.compacting:
+		return "Compacting"
+	case snap.reasoning:
+		return "Thinking"
+	default:
+		return "Working"
+	}
+}
+
+// capitalize uppercases the first rune so tool names and self-reported
+// statuses read like the built-in labels.
+func capitalize(s string) string {
+	runes := []rune(s)
+	if len(runes) == 0 {
+		return s
+	}
+	runes[0] = unicode.ToUpper(runes[0])
+	return string(runes)
+}
+
+func text(s string, color ranch.Color) ranch.Element {
+	return ranch.Text{Style: ranch.TextStyle{Color: color}, Child: s}
 }

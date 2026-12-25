@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/bluespada/ranch"
 
@@ -74,6 +75,14 @@ type Status struct {
 	Busy       bool
 	Compacting bool
 	Activity   string
+	// TurnStart is when the running turn began; TurnInput and TurnOutput
+	// hold the newest response's tokens for the loading indicator, replaced
+	// on each request rather than summed across the session. Reasoning is
+	// true while the model streams reasoning, which the transcript hides.
+	TurnStart  time.Time
+	TurnInput  int
+	TurnOutput int
+	Reasoning  bool
 	// ContextUsed and ContextWindow bound the context figure; a zero window
 	// hides it.
 	ContextUsed   int
@@ -199,6 +208,10 @@ func recordUser(st *State, prompt string) {
 	bump(&st.Entries[n-2])
 	bump(&st.Entries[n-1])
 	st.Status.Busy = true
+	st.Status.TurnStart = time.Now()
+	st.Status.TurnInput = 0
+	st.Status.TurnOutput = 0
+	st.Status.Reasoning = false
 }
 
 // Enqueue appends a message to the visible queue and clears the draft. It
@@ -322,6 +335,7 @@ func startTool(st *State, name, args string) int {
 	st.Entries = append(st.Entries, entry)
 	bump(&st.Entries[index])
 	st.Status.Activity = toolActivity(entry)
+	st.Status.Reasoning = false
 	return index
 }
 
@@ -417,6 +431,8 @@ func finishTurn(st *State, errText string) {
 	}
 	st.Status.Busy = false
 	st.Status.Activity = ""
+	st.Status.TurnStart = time.Time{}
+	st.Status.Reasoning = false
 }
 
 // AddEntry appends an entry and returns its index.
@@ -651,7 +667,10 @@ func (r *Reducer) Apply(ev payload.TurnEvent) {
 func (r *Reducer) fold(st *State, ev payload.TurnEvent) {
 	t := &st.turnTracker
 	switch ev.Type {
+	case events.EventReasoningDelta:
+		st.Status.Reasoning = true
 	case events.EventTextDelta:
+		st.Status.Reasoning = false
 		assistantDelta(st, ev.Text)
 	case events.EventToolCallStart:
 		t.tools = append(t.tools, startTool(st, ev.Name, string(ev.Arguments)))

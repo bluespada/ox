@@ -107,6 +107,10 @@ func UpdateUsage(s *Store, usage *transport.Usage, contextWindow int) {
 			st.Status.ContextWindow = figures.ContextWindow
 		}
 		st.Status.ContextUsed = figures.ContextUsed
+		// Per request, not per session: each response replaces the loading
+		// indicator's counts, and the status bar owns the session totals.
+		st.Status.TurnInput = usage.Input + usage.CacheRead + usage.CacheWrite
+		st.Status.TurnOutput = usage.Output
 	})
 }
 

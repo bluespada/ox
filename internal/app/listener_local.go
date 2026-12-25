@@ -8,6 +8,7 @@ import (
 
 // turnTopics are the event names the screen subscribes to for turn events.
 var turnTopics = []string{
+	events.EventReasoningDelta,
 	events.EventTextDelta,
 	events.EventToolCallStart,
 	events.EventToolCallEnd,
