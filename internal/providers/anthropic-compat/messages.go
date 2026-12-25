@@ -14,11 +14,14 @@ import (
 )
 
 type anthropicBlockState struct {
-	kind       string
-	startInput any
-	deltas     strings.Builder
-	toolID     string
-	toolName   string
+	kind           string
+	startInput     any
+	deltas         strings.Builder
+	toolID         string
+	toolName       string
+	thinking       strings.Builder
+	signature      strings.Builder
+	reasoningIndex int
 }
 
 type messagesStream struct {
@@ -28,6 +31,7 @@ type messagesStream struct {
 	text               strings.Builder
 	reasoning          strings.Builder
 	reasoningSignature strings.Builder
+	reasoningBlocks    []transport.ReasoningBlock
 	blocks             map[int64]*anthropicBlockState
 	pending            []transport.Event
 	done               bool
@@ -37,7 +41,11 @@ func (c *Client) StreamMessages(ctx context.Context, req *transport.Request) (tr
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	stream := c.sdk.Messages.NewStreaming(ctx, buildMessagesParams(req))
+	params, err := buildMessagesParams(req)
+	if err != nil {
+		return nil, err
+	}
+	stream := c.sdk.Messages.NewStreaming(ctx, params)
 	if err := mapAnthropicError(stream.Err()); err != nil {
 		_ = stream.Close()
 		return nil, err
@@ -50,32 +58,30 @@ func (c *Client) StreamMessages(ctx context.Context, req *transport.Request) (tr
 	}, nil
 }
 
-func buildMessagesParams(req *transport.Request) anthropic.MessageNewParams {
+func buildMessagesParams(req *transport.Request) (anthropic.MessageNewParams, error) {
+	enabled, err := reasoningEnabled(req.Effort)
+	if err != nil {
+		return anthropic.MessageNewParams{}, err
+	}
 	maxTokens := req.Model.MaxOutput
 	if maxTokens <= 0 {
 		maxTokens = defaultMaxTokens
 	}
-	budget := 0
-	if req.Model.Reasoning && reasoningEnabled(req.Effort) {
-		budget = reasoningBudget(req.Effort)
-		if room := maxTokens - minAnswerTokens; budget > room {
-			budget = room
-		}
-		if budget < minAnswerTokens {
-			budget = 0
-		}
-	}
+	thinking := req.Model.Reasoning && enabled
 	params := anthropic.MessageNewParams{
 		Model:     req.Model.ID,
 		MaxTokens: int64(maxTokens),
-		Messages:  messagesParams(req.Messages),
+		Messages:  messagesParams(req.Messages, thinking),
 	}
 	if req.System != "" {
 		params.System = []anthropic.TextBlockParam{{Text: req.System}}
 	}
-	if budget > 0 {
+	if thinking {
 		params.Thinking = anthropic.ThinkingConfigParamUnion{
-			OfEnabled: &anthropic.ThinkingConfigEnabledParam{BudgetTokens: int64(budget)},
+			OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{},
+		}
+		if effort := outputConfigEffort(req.Effort); effort != "" {
+			params.OutputConfig = anthropic.OutputConfigParam{Effort: effort}
 		}
 	} else if req.Temperature != nil {
 		params.Temperature = anthropic.Float(*req.Temperature)
@@ -83,10 +89,10 @@ func buildMessagesParams(req *transport.Request) anthropic.MessageNewParams {
 	if len(req.Tools) > 0 {
 		params.Tools = toolsParams(req.Tools)
 	}
-	return params
+	return params, nil
 }
 
-func messagesParams(messages []transport.Message) []anthropic.MessageParam {
+func messagesParams(messages []transport.Message, includeReasoning bool) []anthropic.MessageParam {
 	out := make([]anthropic.MessageParam, 0, len(messages))
 	for i := 0; i < len(messages); i++ {
 		msg := &messages[i]
@@ -97,7 +103,7 @@ func messagesParams(messages []transport.Message) []anthropic.MessageParam {
 			}
 			out = append(out, anthropic.NewUserMessage(anthropic.NewTextBlock(msg.Text)))
 		case transport.RoleAssistant:
-			blocks := assistantBlocks(msg)
+			blocks := assistantBlocks(msg, includeReasoning)
 			if len(blocks) == 0 {
 				continue
 			}
@@ -121,12 +127,27 @@ func messagesParams(messages []transport.Message) []anthropic.MessageParam {
 	return out
 }
 
-func assistantBlocks(msg *transport.Message) []anthropic.ContentBlockParamUnion {
-	blocks := make([]anthropic.ContentBlockParamUnion, 0, len(msg.ToolCalls)+2)
-	if msg.ReasoningRedacted && msg.ReasoningSignature != "" {
-		blocks = append(blocks, anthropic.NewRedactedThinkingBlock(msg.ReasoningSignature))
-	} else if msg.ReasoningSignature != "" {
-		blocks = append(blocks, anthropic.NewThinkingBlock(msg.ReasoningSignature, msg.Reasoning))
+func assistantBlocks(msg *transport.Message, includeReasoning bool) []anthropic.ContentBlockParamUnion {
+	blocks := make([]anthropic.ContentBlockParamUnion, 0, len(msg.ToolCalls)+len(msg.ReasoningBlocks)+2)
+	if includeReasoning {
+		for _, part := range msg.ReasoningBlocks {
+			if part.Redacted {
+				if part.Data != "" {
+					blocks = append(blocks, anthropic.NewRedactedThinkingBlock(part.Data))
+				}
+				continue
+			}
+			if part.Signature != "" {
+				blocks = append(blocks, anthropic.NewThinkingBlock(part.Signature, part.Text))
+			}
+		}
+		if len(msg.ReasoningBlocks) == 0 {
+			if msg.ReasoningRedacted && msg.ReasoningSignature != "" {
+				blocks = append(blocks, anthropic.NewRedactedThinkingBlock(msg.ReasoningSignature))
+			} else if msg.ReasoningSignature != "" {
+				blocks = append(blocks, anthropic.NewThinkingBlock(msg.ReasoningSignature, msg.Reasoning))
+			}
+		}
 	}
 	if msg.Text != "" {
 		blocks = append(blocks, anthropic.NewTextBlock(msg.Text))
@@ -188,20 +209,20 @@ func toolInputSchema(raw json.RawMessage) anthropic.ToolInputSchemaParam {
 	return schema
 }
 
-func reasoningBudget(effort string) int {
+func outputConfigEffort(effort string) anthropic.OutputConfigEffort {
 	switch effort {
-	case "minimal":
-		return 1024
-	case "low":
-		return 2048
+	case "minimal", "low":
+		return anthropic.OutputConfigEffortLow
 	case "medium":
-		return 4096
+		return anthropic.OutputConfigEffortMedium
 	case "high":
-		return 8192
-	case "xhigh", "max":
-		return 16384
+		return anthropic.OutputConfigEffortHigh
+	case "xhigh":
+		return anthropic.OutputConfigEffortXhigh
+	case "max":
+		return anthropic.OutputConfigEffortMax
 	default:
-		return 0
+		return ""
 	}
 }
 
@@ -291,17 +312,23 @@ func (s *messagesStream) startBlock(index int64, block *anthropic.ContentBlockSt
 			s.pending = append(s.pending, transport.Event{Type: events.EventTextDelta, Delta: block.Text})
 		}
 	case "thinking":
+		state.reasoningIndex = len(s.reasoningBlocks)
 		if block.Signature != "" {
+			state.signature.WriteString(block.Signature)
 			s.reasoningSignature.WriteString(block.Signature)
 		}
 		if block.Thinking != "" {
+			state.thinking.WriteString(block.Thinking)
 			s.reasoning.WriteString(block.Thinking)
 			s.pending = append(s.pending, transport.Event{Type: events.EventReasoningDelta, Delta: block.Thinking})
 		}
+		s.reasoningBlocks = append(s.reasoningBlocks, transport.ReasoningBlock{Text: state.thinking.String(), Signature: state.signature.String()})
 	case "redacted_thinking":
 		s.msg.ReasoningRedacted = true
 		s.reasoning.WriteString(redactedReasoning)
 		s.reasoningSignature.WriteString(block.Data)
+		state.reasoningIndex = len(s.reasoningBlocks)
+		s.reasoningBlocks = append(s.reasoningBlocks, transport.ReasoningBlock{Redacted: true, Data: block.Data})
 	case "tool_use":
 		state.startInput = block.Input
 	}
@@ -320,11 +347,19 @@ func (s *messagesStream) applyDelta(index int64, delta *anthropic.MessageStreamE
 		}
 	case "thinking_delta":
 		if delta.Thinking != "" {
+			state.thinking.WriteString(delta.Thinking)
 			s.reasoning.WriteString(delta.Thinking)
+			if state.reasoningIndex < len(s.reasoningBlocks) {
+				s.reasoningBlocks[state.reasoningIndex].Text = state.thinking.String()
+			}
 			s.pending = append(s.pending, transport.Event{Type: events.EventReasoningDelta, Delta: delta.Thinking})
 		}
 	case "signature_delta":
+		state.signature.WriteString(delta.Signature)
 		s.reasoningSignature.WriteString(delta.Signature)
+		if state.reasoningIndex < len(s.reasoningBlocks) {
+			s.reasoningBlocks[state.reasoningIndex].Signature = state.signature.String()
+		}
 	case "input_json_delta":
 		state.deltas.WriteString(delta.PartialJSON)
 	}
@@ -374,6 +409,7 @@ func (s *messagesStream) snapshot() transport.AssistantMessage {
 	s.msg.Text = s.text.String()
 	s.msg.Reasoning = s.reasoning.String()
 	s.msg.ReasoningSignature = s.reasoningSignature.String()
+	s.msg.ReasoningBlocks = append([]transport.ReasoningBlock(nil), s.reasoningBlocks...)
 	s.msg.Usage.TotalTokens = s.msg.Usage.Input + s.msg.Usage.Output + s.msg.Usage.CacheRead + s.msg.Usage.CacheWrite
 	return s.msg
 }

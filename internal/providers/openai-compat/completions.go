@@ -39,7 +39,11 @@ func (c *Client) StreamCompletions(ctx context.Context, req *transport.Request) 
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	stream := c.sdk.Chat.Completions.NewStreaming(ctx, buildCompletionsParams(req)).WithEventsMode()
+	params, err := buildCompletionsParams(req)
+	if err != nil {
+		return nil, err
+	}
+	stream := c.sdk.Chat.Completions.NewStreaming(ctx, params).WithEventsMode()
 	if err := mapOpenAIError(stream.Err()); err != nil {
 		_ = stream.Close()
 		return nil, err
@@ -52,7 +56,11 @@ func (c *Client) StreamCompletions(ctx context.Context, req *transport.Request) 
 	}, nil
 }
 
-func buildCompletionsParams(req *transport.Request) openai.ChatCompletionNewParams {
+func buildCompletionsParams(req *transport.Request) (openai.ChatCompletionNewParams, error) {
+	enabled, err := reasoningEnabled(req.Effort)
+	if err != nil {
+		return openai.ChatCompletionNewParams{}, err
+	}
 	params := openai.ChatCompletionNewParams{
 		Model:         req.Model.ID,
 		Messages:      completionsMessages(req),
@@ -67,10 +75,10 @@ func buildCompletionsParams(req *transport.Request) openai.ChatCompletionNewPara
 	if len(req.Tools) > 0 {
 		params.Tools = completionsTools(req.Tools)
 	}
-	if req.Model.Reasoning && reasoningEnabled(req.Effort) {
+	if req.Model.Reasoning && enabled {
 		params.ReasoningEffort = shared.ReasoningEffort(req.Effort)
 	}
-	return params
+	return params, nil
 }
 
 func completionsMessages(req *transport.Request) []openai.ChatCompletionMessageParamUnion {

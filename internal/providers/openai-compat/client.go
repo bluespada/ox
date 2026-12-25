@@ -97,13 +97,8 @@ func toolArguments(raw []byte) (args json.RawMessage, errText string) {
 	return json.RawMessage(trimmed), ""
 }
 
-func reasoningEnabled(effort string) bool {
-	switch effort {
-	case "", "off", "none":
-		return false
-	default:
-		return true
-	}
+func reasoningEnabled(effort string) (bool, error) {
+	return transport.EffortEnabled(effort)
 }
 
 func errorMessage(code, message string) string {

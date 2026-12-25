@@ -71,7 +71,7 @@ func TestShouldUseNoToolOutputWhenMessagesToolResultHasEmptyText(t *testing.T) {
 
 	assertJSONEqual(t, gotBody, `{
 		"model": "claude-x",
-		"max_tokens": 4096,
+		"max_tokens": 16384,
 		"messages": [
 			{"role": "user", "content": [{"type": "text", "text": "hi"}]},
 			{"role": "assistant", "content": [

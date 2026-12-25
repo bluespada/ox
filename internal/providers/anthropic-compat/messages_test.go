@@ -95,7 +95,8 @@ func TestShouldEncodeMessagesRequestWhenConversationHasToolCall(t *testing.T) {
 			"description": "run js",
 			"input_schema": {"type": "object", "properties": {"code": {"type": "string"}}}
 		}],
-		"thinking": {"type": "enabled", "budget_tokens": 4096},
+		"thinking": {"type": "adaptive"},
+		"output_config": {"effort": "medium"},
 		"stream": true
 	}`)
 }
@@ -126,7 +127,7 @@ func TestShouldOmitReasoningAndUseDefaultMaxTokensWhenMessagesModelIsNotReasonin
 
 	assertJSONEqual(t, gotBody, `{
 		"model": "claude-x",
-		"max_tokens": 4096,
+		"max_tokens": 16384,
 		"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
 		"temperature": 0.5,
 		"stream": true

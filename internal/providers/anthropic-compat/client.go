@@ -16,7 +16,7 @@ import (
 const (
 	anthropicVersion  = "2023-06-01"
 	noToolOutput      = "(no tool output)"
-	defaultMaxTokens  = 4096
+	defaultMaxTokens  = 16384
 	minAnswerTokens   = 1024
 	redactedReasoning = "[Reasoning redacted]"
 )
@@ -100,13 +100,8 @@ func toolArguments(raw []byte) (args json.RawMessage, errText string) {
 	return json.RawMessage(trimmed), ""
 }
 
-func reasoningEnabled(effort string) bool {
-	switch effort {
-	case "", "off", "none":
-		return false
-	default:
-		return true
-	}
+func reasoningEnabled(effort string) (bool, error) {
+	return transport.EffortEnabled(effort)
 }
 
 func mapAnthropicError(err error) error {

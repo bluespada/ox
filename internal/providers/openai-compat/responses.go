@@ -37,7 +37,11 @@ func (c *Client) StreamResponses(ctx context.Context, req *transport.Request) (t
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	stream := c.sdk.Responses.NewStreaming(ctx, buildResponsesParams(req))
+	params, err := buildResponsesParams(req)
+	if err != nil {
+		return nil, err
+	}
+	stream := c.sdk.Responses.NewStreaming(ctx, params)
 	if err := mapOpenAIError(stream.Err()); err != nil {
 		_ = stream.Close()
 		return nil, err
@@ -52,7 +56,11 @@ func (c *Client) StreamResponses(ctx context.Context, req *transport.Request) (t
 	}, nil
 }
 
-func buildResponsesParams(req *transport.Request) responses.ResponseNewParams {
+func buildResponsesParams(req *transport.Request) (responses.ResponseNewParams, error) {
+	enabled, err := reasoningEnabled(req.Effort)
+	if err != nil {
+		return responses.ResponseNewParams{}, err
+	}
 	params := responses.ResponseNewParams{
 		Model: req.Model.ID,
 		Input: responses.ResponseNewParamsInputUnion{OfInputItemList: responsesInput(req)},
@@ -70,13 +78,13 @@ func buildResponsesParams(req *transport.Request) responses.ResponseNewParams {
 	if len(req.Tools) > 0 {
 		params.Tools = responsesTools(req.Tools)
 	}
-	if req.Model.Reasoning && reasoningEnabled(req.Effort) {
+	if req.Model.Reasoning && enabled {
 		params.Reasoning = shared.ReasoningParam{
 			Effort:  shared.ReasoningEffort(req.Effort),
 			Summary: shared.ReasoningSummaryAuto,
 		}
 	}
-	return params
+	return params, nil
 }
 
 func responsesInput(req *transport.Request) []responses.ResponseInputItemUnionParam {
