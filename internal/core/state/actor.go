@@ -108,6 +108,7 @@ type Actor[S, M any] struct {
 	apply    func(*S, M)
 	msgs     *ring[M]
 	reads    *readRing[S]
+	wakeup   chan struct{}
 	closed   atomic.Bool
 	stopping atomic.Bool
 	stopped  atomic.Bool
@@ -130,10 +131,11 @@ func New[S, M any](initial S, capacity int, apply func(*S, M)) (*Actor[S, M], er
 		capacity = defaultCapacity
 	}
 	return &Actor[S, M]{
-		apply: apply,
-		msgs:  newRing[M](capacity),
-		reads: newReadRing[S](capacity),
-		state: initial,
+		apply:  apply,
+		msgs:   newRing[M](capacity),
+		reads:  newReadRing[S](capacity),
+		wakeup: make(chan struct{}, 1),
+		state:  initial,
 	}, nil
 }
 
@@ -146,7 +148,17 @@ func (a *Actor[S, M]) Send(m M) error {
 	if !a.msgs.write(m) {
 		return ErrFull
 	}
+	a.wake()
 	return nil
+}
+
+// wake nudges the owner out of its idle wait. The channel is buffered one deep:
+// a signal already pending means the owner has work it has not drained yet.
+func (a *Actor[S, M]) wake() {
+	select {
+	case a.wakeup <- struct{}{}:
+	default:
+	}
 }
 
 // Read runs req's function with the live state on the owner goroutine and
@@ -166,6 +178,7 @@ func (a *Actor[S, M]) Read(req *ReadReq[S]) error {
 	if !a.reads.write(req) {
 		return ErrFull
 	}
+	a.wake()
 	for !req.done.Load() {
 		if a.stopped.Load() {
 			if req.done.Load() {
@@ -185,6 +198,7 @@ func (a *Actor[S, M]) Close() {
 	}
 	a.closed.Store(true)
 	a.stopping.Store(true)
+	a.wake()
 }
 
 // Run applies queued messages until ctx is done or Close is called, then
@@ -202,8 +216,12 @@ func (a *Actor[S, M]) Run(ctx context.Context) error {
 			a.stopped.Store(true)
 			return nil
 		}
-		if !a.step() {
-			runtime.Gosched()
+		if a.step() {
+			continue
+		}
+		select {
+		case <-a.wakeup:
+		case <-ctx.Done():
 		}
 	}
 }

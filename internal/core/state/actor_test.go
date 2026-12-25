@@ -5,7 +5,9 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 type message struct {
@@ -317,4 +319,44 @@ func TestShouldNotAllocateWhenSending(t *testing.T) {
 		t.Errorf("allocs per Send = %v, want 0", allocs)
 	}
 	stop()
+}
+
+// An idle owner must park on its wakeup channel instead of spinning, or every
+// controller burns a core and starves the render loop.
+func TestShouldNotSpinWhenIdleWithoutMessages(t *testing.T) {
+	actor := newCounter(t, 0, 4)
+	stop := runCounter(actor)
+	t.Cleanup(stop)
+
+	before, after := cpuTime(t), time.Time{}
+	_ = after
+	time.Sleep(200 * time.Millisecond)
+	used := cpuTime(t) - before
+	if used > 80*time.Millisecond {
+		t.Fatalf("idle actor used %v CPU over 200ms, want parked", used)
+	}
+}
+
+// A wake from Send after the owner parked still applies the message.
+func TestShouldApplyMessageAfterOwnerParked(t *testing.T) {
+	actor := newCounter(t, 0, 4)
+	stop := runCounter(actor)
+	t.Cleanup(stop)
+
+	time.Sleep(50 * time.Millisecond)
+	if err := actor.Send(message{Delta: 2}); err != nil {
+		t.Fatalf("Send error: %v", err)
+	}
+	if got := readSum(t, actor); got != 2 {
+		t.Fatalf("sum = %d, want 2 after wake", got)
+	}
+}
+
+func cpuTime(t *testing.T) time.Duration {
+	t.Helper()
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
+		t.Fatalf("Getrusage error: %v", err)
+	}
+	return time.Duration(ru.Utime.Sec)*time.Second + time.Duration(ru.Utime.Usec)*time.Microsecond
 }
