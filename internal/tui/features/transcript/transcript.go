@@ -53,6 +53,7 @@ type Component struct {
 	scroll  scroller
 	streams map[int]streamTrack
 	heights map[int]rowHeight
+	cache   map[int]rowElement
 	chrome  func() int
 }
 
@@ -84,6 +85,7 @@ func New(store *state.Store, chrome func() int) *Component {
 		scroll:  scroller{offset: offset, pinned: true},
 		streams: map[int]streamTrack{},
 		heights: map[int]rowHeight{},
+		cache:   map[int]rowElement{},
 		chrome:  chrome,
 	}
 }
@@ -134,6 +136,11 @@ func (c *Component) Render() ranch.Element {
 			delete(c.heights, index)
 		}
 	}
+	for index := range c.cache {
+		if index >= len(entries) {
+			delete(c.cache, index)
+		}
+	}
 
 	// elapsed reports how long the answer at index i has been streaming.
 	elapsed := func(index int, extraMs int) int {
@@ -177,6 +184,7 @@ func (c *Component) Render() ranch.Element {
 			items:   rows,
 			width:   width,
 			heights: c.heights,
+			cache:   c.cache,
 			row: func(row rowItem) ranch.Element {
 				return rowFor(row.entry, colors, width, elapsed(row.index, 0))
 			},
@@ -211,13 +219,39 @@ type itemList struct {
 	items   []rowItem
 	width   int
 	heights map[int]rowHeight
+	cache   map[int]rowElement
 	row     func(rowItem) ranch.Element
 	extent  int
 }
 
+// rowElementKey identifies a cached row element by the entry version and the
+// width it was laid out at. A settled row's element is reused across frames;
+// a pending row renders every frame because its markdown ages.
+type rowElementKey struct {
+	version uint64
+	width   int
+}
+
+type rowElement struct {
+	key     rowElementKey
+	element ranch.Element
+}
+
 func (l *itemList) ItemCount() int { return len(l.items) }
 
-func (l *itemList) Item(i int) ranch.Element { return l.row(l.items[i]) }
+func (l *itemList) Item(i int) ranch.Element {
+	item := l.items[i]
+	if item.entry.Pending {
+		return l.row(item)
+	}
+	key := rowElementKey{version: item.entry.Version(), width: l.width}
+	if cached, ok := l.cache[item.index]; ok && cached.key == key {
+		return cached.element
+	}
+	element := l.row(item)
+	l.cache[item.index] = rowElement{key: key, element: element}
+	return element
+}
 
 // ItemExtent reports the cached height of item i plus the one-row gap after
 // it, measuring the row once per entry version and width.
