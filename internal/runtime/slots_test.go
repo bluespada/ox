@@ -155,3 +155,36 @@ func TestShouldServeAllBorrowersWhenTwoSlotsShareLoad(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestShouldCloseLeaseToolWhenReleaseRuns(t *testing.T) {
+	m := newTestManager(1)
+	t.Cleanup(func() { _ = m.Close(context.Background()) })
+	var first *CodemodeTool
+	lease, release, err := m.Borrow(context.Background(), func() *CodemodeTool {
+		first = testBuild()
+		return first
+	})
+	if err != nil {
+		t.Fatalf("Borrow() error = %v", err)
+	}
+	if got := evalCode(t, lease, "globalThis.kept = 1; 'made'"); got != "made" {
+		t.Fatalf("eval = %q, want made", got)
+	}
+	release()
+
+	second := testBuild()
+	lease2, release2, err := m.Borrow(context.Background(), func() *CodemodeTool { return second })
+	if err != nil {
+		t.Fatalf("second Borrow() error = %v", err)
+	}
+	defer release2()
+	if got := evalCode(t, lease2, "1 + 1"); got != "2" {
+		t.Fatalf("second lease eval = %q, want 2", got)
+	}
+	if !first.closed.Load() {
+		t.Error("first lease tool still open after release, want it closed")
+	}
+	if first.currentRuntime() != nil {
+		t.Error("first lease tool still holds a runtime after release, want it dropped")
+	}
+}
