@@ -143,3 +143,36 @@ func TestShouldPrintHelpWhenHelpFlagPassed(t *testing.T) {
 		t.Errorf("help missing no-session flag: %q", text)
 	}
 }
+
+func TestShouldUseDefaultPortWhenDebugPprofBare(t *testing.T) {
+	got, _ := runWith(t, []string{"--debug-pprof"})
+
+	if got.DebugPprof != DefaultDebugPprofPort {
+		t.Errorf("DebugPprof = %d, want %d", got.DebugPprof, DefaultDebugPprofPort)
+	}
+}
+
+func TestShouldUseGivenPortWhenDebugPprofHasValue(t *testing.T) {
+	got, _ := runWith(t, []string{"--debug-pprof=9090"})
+
+	if got.DebugPprof != 9090 {
+		t.Errorf("DebugPprof = %d, want 9090", got.DebugPprof)
+	}
+}
+
+func TestShouldLeaveDebugPprofOffWhenFlagAbsent(t *testing.T) {
+	got, _ := runWith(t, []string{"hi"})
+
+	if got.DebugPprof != 0 {
+		t.Errorf("DebugPprof = %d, want 0", got.DebugPprof)
+	}
+}
+
+func TestShouldRejectInvalidDebugPprofPort(t *testing.T) {
+	cmd := New("dev", nil)
+	cmd.SetArgs([]string{"--debug-pprof=70000"})
+	cmd.SetOut(io.Discard)
+	if err := cmd.ExecuteContext(context.Background()); err == nil {
+		t.Error("Execute error = nil, want invalid port error")
+	}
+}

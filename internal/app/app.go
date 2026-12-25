@@ -16,6 +16,7 @@ import (
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/bus"
 	"github.com/bluespada/ox/internal/core/sessions"
+	"github.com/bluespada/ox/internal/pprof"
 	"github.com/bluespada/ox/internal/providers"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
@@ -33,6 +34,8 @@ type Options struct {
 	NoSkills  bool
 	NoSession bool
 	NoTools   bool
+	// DebugPprof is the loopback port for net/http/pprof; 0 disables it.
+	DebugPprof int
 }
 
 // App holds one ox runtime: config snapshot, provider selection, session, and
@@ -117,6 +120,13 @@ func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer,
 	}
 	if errOut == nil {
 		errOut = os.Stderr
+	}
+	if opts.DebugPprof != 0 {
+		stop, err := pprof.Start(opts.DebugPprof)
+		if err != nil {
+			return err
+		}
+		defer stop()
 	}
 	cwd := deps.cwd
 	if cwd == "" {

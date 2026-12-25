@@ -8,9 +8,13 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
+
+// DefaultDebugPprofPort is used when --debug-pprof is passed without a value.
+const DefaultDebugPprofPort = 6060
 
 type Options struct {
 	Model     string
@@ -20,6 +24,8 @@ type Options struct {
 	NoSkills  bool
 	NoSession bool
 	NoTools   bool
+	// DebugPprof is the loopback port for net/http/pprof; 0 disables it.
+	DebugPprof int
 }
 
 func (o Options) NonInteractive() bool { return o.Prompt != "" }
@@ -95,6 +101,40 @@ func (f *FlagSet) BoolVar(p *bool, name string, value bool, usage string) {
 func (f *FlagSet) BoolVarP(p *bool, name, short string, value bool, usage string) {
 	f.fs.BoolVar(p, name, value, usage)
 	f.bindShort(short, name)
+}
+
+// portValue is an optional-value flag: bare --name yields bareValue,
+// --name=9090 yields 9090.
+type portValue struct {
+	p         *int
+	bareValue int
+}
+
+func (v portValue) String() string {
+	if v.p == nil {
+		return strconv.Itoa(v.bareValue)
+	}
+	return strconv.Itoa(*v.p)
+}
+
+func (v portValue) Set(s string) error {
+	if s == "true" {
+		*v.p = v.bareValue
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("port must be 1-65535, got %q", s)
+	}
+	*v.p = n
+	return nil
+}
+
+func (portValue) IsBoolFlag() bool { return true }
+
+// PortVar registers an optional-value port flag.
+func (f *FlagSet) PortVar(p *int, name string, bareValue int, usage string) {
+	f.fs.Var(portValue{p: p, bareValue: bareValue}, name, usage)
 }
 
 func isBool(fl *flag.Flag) bool {
@@ -408,5 +448,6 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.BoolVarP(&opts.NoSkills, "no-skills", "s", false, "run with no skills")
 	flags.BoolVarP(&opts.NoSession, "no-session", "n", false, "run without a session")
 	flags.BoolVarP(&opts.NoTools, "no-tools", "t", false, "run with no tools")
+	flags.PortVar(&opts.DebugPprof, "debug-pprof", DefaultDebugPprofPort, "serve net/http/pprof on 127.0.0.1:<port> (default 6060)")
 	return cmd
 }
