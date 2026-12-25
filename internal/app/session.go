@@ -48,8 +48,7 @@ func newTurnController(ctx context.Context, app *App, store *state.Store) *turnC
 		Context: ctx,
 		Queue:   queue,
 		Turn: func(ctx context.Context, prompt string, hooks agent.Hooks) error {
-			_, err := adapter.app.runTurnHooks(ctx, prompt, hooks)
-			return err
+			return adapter.app.runTurnTo(ctx, prompt, agent.DiscardOutput{}, hooks)
 		},
 		Emit:    adapter.emit,
 		Observe: adapter,

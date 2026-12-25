@@ -1,0 +1,250 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"io"
+
+	"github.com/bluespada/ox/internal/core/sessions"
+	"github.com/bluespada/ox/internal/schema/events"
+	"github.com/bluespada/ox/internal/schema/events/payload"
+	"github.com/bluespada/ox/internal/schema/transport"
+)
+
+// TurnOutput is where a turn reports its visible output. The line-mode
+// terminal and the TUI sink implement the same events differently: lines of
+// text for the terminal, structured transcript entries for the TUI.
+type TurnOutput interface {
+	Text(delta string) error
+	Newline() error
+	ToolStart(name, args string) error
+	ToolEnd(name, result, errText string) error
+	ToolCancel(name string) error
+	// Writer receives raw tool-runtime output such as codemode trace lines.
+	Writer() io.Writer
+}
+
+// LineTerminal is the subset of the line-mode terminal a LineOutput writes to.
+type LineTerminal interface {
+	Write(text string) error
+	WriteLine(text string) error
+}
+
+// LineOutput writes a turn as plain lines to the line-mode terminal.
+type LineOutput struct {
+	term LineTerminal
+	out  io.Writer
+}
+
+// NewLineOutput builds the line-mode output over term, with raw tool output
+// written to out.
+func NewLineOutput(term LineTerminal, out io.Writer) LineOutput {
+	return LineOutput{term: term, out: out}
+}
+
+func (o LineOutput) Writer() io.Writer { return o.out }
+
+func (o LineOutput) Text(delta string) error { return o.term.Write(delta) }
+
+func (o LineOutput) Newline() error { return o.term.WriteLine("") }
+
+func (o LineOutput) ToolStart(name, args string) error {
+	line := "tool_call_start: " + name
+	if args != "" {
+		line += " " + args
+	}
+	return o.term.WriteLine(line)
+}
+
+func (o LineOutput) ToolEnd(name, result, errText string) error {
+	line := "tool_call_end: " + name
+	if errText != "" {
+		line += " error: " + errText
+	} else if result != "" {
+		line += " " + result
+	}
+	return o.term.WriteLine(line)
+}
+
+func (o LineOutput) ToolCancel(name string) error {
+	return o.term.WriteLine("tool_call_canceled: " + name)
+}
+
+// DiscardOutput is a TurnOutput that writes nothing.
+type DiscardOutput struct{}
+
+func (DiscardOutput) Text(string) error                    { return nil }
+func (DiscardOutput) Newline() error                       { return nil }
+func (DiscardOutput) ToolStart(string, string) error       { return nil }
+func (DiscardOutput) ToolEnd(string, string, string) error { return nil }
+func (DiscardOutput) ToolCancel(string) error              { return nil }
+func (DiscardOutput) Writer() io.Writer                    { return io.Discard }
+
+// Turn holds one turn's dependencies: the request and stream to run, the tool
+// slot to borrow, and the callbacks that publish events and persist steps.
+type Turn struct {
+	// AgentID stamps every published turn event.
+	AgentID ID
+	// Seq numbers the turn's events; nil starts a fresh sequence.
+	Seq *Seq
+	// Request carries the model, system prompt, history, and user input.
+	Request *transport.Request
+	// Stream opens the provider stream for each request.
+	Stream StreamFunc
+	// Borrow leases the codemode tool for the turn and returns its release.
+	// Nil runs without tools.
+	Borrow func(ctx context.Context, out io.Writer) (Tool, func(), error)
+	// OnStep runs after one response completes, before the next request.
+	OnStep func(Step) error
+	// Emit publishes one stamped turn event; nil drops events.
+	Emit func(payload.TurnEvent)
+	// Hooks connect the turn to steering, follow-up, and the controller.
+	Hooks Hooks
+	// Store persists the user message and each completed step; nil keeps the
+	// turn off disk.
+	Store *sessions.Store
+	// UserText is the prompt recorded in Store before the first request.
+	UserText string
+	// ContextWindow is the model's context window, handed to Hooks.OnUsage.
+	ContextWindow int
+	// Cost prices one response at the model's rates; nil leaves cost unset.
+	Cost func(usage *transport.Usage) *transport.Cost
+}
+
+// RunTurn runs one turn: it publishes the turn's events, runs the agent until
+// the model stops calling tools, and publishes the turn end. It returns the
+// completed steps.
+func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
+	if out == nil {
+		out = DiscardOutput{}
+	}
+	seq := t.Seq
+	if seq == nil {
+		seq = &Seq{}
+	}
+	publish := func(ev payload.TurnEvent) {
+		if t.Emit == nil {
+			return
+		}
+		ev.Agent = t.AgentID.String()
+		ev.Seq = seq.Next()
+		t.Emit(ev)
+	}
+	printed := false
+	onEvent := func(ev transport.Event) error {
+		switch ev.Type {
+		case events.EventReasoningDelta:
+			if ev.Delta == "" {
+				return nil
+			}
+			publish(payload.TurnEvent{Type: events.EventReasoningDelta})
+			return nil
+		case events.EventTextDelta:
+			if ev.Delta == "" {
+				return nil
+			}
+			publish(payload.TurnEvent{Type: events.EventTextDelta, Text: ev.Delta})
+			if err := out.Text(ev.Delta); err != nil {
+				return err
+			}
+			printed = true
+		case events.EventDone, events.EventError:
+			done := payload.TurnEvent{Type: ev.Type, Error: ev.Error}
+			if ev.Message != nil {
+				done.Message = ev.Message.Text
+			}
+			publish(done)
+			if !printed {
+				return nil
+			}
+			printed = false
+			return out.Newline()
+		case events.EventToolCallStart:
+			if ev.ToolCall == nil {
+				return nil
+			}
+			publish(payload.TurnEvent{Type: events.EventToolCallStart, Name: ev.ToolCall.Name, Arguments: ev.ToolCall.Arguments})
+			return out.ToolStart(ev.ToolCall.Name, string(ev.ToolCall.Arguments))
+		case events.EventToolCallEnd:
+			if ev.ToolCall == nil {
+				return nil
+			}
+			publish(payload.TurnEvent{Type: events.EventToolCallEnd, Name: ev.ToolCall.Name, Result: ev.Result, Error: ev.Error})
+			return out.ToolEnd(ev.ToolCall.Name, ev.Result, ev.Error)
+		case events.EventToolCallCanceled:
+			if ev.ToolCall == nil {
+				return nil
+			}
+			publish(payload.TurnEvent{Type: events.EventToolCallCanceled, Name: ev.ToolCall.Name, Canceled: true})
+			return out.ToolCancel(ev.ToolCall.Name)
+		}
+		return nil
+	}
+	if t.Store != nil {
+		user := transport.Message{Role: transport.RoleUser, Text: t.UserText}
+		if _, err := t.Store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
+			return nil, err
+		}
+	}
+	onStep := func(step Step) error {
+		if step.Usage != nil {
+			if t.Cost != nil {
+				step.Usage.Cost = t.Cost(step.Usage)
+			}
+			if t.Hooks.OnUsage != nil {
+				t.Hooks.OnUsage(step.Usage, t.ContextWindow)
+			}
+		}
+		if t.OnStep != nil {
+			if err := t.OnStep(step); err != nil {
+				return err
+			}
+		}
+		if t.Store == nil {
+			return nil
+		}
+		meta := sessions.MessageMeta{
+			Model:      step.Model,
+			StopReason: step.StopReason,
+			Error:      step.Error,
+			Usage:      step.Usage,
+		}
+		_, err := t.Store.AppendMessage(&step.Message, meta)
+		return err
+	}
+	var tools []Tool
+	release := func() {}
+	if t.Borrow != nil {
+		tool, releaseTool, err := t.Borrow(ctx, out.Writer())
+		if err != nil {
+			return nil, err
+		}
+		release = releaseTool
+		tools = []Tool{tool}
+	}
+	defer release()
+	built := New(t.AgentID, Options{
+		Tools:       tools,
+		OnStep:      onStep,
+		Steering:    t.Hooks.Steering,
+		FollowUp:    t.Hooks.FollowUp,
+		OnDelivered: t.Hooks.OnDelivered,
+	})
+	if t.Hooks.OnAgent != nil {
+		t.Hooks.OnAgent(built)
+	}
+	steps, err := built.Run(ctx, t.Stream, t.Request, onEvent)
+	if err != nil {
+		if errors.Is(err, ErrCanceled) {
+			publish(payload.TurnEvent{Type: events.EventTurnCanceled, Error: "canceled"})
+		} else {
+			publish(payload.TurnEvent{Type: events.EventTurnEnd, Error: err.Error()})
+		}
+		if printed {
+			_ = out.Newline()
+		}
+		return nil, err
+	}
+	publish(payload.TurnEvent{Type: events.EventTurnEnd})
+	return steps, nil
+}

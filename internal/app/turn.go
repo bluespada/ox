@@ -2,16 +2,13 @@ package app
 
 import (
 	"context"
-	"errors"
 	"io"
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
 	coreskills "github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/runtime"
-	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
-	"github.com/bluespada/ox/internal/schema/sessions"
 	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tools"
 	"github.com/bluespada/ox/internal/tools/edit"
@@ -21,83 +18,21 @@ import (
 	"github.com/bluespada/ox/internal/tools/write"
 )
 
-// turnOutput is where a turn reports its visible output. The line-mode
-// terminal and the TUI sink implement the same events differently: lines of
-// text for the terminal, structured transcript entries for the TUI.
-type turnOutput interface {
-	Text(delta string) error
-	Newline() error
-	ToolStart(name, args string) error
-	ToolEnd(name, result, errText string) error
-	ToolCancel(name string) error
-	// Writer receives raw tool-runtime output such as codemode trace lines.
-	Writer() io.Writer
-}
-
-// lineTurnOutput writes the turn as plain lines to the line-mode terminal.
-type lineTurnOutput struct {
-	term interface {
-		Write(string) error
-		WriteLine(string) error
-	}
-	out io.Writer
-}
-
-func (o lineTurnOutput) Writer() io.Writer { return o.out }
-
-func (o lineTurnOutput) Text(delta string) error { return o.term.Write(delta) }
-
-func (o lineTurnOutput) Newline() error { return o.term.WriteLine("") }
-
-func (o lineTurnOutput) ToolStart(name, args string) error {
-	line := "tool_call_start: " + name
-	if args != "" {
-		line += " " + args
-	}
-	return o.term.WriteLine(line)
-}
-
-func (o lineTurnOutput) ToolEnd(name, result, errText string) error {
-	line := "tool_call_end: " + name
-	if errText != "" {
-		line += " error: " + errText
-	} else if result != "" {
-		line += " " + result
-	}
-	return o.term.WriteLine(line)
-}
-
-func (o lineTurnOutput) ToolCancel(name string) error {
-	return o.term.WriteLine("tool_call_canceled: " + name)
-}
-
 func (a *App) runTurn(ctx context.Context, text string) error {
-	return a.runTurnTo(ctx, text, lineTurnOutput{term: a.term, out: a.out})
+	return a.runTurnTo(ctx, text, agent.NewLineOutput(a.term, a.out), agent.Hooks{})
 }
 
-func (a *App) runTurnTo(ctx context.Context, text string, out turnOutput) error {
-	return a.runTurnWith(ctx, text, out, agent.Hooks{})
-}
-
-// runTurnHooks runs one controller-started turn on the screen: output goes to
-// the bus, so the screen's subscription folds it into the store.
-func (a *App) runTurnHooks(ctx context.Context, text string, hooks agent.Hooks) ([]agent.Step, error) {
-	return a.runTurnSteps(ctx, text, discardTurnOutput{}, hooks)
-}
-
-func (a *App) runTurnWith(ctx context.Context, text string, out turnOutput, hooks agent.Hooks) error {
-	_, err := a.runTurnSteps(ctx, text, out, hooks)
-	return err
-}
-
-func (a *App) runTurnSteps(ctx context.Context, text string, out turnOutput, hooks agent.Hooks) ([]agent.Step, error) {
+// runTurnTo runs one turn. The agent package owns the turn loop: publishing
+// events, persisting steps, and settling the turn end. This function only
+// assembles the turn's dependencies.
+func (a *App) runTurnTo(ctx context.Context, text string, out agent.TurnOutput, hooks agent.Hooks) error {
 	selected, err := a.selectCurrentModel()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	streamFn, err := selected.streamFunc(a.providerRegistry(), a.httpClient, a.lookupEnv)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	streamFn = a.pooledStream(streamFn)
 	skillRegistry := a.skillRegistry()
@@ -106,136 +41,53 @@ func (a *App) runTurnSteps(ctx context.Context, text string, out turnOutput, hoo
 	list = a.poolTools(list)
 	system, err := a.buildSystemPrompt(&selected, skillRegistry)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	store, err := a.ensureStore()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if store != nil && a.agentID != "" && store.AgentID() != a.agentID.String() {
 		if err := store.SetAgentID(a.agentID.String()); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	request := a.buildRequest(&selected, text, system)
-	if store != nil {
-		user := transport.Message{Role: transport.RoleUser, Text: text}
-		if _, err := store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
-			return nil, err
-		}
+	turn := agent.Turn{
+		AgentID:       a.agentID,
+		Seq:           hooks.Seq,
+		Request:       request,
+		Stream:        streamFn,
+		Emit:          func(ev payload.TurnEvent) { a.emit(ev.Type, ev) },
+		Hooks:         hooks,
+		Store:         store,
+		UserText:      text,
+		ContextWindow: selected.model.MaxContext,
+		Cost: func(usage *transport.Usage) *transport.Cost {
+			return config.CalculateCost(selected.model.Cost, usage)
+		},
 	}
-	seq := hooks.Seq
-	if seq == nil {
-		seq = &agent.Seq{}
+	turn.Borrow = func(ctx context.Context, out io.Writer) (agent.Tool, func(), error) {
+		lease, release, err := layer.slots.Borrow(ctx, func() *runtime.CodemodeTool {
+			return a.buildCodemode(list, out)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return &leasedCodemode{lease: lease}, release, nil
 	}
-	publish := func(ev payload.TurnEvent) {
-		ev.Agent = a.agentID.String()
-		ev.Seq = seq.Next()
-		a.emit(ev.Type, ev)
-	}
-	printed := false
-	onEvent := func(ev transport.Event) error {
-		switch ev.Type {
-		case events.EventReasoningDelta:
-			if ev.Delta == "" {
-				return nil
-			}
-			publish(payload.TurnEvent{Type: events.EventReasoningDelta})
-			return nil
-		case events.EventTextDelta:
-			if ev.Delta == "" {
-				return nil
-			}
-			publish(payload.TurnEvent{Type: events.EventTextDelta, Text: ev.Delta})
-			if err := out.Text(ev.Delta); err != nil {
-				return err
-			}
-			printed = true
-		case events.EventDone, events.EventError:
-			done := payload.TurnEvent{Type: ev.Type, Error: ev.Error}
-			if ev.Message != nil {
-				done.Message = ev.Message.Text
-			}
-			publish(done)
-			if !printed {
-				return nil
-			}
-			printed = false
-			return out.Newline()
-		case events.EventToolCallStart:
-			if ev.ToolCall == nil {
-				return nil
-			}
-			publish(payload.TurnEvent{Type: events.EventToolCallStart, Name: ev.ToolCall.Name, Arguments: ev.ToolCall.Arguments})
-			return out.ToolStart(ev.ToolCall.Name, string(ev.ToolCall.Arguments))
-		case events.EventToolCallEnd:
-			if ev.ToolCall == nil {
-				return nil
-			}
-			publish(payload.TurnEvent{Type: events.EventToolCallEnd, Name: ev.ToolCall.Name, Result: ev.Result, Error: ev.Error})
-			return out.ToolEnd(ev.ToolCall.Name, ev.Result, ev.Error)
-		case events.EventToolCallCanceled:
-			if ev.ToolCall == nil {
-				return nil
-			}
-			publish(payload.TurnEvent{Type: events.EventToolCallCanceled, Name: ev.ToolCall.Name, Canceled: true})
-			return out.ToolCancel(ev.ToolCall.Name)
-		}
-		return nil
-	}
-	onStep := func(step agent.Step) error {
-		if step.Usage != nil {
-			step.Usage.Cost = config.CalculateCost(selected.model.Cost, step.Usage)
-			if hooks.OnUsage != nil {
-				hooks.OnUsage(step.Usage, selected.model.MaxContext)
-			}
-		}
-		if store == nil {
-			return nil
-		}
-		meta := sessions.MessageMeta{
-			Model:      step.Model,
-			StopReason: step.StopReason,
-			Error:      step.Error,
-			Usage:      step.Usage,
-		}
-		_, err := store.AppendMessage(&step.Message, meta)
+	steps, err := agent.RunTurn(ctx, turn, out)
+	if err != nil {
 		return err
 	}
-	lease, release, err := layer.slots.Borrow(ctx, func() *runtime.CodemodeTool {
-		return a.buildCodemode(list, out.Writer())
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	codemode := &leasedCodemode{lease: lease}
-	built := a.buildAgent(onStep, codemode, hooks)
-	if hooks.OnAgent != nil {
-		hooks.OnAgent(built)
-	}
-	steps, err := built.Run(ctx, streamFn, request, onEvent)
-	if err != nil {
-		if errors.Is(err, agent.ErrCanceled) {
-			publish(payload.TurnEvent{Type: events.EventTurnCanceled, Error: "canceled"})
-		} else {
-			publish(payload.TurnEvent{Type: events.EventTurnEnd, Error: err.Error()})
+	if store == nil {
+		user := transport.Message{Role: transport.RoleUser, Text: text}
+		a.history = append(a.history, user)
+		for i := range steps {
+			a.history = append(a.history, steps[i].Message)
 		}
-		if printed {
-			_ = out.Newline()
-		}
-		return nil, err
 	}
-	publish(payload.TurnEvent{Type: events.EventTurnEnd})
-	if store != nil {
-		return nil, nil
-	}
-	user := transport.Message{Role: transport.RoleUser, Text: text}
-	a.history = append(a.history, user)
-	for i := range steps {
-		a.history = append(a.history, steps[i].Message)
-	}
-	return steps, nil
+	return nil
 }
 
 func (a *App) buildCodemode(list []tools.Tool, out io.Writer) *runtime.CodemodeTool {
@@ -243,16 +95,6 @@ func (a *App) buildCodemode(list []tools.Tool, out io.Writer) *runtime.CodemodeT
 	options.Stdout = out
 	options.Stderr = out
 	return runtime.NewCodemodeTool(&options, out, list...)
-}
-
-func (a *App) buildAgent(onStep func(agent.Step) error, codemode agent.Tool, hooks agent.Hooks) *agent.Agent {
-	return agent.New(a.agentID, agent.Options{
-		Tools:       []agent.Tool{codemode},
-		OnStep:      onStep,
-		Steering:    hooks.Steering,
-		FollowUp:    hooks.FollowUp,
-		OnDelivered: hooks.OnDelivered,
-	})
 }
 
 // buildTools returns the tools bound as codemode opcodes for one turn.

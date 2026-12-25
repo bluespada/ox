@@ -114,15 +114,3 @@ func screenTheme(in io.Reader, out io.Writer) uikit.Theme {
 	}
 	return tuitheme.Detect(inFile, outFile)
 }
-
-// discardTurnOutput is the turn output for the screen. runTurnTo publishes
-// every turn event on the bus, and the screen's subscription folds those into
-// the store, so this output writes nothing itself.
-type discardTurnOutput struct{}
-
-func (discardTurnOutput) Text(string) error                    { return nil }
-func (discardTurnOutput) Newline() error                       { return nil }
-func (discardTurnOutput) ToolStart(string, string) error       { return nil }
-func (discardTurnOutput) ToolEnd(string, string, string) error { return nil }
-func (discardTurnOutput) ToolCancel(string) error              { return nil }
-func (discardTurnOutput) Writer() io.Writer                    { return io.Discard }

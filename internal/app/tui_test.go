@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/bus"
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
@@ -46,7 +47,7 @@ func TestShouldPublishSequencedTurnEventsOnOwnedTopics(t *testing.T) {
 		lookupEnv:  env.lookupEnv,
 		snapshot:   snapshot,
 	}
-	if err := a.runTurnTo(context.Background(), "hi", discardTurnOutput{}); err != nil {
+	if err := a.runTurnTo(context.Background(), "hi", agent.DiscardOutput{}, agent.Hooks{}); err != nil {
 		t.Fatalf("runTurnTo error: %v", err)
 	}
 	seen := map[uint64]payload.TurnEvent{}

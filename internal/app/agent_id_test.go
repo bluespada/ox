@@ -76,7 +76,7 @@ func TestShouldStampAgentOnTurnEventsWhenTurnRuns(t *testing.T) {
 		}
 	}
 
-	if err := a.runTurnTo(context.Background(), "hi", discardTurnOutput{}); err != nil {
+	if err := a.runTurnTo(context.Background(), "hi", agent.DiscardOutput{}, agent.Hooks{}); err != nil {
 		t.Fatalf("runTurnTo error: %v", err)
 	}
 
@@ -137,7 +137,7 @@ func TestShouldStampAgentOnQueueEventsWhenQueueEmits(t *testing.T) {
 
 func TestShouldRecordAgentIDInSessionMetaWhenTurnRuns(t *testing.T) {
 	a, _ := newAgentIDApp(t, `{"defaultModel":"test/m"}`)
-	if err := a.runTurnTo(context.Background(), "hi", discardTurnOutput{}); err != nil {
+	if err := a.runTurnTo(context.Background(), "hi", agent.DiscardOutput{}, agent.Hooks{}); err != nil {
 		t.Fatalf("runTurnTo error: %v", err)
 	}
 	store := a.activeStore()
