@@ -232,16 +232,14 @@ func replayEntries(saved []sessions.Entry) []state.Entry {
 		}
 	}
 	entries := make([]state.Entry, 0, len(saved))
-	var compact *state.Entry
 	for _, entry := range saved {
 		if entry.Compaction != nil {
-			row := state.Entry{
+			entries = append(entries, state.Entry{
 				Role:         state.RoleCompact,
 				Text:         entry.Compaction.Summary,
 				TokensBefore: entry.Compaction.TokensBefore,
 				TokensAfter:  entry.Compaction.TokensAfter,
-			}
-			compact = &row
+			})
 			continue
 		}
 		if entry.Message == nil {
@@ -264,9 +262,6 @@ func replayEntries(saved []sessions.Entry) []state.Entry {
 			}
 			entries = append(entries, row)
 		}
-	}
-	if compact != nil {
-		entries = append(entries, *compact)
 	}
 	return entries
 }

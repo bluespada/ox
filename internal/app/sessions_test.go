@@ -69,15 +69,20 @@ func TestShouldReplayCompactionRowWhenResumingCompactedSession(t *testing.T) {
 		t.Fatalf("ResumeSession() error = %v", err)
 	}
 	entries := screen.Get().Entries
-	if len(entries) == 0 || entries[len(entries)-1].Role != state.RoleCompact {
-		t.Fatalf("entries = %+v, want the compaction row replayed at the leaf", entries)
+	if len(entries) == 0 || entries[0].Role != state.RoleCompact {
+		t.Fatalf("entries = %+v, want the compaction row replayed first, above the kept rows", entries)
 	}
-	last := entries[len(entries)-1]
-	if last.Text != "hello" {
-		t.Fatalf("compaction row = %+v, want the saved summary text", last)
+	first := entries[0]
+	if first.Text != "hello" {
+		t.Fatalf("compaction row = %+v, want the saved summary text", first)
 	}
-	if last.TokensBefore == 0 {
-		t.Fatalf("compaction row = %+v, want the recorded token count", last)
+	if first.TokensBefore == 0 {
+		t.Fatalf("compaction row = %+v, want the recorded token count", first)
+	}
+	for i, entry := range entries[1:] {
+		if entry.Role == state.RoleCompact {
+			t.Fatalf("entries[%d] = %+v, want the compact row only once at the top", i+1, entry)
+		}
 	}
 }
 

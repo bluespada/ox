@@ -30,16 +30,16 @@ func TestShouldReplaceTranscriptWithSummaryWhenCompactionCompletes(t *testing.T)
 
 	entries := store.Get().Entries
 	if len(entries) != 3 {
-		t.Fatalf("entries = %+v, want the two kept rows plus the compact row at the leaf", entries)
+		t.Fatalf("entries = %+v, want the compact row followed by the two kept rows", entries)
 	}
-	if entries[0].Text != "kept question" || entries[1].Text != "kept answer" {
-		t.Fatalf("kept rows = %+v, want the kept tail above the compact row", entries[:2])
+	if entries[0].Role != RoleCompact || entries[0].Text != "## Goal\nship it" {
+		t.Fatalf("first entry = %+v, want the compact row first with the summary", entries[0])
 	}
-	if entries[2].Role != RoleCompact || entries[2].Text != "## Goal\nship it" {
-		t.Fatalf("last entry = %+v, want the compact row at the leaf with the summary", entries[2])
+	if entries[1].Text != "kept question" || entries[2].Text != "kept answer" {
+		t.Fatalf("kept rows = %+v, want the kept tail below the compact row", entries[1:])
 	}
-	if entries[2].TokensBefore != 12000 || entries[2].TokensAfter != 3000 {
-		t.Fatalf("compact entry tokens = %d -> %d, want 12000 -> 3000", entries[2].TokensBefore, entries[2].TokensAfter)
+	if entries[0].TokensBefore != 12000 || entries[0].TokensAfter != 3000 {
+		t.Fatalf("compact entry tokens = %d -> %d, want 12000 -> 3000", entries[0].TokensBefore, entries[0].TokensAfter)
 	}
 }
 

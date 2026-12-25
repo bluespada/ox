@@ -61,14 +61,15 @@ func applyCompaction(st *State, ev *payload.CompactionPayload) {
 		st.Status.Activity = "Compacting context"
 	case events.EventSessionCompactResult:
 		// The compaction superseded the leading rows it summarized. Drop
-		// those and land the compact row at the leaf, where the compaction
-		// ran, so the kept tail stays in order above it and the summary reads
-		// at the point it was produced rather than off the top of the screen.
+		// those and put the compact row first, then the kept tail, matching
+		// the context the model carries and the order a resumed session
+		// replays: the summary stands in for the oldest history, so it reads
+		// above the rows it kept.
 		drop := min(max(ev.DropRows, 0), len(st.Entries))
 		kept := st.Entries[drop:]
 		next := make([]Entry, 0, len(kept)+1)
-		next = append(next, kept...)
 		next = append(next, compactEntry(ev))
+		next = append(next, kept...)
 		for i := range next {
 			bump(&next[i])
 		}
