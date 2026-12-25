@@ -408,7 +408,10 @@ func FinishTurn(s *Store, errText string) {
 	s.Update(func(st *State) { finishTurn(st, errText) })
 }
 
-// finishTurn settles every pending entry and clears Busy.
+// finishTurn settles every pending entry and clears Busy. errText belongs to
+// the newest pending assistant entry; earlier pending assistant entries settle
+// without an error, because a queued message delivered mid-turn appends a
+// fresh placeholder and the turn can end with more than one left pending.
 func finishTurn(st *State, errText string) {
 	settled := false
 	for i := len(st.Entries) - 1; i >= 0; i-- {
@@ -419,12 +422,12 @@ func finishTurn(st *State, errText string) {
 		}
 		if entry.Role == RoleAssistant && entry.Pending {
 			entry.Pending = false
-			if errText != "" {
+			if errText != "" && !settled {
 				entry.Error = errText
+				settled = true
 			}
 			bump(entry)
-			settled = true
-			break
+			continue
 		}
 	}
 	if errText != "" && !settled {
