@@ -34,7 +34,6 @@ func (a *App) buildSystemPrompt(selected *selection, skillRegistry *skills.Regis
 			Shell:    a.shellName(),
 			Provider: selected.providerID,
 			Model:    selected.modelID,
-			Effort:   a.effort(),
 			Date:     a.now().Format("2006-01-02"),
 			GitRoot:  skills.GitRoot(a.cwd),
 		},
@@ -94,3 +93,13 @@ func (a *App) now() time.Time {
 }
 
 func (a *App) effort() string { return a.currentSelection().Effort }
+
+// fitEffort maps the selected effort onto the levels selected offers.
+func (a *App) fitEffort(selected *selection) string {
+	return config.FitEffort(selected.model, a.effort())
+}
+
+// modelEfforts returns the effort levels the selected model offers.
+func (a *App) modelEfforts(selected *selection) []string {
+	return selected.model.ModelEfforts()
+}

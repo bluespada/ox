@@ -49,25 +49,44 @@ func (c *turnController) SetModel(ref string) error {
 		return err
 	}
 	c.app.modelOverrideSet(selected.providerID + "/" + selected.modelID)
+	effort := c.app.fitEffort(&selected)
+	if effort != c.app.effort() {
+		c.app.effortOverrideSet(effort)
+	}
 	if err := c.app.persistSettings(); err != nil {
 		return err
 	}
 	status := c.store.Get().Status
 	status.Model = selected.providerID + "/" + selected.modelID
 	status.ContextWindow = selected.model.MaxContext
+	status.Effort = effort
 	state.SetStatus(c.store, status)
 	return nil
 }
 
 // Efforts implements commands.Host.
-func (c *turnController) Efforts() []string { return effortLevels }
+func (c *turnController) Efforts() []string {
+	if selected, err := c.app.selectCurrentModel(); err == nil {
+		return c.app.modelEfforts(&selected)
+	}
+	return effortLevels
+}
 
 // Effort implements commands.Host.
-func (c *turnController) Effort() string { return c.app.effort() }
+func (c *turnController) Effort() string {
+	if selected, err := c.app.selectCurrentModel(); err == nil {
+		return c.app.fitEffort(&selected)
+	}
+	return c.app.effort()
+}
 
 // SetEffort implements commands.Host.
 func (c *turnController) SetEffort(level string) error {
-	if !slices.Contains(effortLevels, level) {
+	if selected, err := c.app.selectCurrentModel(); err == nil {
+		if !config.EffortOffered(selected.model, level) {
+			return fmt.Errorf("%w: %q", ErrInvalidEffort, level)
+		}
+	} else if !slices.Contains(effortLevels, level) {
 		return fmt.Errorf("%w: %q", ErrInvalidEffort, level)
 	}
 	c.app.effortOverrideSet(level)

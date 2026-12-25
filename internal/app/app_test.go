@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,7 @@ func TestShouldDispatchToResponsesWhenProviderWireAPIResponses(t *testing.T) {
 func TestShouldDispatchToMessagesWhenProviderWireAPIAnthropic(t *testing.T) {
 	server, log := newRecordingSSEServer(t, anthropicSSE)
 	env := setupProvider(t, server.URL, "anthropic-messages")
+	writeFile(t, filepath.Join(env.home, ".ox", "models.json"), strings.Replace(providerModels(server.URL, "anthropic-messages"), `"maxOutput": 128`, `"maxOutput": 16000`, 1))
 	var out, errOut bytes.Buffer
 	if err := runTest(env, server, Options{Prompt: "hi"}, strings.NewReader(""), &out, &errOut, nil); err != nil {
 		t.Fatalf("run() error = %v", err)

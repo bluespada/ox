@@ -29,7 +29,6 @@ func TestShouldRenderEverySectionWhenBuildingPrompt(t *testing.T) {
 			Shell:    "zsh",
 			Provider: "anthropic",
 			Model:    "claude-opus-5-5",
-			Effort:   "medium",
 			Date:     "2026-12-19",
 			GitRoot:  "/repo",
 		},
@@ -74,7 +73,6 @@ os: Linux 6.3.9 (x86_64)
 shell: zsh
 provider: anthropic
 model: claude-opus-5-5
-effort: medium
 date: 2026-12-19
 git repository: /repo
 </environment>

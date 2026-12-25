@@ -311,7 +311,7 @@ func (a *App) buildRequest(selected *selection, text, system string) *transport.
 		Model:    selected.transportModel(),
 		System:   system,
 		Messages: messages,
-		Effort:   a.effort(),
+		Effort:   a.fitEffort(selected),
 	}
 }
 

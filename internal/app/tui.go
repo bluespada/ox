@@ -78,7 +78,7 @@ func (a *App) runScreen(ctx context.Context, in io.Reader, out io.Writer) error 
 	if selected, err := a.selectCurrentModel(); err == nil {
 		opts.Status = state.Status{
 			Model:  selected.providerID + "/" + selected.modelID,
-			Effort: a.effort(),
+			Effort: a.fitEffort(&selected),
 		}
 	}
 	screen, err := tui.New(opts)

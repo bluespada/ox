@@ -103,6 +103,9 @@ func Run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer)
 }
 
 func run(ctx context.Context, opts Options, in io.Reader, out, errOut io.Writer, deps *runDeps) error {
+	if opts.Effort != "" && !config.ValidEffort(opts.Effort) {
+		return fmt.Errorf("%w: %q", ErrInvalidEffort, opts.Effort)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

@@ -40,7 +40,11 @@ func (a *App) screenArgs() func(command, prefix string) []complete.Completion {
 		case "model":
 			return argumentValues(a.modelRefs(), "Model")
 		case "effort":
-			return argumentValues(effortLevels, "Effort")
+			levels := effortLevels
+			if selected, err := a.selectCurrentModel(); err == nil {
+				levels = a.modelEfforts(&selected)
+			}
+			return argumentValues(levels, "Effort")
 		}
 		return nil
 	}

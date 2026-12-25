@@ -30,7 +30,6 @@ type Environment struct {
 	Shell    string
 	Provider string
 	Model    string
-	Effort   string
 	Date     string
 	GitRoot  string
 }
@@ -200,7 +199,6 @@ func environmentLines(env *Environment) []string {
 	add("shell", env.Shell)
 	add("provider", env.Provider)
 	add("model", env.Model)
-	add("effort", env.Effort)
 	add("date", env.Date)
 	add("git repository", env.GitRoot)
 	return lines

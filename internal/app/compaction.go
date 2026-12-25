@@ -122,6 +122,7 @@ func (a *App) compactionSummarizer(cfg agent.CompactionConfig) (sessions.Summari
 	if cfg.Effort != "" {
 		effort = cfg.Effort
 	}
+	effort = config.FitEffort(selected.model, effort)
 	return compactionSummarizer{
 		model:  selected.transportModel(),
 		stream: stream,

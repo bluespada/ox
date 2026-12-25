@@ -52,7 +52,6 @@ func TestShouldSendSystemPromptWithContextFilesAndSkillsWhenRunningTurn(t *testi
 		`<context cwd="` + env.cwd + `">`,
 		"provider: test",
 		"model: m",
-		"effort: high",
 		"date: 2026-12-19",
 		`<global-context path="` + filepath.Join(env.home, ".ox", "AGENTS.md") + `">`,
 		"Global rules.",
