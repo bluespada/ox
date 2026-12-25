@@ -24,12 +24,14 @@ func (m Models) validate() error {
 	return nil
 }
 
-// Model is one model entry under a provider id.
+// Model is one model entry under a provider id. Efforts limits the
+// reasoning levels the model offers; empty offers every configured level.
 type Model struct {
 	Name       string     `json:"name"`
 	MaxContext int        `json:"maxContext,omitempty"`
 	MaxOutput  int        `json:"maxOutput,omitempty"`
 	Reasoning  *bool      `json:"reasoning,omitempty"`
+	Efforts    []string   `json:"efforts,omitempty"`
 	FastMode   bool       `json:"fastMode,omitempty"`
 	Cost       *ModelCost `json:"cost,omitempty"`
 }
@@ -53,6 +55,11 @@ func (c ModelCost) validate() error {
 func (m Model) validate() error {
 	if m.MaxContext < 0 || m.MaxOutput < 0 {
 		return fmt.Errorf("%w: negative token limit", ErrInvalidModels)
+	}
+	for _, level := range m.Efforts {
+		if !ValidEffort(level) {
+			return fmt.Errorf("%w: effort %q is not an accepted level", ErrInvalidModels, level)
+		}
 	}
 	if m.Cost != nil {
 		return m.Cost.validate()

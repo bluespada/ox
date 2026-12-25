@@ -2,6 +2,7 @@ package transport
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 )
 
@@ -22,17 +23,27 @@ const (
 	RoleTool      Role = "tool"
 )
 
+// ReasoningBlock is one ordered thinking block from a provider reply. Text
+// and Signature hold a signed thinking block; Redacted blocks carry Data.
+type ReasoningBlock struct {
+	Redacted  bool   `json:"redacted,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Signature string `json:"signature,omitempty"`
+	Data      string `json:"data,omitempty"`
+}
+
 // Message is one transcript entry. Assistant fields replay prior output.
 type Message struct {
-	Role               Role       `json:"role"`
-	Text               string     `json:"text,omitempty"`
-	Reasoning          string     `json:"reasoning,omitempty"`
-	ReasoningSignature string     `json:"reasoningSignature,omitempty"`
-	ReasoningRedacted  bool       `json:"reasoningRedacted,omitempty"`
-	ToolCalls          []ToolCall `json:"toolCalls,omitempty"`
-	ToolCallID         string     `json:"toolCallId,omitempty"`
-	ToolName           string     `json:"toolName,omitempty"`
-	IsError            bool       `json:"isError,omitempty"`
+	Role               Role             `json:"role"`
+	Text               string           `json:"text,omitempty"`
+	Reasoning          string           `json:"reasoning,omitempty"`
+	ReasoningSignature string           `json:"reasoningSignature,omitempty"`
+	ReasoningRedacted  bool             `json:"reasoningRedacted,omitempty"`
+	ReasoningBlocks    []ReasoningBlock `json:"reasoningBlocks,omitempty"`
+	ToolCalls          []ToolCall       `json:"toolCalls,omitempty"`
+	ToolCallID         string           `json:"toolCallId,omitempty"`
+	ToolName           string           `json:"toolName,omitempty"`
+	IsError            bool             `json:"isError,omitempty"`
 }
 
 type ToolCall struct {
@@ -102,6 +113,7 @@ type AssistantMessage struct {
 	Reasoning          string
 	ReasoningSignature string
 	ReasoningRedacted  bool
+	ReasoningBlocks    []ReasoningBlock
 	ToolCalls          []ToolCall
 	Usage              Usage
 	StopReason         StopReason
@@ -122,6 +134,8 @@ type Stream interface {
 	Next() (Event, error)
 	Close() error
 }
+
+var ErrInvalidEffort = errors.New("transport: invalid effort")
 
 type ClientConfig struct {
 	BaseURL    string

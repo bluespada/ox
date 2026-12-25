@@ -11,4 +11,6 @@ var (
 	ErrNilFactory = errors.New("providers: nil factory")
 	// ErrNilRegistry reports a Register call on a nil registry.
 	ErrNilRegistry = errors.New("providers: nil registry")
+	// ErrInvalidEffort reports an effort level the provider mapping does not accept.
+	ErrInvalidEffort = errors.New("providers: invalid effort")
 )

@@ -130,6 +130,7 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 			Reasoning:          response.Reasoning,
 			ReasoningSignature: response.ReasoningSignature,
 			ReasoningRedacted:  response.ReasoningRedacted,
+			ReasoningBlocks:    response.ReasoningBlocks,
 			ToolCalls:          response.ToolCalls,
 		}
 		step := Step{

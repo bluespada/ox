@@ -30,6 +30,9 @@ func (s Settings) validate() error {
 			return fmt.Errorf("%w: defaultModel %q must be <provider-id>/<model-id>", ErrInvalidSettings, s.DefaultModel)
 		}
 	}
+	if s.DefaultEffort != "" && !ValidEffort(s.DefaultEffort) {
+		return fmt.Errorf("%w: defaultEffort %q is not an accepted level", ErrInvalidSettings, s.DefaultEffort)
+	}
 	if s.DefaultShell != "" && !filepath.IsAbs(s.DefaultShell) {
 		return fmt.Errorf("%w: defaultShell %q must be an absolute path", ErrInvalidSettings, s.DefaultShell)
 	}
