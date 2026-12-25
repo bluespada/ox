@@ -139,9 +139,9 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 
 // OnKey implements ranch.KeyHandler. Plain Enter runs the selected /command or
 // completion, or submits the draft. Up, Down, and Tab move or accept the menu.
-// Escape dismisses the menu, then cancels a busy turn. Ctrl+Down flushes the
-// queue into the draft. Control-C clears the draft, then cancels a busy turn,
-// then quits.
+// Escape dismisses the shortcuts or menu first, then cancels a busy turn.
+// Ctrl+Down flushes the queue into the draft. Control-C clears the draft, then
+// cancels a busy turn, then quits.
 func (c *Component) OnKey(key ranch.Key) bool {
 	if key.Kind == ranch.KeyRelease {
 		return false

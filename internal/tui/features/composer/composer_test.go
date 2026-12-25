@@ -96,6 +96,29 @@ func TestShouldCancelBusyTurnWhenEscapePressed(t *testing.T) {
 	}
 }
 
+func TestShouldOnlyDismissMenuWhenEscapePressedWhileBusy(t *testing.T) {
+	c, store := menuComposer()
+	state.SetStatus(store, state.Status{Busy: true})
+	openMenu(t, c, store, "/")
+	cancels := 0
+	c.OnCancel = func() { cancels++ }
+	if !c.OnKey(ranch.Key{Code: ranch.KeyEsc}) {
+		t.Fatal("OnKey returned false for escape with the menu open, want handled to dismiss it")
+	}
+	if len(store.Get().Menu.Items) != 0 {
+		t.Fatal("menu still open after first escape")
+	}
+	if cancels != 0 {
+		t.Fatalf("cancels = %d, want 0: the first escape must only dismiss the menu", cancels)
+	}
+	if !c.OnKey(ranch.Key{Code: ranch.KeyEsc}) {
+		t.Fatal("OnKey returned false for the second escape, want handled to cancel")
+	}
+	if cancels != 1 {
+		t.Fatalf("cancels = %d, want 1 once the menu was already dismissed", cancels)
+	}
+}
+
 func TestShouldIgnoreEscapeWhenIdle(t *testing.T) {
 	c, _ := newComposer()
 	cancels := 0
