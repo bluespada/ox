@@ -1,21 +1,34 @@
 package runtime
 
 import (
-	"sync"
+	"sync/atomic"
 
 	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
 )
 
 // Registry maps schema kinds to their Specs. A Registry is safe for concurrent
 // use. Registering a new kind is how future QuickJS conversions are added.
+//
+// An immutable map hangs off an atomic pointer: Lookup and Kinds read it with
+// no lock, and Register copies it and swaps in the new map. A concurrent
+// reader sees either the old or the new map whole, never a torn one.
 type Registry struct {
-	mu    sync.RWMutex
-	specs map[schemaruntime.Kind]schemaruntime.Spec
+	specs atomic.Pointer[map[schemaruntime.Kind]schemaruntime.Spec]
 }
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{specs: map[schemaruntime.Kind]schemaruntime.Spec{}}
+	r := &Registry{}
+	empty := map[schemaruntime.Kind]schemaruntime.Spec{}
+	r.specs.Store(&empty)
+	return r
+}
+
+func (r *Registry) load() map[schemaruntime.Kind]schemaruntime.Spec {
+	if m := r.specs.Load(); m != nil {
+		return *m
+	}
+	return nil
 }
 
 // DefaultRegistry returns the process-wide registry seeded with the kinds the
@@ -51,7 +64,9 @@ func newDefaultRegistry() *Registry {
 	return r
 }
 
-// Register adds or replaces the spec for spec.Kind.
+// Register adds or replaces the spec for spec.Kind. It copies the current
+// map and swaps the new one in, so a reader holding the old map is never
+// written under.
 func (r *Registry) Register(spec schemaruntime.Spec) error {
 	if spec.Kind == "" {
 		return newError(ErrInvalidSpec, msgSpecKindRequired)
@@ -59,32 +74,29 @@ func (r *Registry) Register(spec schemaruntime.Spec) error {
 	if spec.TypeScript == "" {
 		return newError(ErrInvalidSpec, msgSpecTypeScript, spec.Kind)
 	}
-	r.mu.Lock()
-	if r.specs == nil {
-		r.specs = map[schemaruntime.Kind]schemaruntime.Spec{}
+	old := r.load()
+	next := make(map[schemaruntime.Kind]schemaruntime.Spec, len(old)+1)
+	for k, v := range old {
+		next[k] = v
 	}
-	r.specs[spec.Kind] = spec
-	r.mu.Unlock()
+	next[spec.Kind] = spec
+	r.specs.Store(&next)
 	return nil
 }
 
 // Lookup returns the spec registered for kind.
 func (r *Registry) Lookup(kind schemaruntime.Kind) (schemaruntime.Spec, bool) {
-	r.mu.RLock()
-	spec, ok := r.specs[kind]
-	r.mu.RUnlock()
+	spec, ok := r.load()[kind]
 	return spec, ok
 }
 
 // Kinds returns every registered spec. Map iteration order is unspecified;
 // callers that need stable output should sort the result.
 func (r *Registry) Kinds() []schemaruntime.Spec {
-	r.mu.RLock()
-	specs := make([]schemaruntime.Spec, 0, len(r.specs))
-	for _, spec := range r.specs {
+	specs := make([]schemaruntime.Spec, 0, len(r.load()))
+	for _, spec := range r.load() {
 		specs = append(specs, spec)
 	}
-	r.mu.RUnlock()
 	return specs
 }
 

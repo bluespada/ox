@@ -68,7 +68,7 @@ func BenchmarkBindTools(b *testing.B) {
 	if _, err := tool.Call(context.Background(), json.RawMessage(`{"code":"1","status":"s"}`)); err != nil {
 		b.Fatal(err)
 	}
-	rt := tool.rt
+	rt := tool.currentRuntime()
 	callCtx := func() context.Context { return context.Background() }
 	b.ReportAllocs()
 	b.ResetTimer()

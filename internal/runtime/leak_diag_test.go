@@ -85,11 +85,11 @@ func TestLeakShouldNotGrowWASMMemoryWhenToolArgumentsPassed(t *testing.T) {
 	t.Cleanup(tool.Close)
 	leakCall(t, tool, context.Background(), "await echo('warm')", 0)
 
-	start := tool.rt.rt.Mem().Size()
+	start := tool.currentRuntime().rt.Mem().Size()
 	for i := 0; i < 40; i++ {
 		leakCall(t, tool, context.Background(), "(await echo('x'.repeat(50000))).length", 0)
 	}
-	end := tool.rt.rt.Mem().Size()
+	end := tool.currentRuntime().rt.Mem().Size()
 	t.Logf("wasm memory %d -> %d after 40 calls with 50KB args", start, end)
 	if end != start {
 		t.Errorf("wasm memory grew %d bytes over 40 tool argument deliveries, want 0", end-start)

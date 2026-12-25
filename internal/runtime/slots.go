@@ -3,7 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
-	"sync"
+	"sync/atomic"
 )
 
 // ErrSlotsClosed reports a borrow or eval on a closed slot manager.
@@ -93,7 +93,7 @@ type Manager struct {
 	slots  []*Slot
 	free   chan *Slot
 	closed chan struct{}
-	once   sync.Once
+	once   atomic.Bool
 }
 
 // NewManager builds a manager that owns size slots (default DefaultSlots).
@@ -139,27 +139,28 @@ func (m *Manager) Borrow(ctx context.Context, build func() *CodemodeTool) (*Leas
 		return nil, nil, ctx.Err()
 	case slot.lease <- ready:
 	}
-	var once sync.Once
+	var once atomic.Bool
 	release := func() {
-		once.Do(func() {
-			select {
-			case slot.releases <- struct{}{}:
-			case <-slot.done:
-			}
-			m.free <- slot
-		})
+		if !once.CompareAndSwap(false, true) {
+			return
+		}
+		select {
+		case slot.releases <- struct{}{}:
+		case <-slot.done:
+		}
+		m.free <- slot
 	}
 	return &Lease{slot: slot}, release, nil
 }
 
 // Close closes every slot and waits for its goroutine to exit.
 func (m *Manager) Close(ctx context.Context) error {
-	m.once.Do(func() {
+	if m.once.CompareAndSwap(false, true) {
 		close(m.closed)
 		for _, slot := range m.slots {
 			close(slot.closed)
 		}
-	})
+	}
 	done := make(chan struct{})
 	go func() {
 		for _, slot := range m.slots {

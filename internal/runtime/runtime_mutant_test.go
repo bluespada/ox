@@ -19,12 +19,12 @@ func TestShouldKeepRuntimeWhenJSThrowsOrdinaryError(t *testing.T) {
 	if _, err := callCodemode(t, tool, context.Background(), "var a = 1; a", 0); err != nil {
 		t.Fatalf("first Call() error = %v", err)
 	}
-	first := tool.rt
+	first := tool.currentRuntime()
 	if _, err := callCodemode(t, tool, context.Background(), "throw new Error('plain')", 0); err == nil {
 		t.Fatal("throwing Call() error = nil, want error")
 	}
-	if tool.rt != first {
-		t.Error("tool.rt was replaced after an ordinary JS throw; dropping the drop condition to err != nil fails here")
+	if tool.currentRuntime() != first {
+		t.Error("tool.currentRuntime() was replaced after an ordinary JS throw; dropping the drop condition to err != nil fails here")
 	}
 }
 
@@ -64,14 +64,14 @@ func TestShouldDropRuntimeWhenParentDeadlineExceededDuringCall(t *testing.T) {
 	if _, err := callCodemode(t, tool, context.Background(), "var a = 1", 0); err != nil {
 		t.Fatalf("first Call() error = %v", err)
 	}
-	first := tool.rt
+	first := tool.currentRuntime()
 	ctx, cancel := context.WithTimeout(context.Background(), 25_000_000)
 	t.Cleanup(cancel)
 	if _, err := callCodemode(t, tool, ctx, "while(true){}", 0); err == nil {
 		t.Fatal("Call() error = nil, want parent deadline error")
 	}
-	if tool.rt == first {
-		t.Error("tool.rt kept after parent deadline; removing runCtx.Err() from the drop condition fails here")
+	if tool.currentRuntime() == first {
+		t.Error("tool.currentRuntime() kept after parent deadline; removing runCtx.Err() from the drop condition fails here")
 	}
 }
 

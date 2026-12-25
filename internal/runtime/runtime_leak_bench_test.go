@@ -13,7 +13,7 @@ func leakMetrics(tool *CodemodeTool) (uint64, uint32) {
 	runtime.GC()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	return m.HeapAlloc, tool.rt.rt.Mem().Size()
+	return m.HeapAlloc, tool.currentRuntime().rt.Mem().Size()
 }
 
 func callNoopB(b *testing.B, tool *CodemodeTool, n int) {

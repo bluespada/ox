@@ -74,12 +74,12 @@ func TestShouldReuseSameRuntimeWhenCallReturns(t *testing.T) {
 	if _, err := callCodemode(t, tool, context.Background(), "1", 0); err != nil {
 		t.Fatalf("first Call() error = %v", err)
 	}
-	first := tool.rt
+	first := tool.currentRuntime()
 	if _, err := callCodemode(t, tool, context.Background(), "2", 0); err != nil {
 		t.Fatalf("second Call() error = %v", err)
 	}
-	if tool.rt != first {
-		t.Error("tool.rt changed between calls, want the same runtime instance reused")
+	if tool.currentRuntime() != first {
+		t.Error("tool.currentRuntime() changed between calls, want the same runtime instance reused")
 	}
 }
 
@@ -90,12 +90,12 @@ func TestShouldKeepSameRuntimeWhenTimedCallCompletes(t *testing.T) {
 	if _, err := callCodemode(t, tool, context.Background(), "1", 250); err != nil {
 		t.Fatalf("first Call() error = %v", err)
 	}
-	first := tool.rt
+	first := tool.currentRuntime()
 	if _, err := callCodemode(t, tool, context.Background(), "2", 250); err != nil {
 		t.Fatalf("second Call() error = %v", err)
 	}
-	if tool.rt != first {
-		t.Error("tool.rt changed after in-time timed call, want reuse")
+	if tool.currentRuntime() != first {
+		t.Error("tool.currentRuntime() changed after in-time timed call, want reuse")
 	}
 }
 
@@ -106,12 +106,12 @@ func TestShouldReplaceRuntimePointerWhenTimedCallTimesOut(t *testing.T) {
 	if _, err := callCodemode(t, tool, context.Background(), "1", 0); err != nil {
 		t.Fatalf("first Call() error = %v", err)
 	}
-	first := tool.rt
+	first := tool.currentRuntime()
 	if _, err := callCodemode(t, tool, context.Background(), "while (true) {}", 10); !errors.Is(err, qjs.ErrExecutionTimeout) {
 		t.Fatalf("timed Call() error = %v, want qjs.ErrExecutionTimeout", err)
 	}
-	if tool.rt == first {
-		t.Error("tool.rt kept the timed-out runtime, want it dropped")
+	if tool.currentRuntime() == first {
+		t.Error("tool.currentRuntime() kept the timed-out runtime, want it dropped")
 	}
 }
 
@@ -241,7 +241,7 @@ func TestShouldDropRuntimeWhenToolCallCanceled(t *testing.T) {
 	if _, err := callCodemode(t, tool, context.Background(), "var kept = 1", 0); err != nil {
 		t.Fatalf("seed Call() error = %v", err)
 	}
-	first := tool.rt
+	first := tool.currentRuntime()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -255,8 +255,8 @@ func TestShouldDropRuntimeWhenToolCallCanceled(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if tool.rt == first {
-		t.Fatal("tool.rt kept after cancel during a tool call, want it dropped")
+	if tool.currentRuntime() == first {
+		t.Fatal("tool.currentRuntime() kept after cancel during a tool call, want it dropped")
 	}
 	got, err := callCodemode(t, tool, context.Background(), "typeof kept", 0)
 	if err != nil || got != "undefined" {

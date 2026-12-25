@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bluespada/qjs"
@@ -50,18 +50,32 @@ type codemodeArguments struct {
 var ErrInvalidToolArguments = errors.New("runtime: invalid tool arguments")
 
 // CodemodeTool is the codemode model tool.
+//
+// The call state is an immutable callState published through an atomic
+// pointer: the worker goroutine replaces it on each call, and a cancel signal
+// or a bound opcode reads the current one with no lock.
 type CodemodeTool struct {
 	options    Options
 	out        io.Writer
 	registry   *ToolRegistry
 	middleware *ToolMiddleware
 
-	mu       sync.Mutex
-	cancel   context.CancelFunc
-	callCtx  context.Context
-	tool     string
-	closed   bool
-	run      sync.Mutex
+	run    chan struct{}
+	state  atomic.Pointer[callState]
+	vm     atomic.Pointer[vmState]
+	closed atomic.Bool
+}
+
+// callState is the state of one running codemode call: the context, the
+// cancel func that ends it, and the bound opcode currently running.
+type callState struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	tool   atomic.Pointer[string]
+}
+
+// vmState is the reused QuickJS runtime and the things that release it.
+type vmState struct {
 	rt       *Runtime
 	rtCancel context.CancelFunc
 	unsub    func()
@@ -87,31 +101,28 @@ func NewCodemodeTool(options *Options, out io.Writer, list ...tools.Tool) *Codem
 	if options.Emitter != nil {
 		middleware.Use(ToolEventHooks(options.Emitter))
 	}
-	codemode := &CodemodeTool{options: *options, out: out, registry: registry, middleware: middleware}
+	codemode := &CodemodeTool{options: *options, out: out, registry: registry, middleware: middleware, run: make(chan struct{}, 1)}
+	codemode.run <- struct{}{}
 	if options.CancelSignals != nil {
 		if remove, err := options.CancelSignals(func(name string) {
 			codemode.cancelCurrent(payload.ToolCancelPayload{Name: name})
 		}); err == nil {
-			codemode.unsub = remove
+			codemode.vm.Store(&vmState{unsub: remove})
 		}
 	}
 	return codemode
 }
 
+// setCall publishes the state of the running call. The worker goroutine owns
+// the pointer, so the store is the only write.
 func (t *CodemodeTool) setCall(ctx context.Context, cancel context.CancelFunc) {
-	t.mu.Lock()
-	t.cancel = cancel
-	t.callCtx = ctx
-	t.tool = ""
-	t.mu.Unlock()
+	t.state.Store(&callState{ctx: ctx, cancel: cancel})
 }
 
+// clearCall retires the running call. A cancel signal that read the old
+// state still holds its own copy and its cancel func stays valid.
 func (t *CodemodeTool) clearCall() {
-	t.mu.Lock()
-	t.cancel = nil
-	t.callCtx = nil
-	t.tool = ""
-	t.mu.Unlock()
+	t.state.Store(nil)
 }
 
 // activeContext returns the context of the codemode call currently running on
@@ -119,63 +130,86 @@ func (t *CodemodeTool) clearCall() {
 // it on every invocation so a tool function saved across calls sees the
 // current call's context instead of the one that created it.
 func (t *CodemodeTool) activeContext(fallback context.Context) context.Context {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.callCtx != nil {
-		return t.callCtx
+	if state := t.state.Load(); state != nil {
+		return state.ctx
 	}
 	return fallback
 }
 
 func (t *CodemodeTool) setCurrentTool(name string) {
-	t.mu.Lock()
-	t.tool = name
-	t.mu.Unlock()
+	if state := t.state.Load(); state != nil {
+		state.tool.Store(&name)
+	}
 }
 
+// cancelCurrent cancels the running call when signal names it (or names no
+// tool, which cancels any running call). Reading the state pointer is enough:
+// a signal racing clearCall sees a stale state whose cancel is already a
+// no-op after its context ended.
 func (t *CodemodeTool) cancelCurrent(signal payload.ToolCancelPayload) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.cancel == nil {
+	state := t.state.Load()
+	if state == nil || state.cancel == nil {
 		return
 	}
-	if signal.Name != "" && signal.Name != t.tool {
-		return
+	if signal.Name != "" {
+		tool := state.tool.Load()
+		if tool == nil || *tool != signal.Name {
+			return
+		}
 	}
-	t.cancel()
+	state.cancel()
 }
 
-// Close releases the VM held by the tool. It waits for a running Call to
+// Close releases the VM held by the tool. It waits for any running Call to
 // finish and is safe to call more than once; later calls fail with ErrClosed.
+//
+// claimRun takes the one-slot run token so Close cannot interleave with a
+// running Call. A closed tool never releases the token, so a second Close
+// returns at once and later Calls see closed before they try to claim.
 func (t *CodemodeTool) Close() {
-	t.run.Lock()
-	defer t.run.Unlock()
-	t.mu.Lock()
-	t.closed = true
-	rt, rtCancel := t.rt, t.rtCancel
-	t.rt, t.rtCancel = nil, nil
-	unsub := t.unsub
-	t.unsub = nil
-	t.mu.Unlock()
-	if unsub != nil {
-		unsub()
+	if t.closed.Swap(true) {
+		return
 	}
-	if rtCancel != nil {
-		rtCancel()
+	t.claimRun()
+	if vm := t.vm.Swap(nil); vm != nil {
+		if vm.unsub != nil {
+			vm.unsub()
+		}
+		if vm.rtCancel != nil {
+			vm.rtCancel()
+		}
+		if vm.rt != nil {
+			vm.rt.Close()
+		}
 	}
-	if rt != nil {
-		rt.Close()
+}
+
+// claimRun takes the run token, blocking until the current Call or Close
+// releases it. A closed tool returns immediately without the token.
+func (t *CodemodeTool) claimRun() bool {
+	if t.closed.Load() {
+		return false
 	}
+	<-t.run
+	if t.closed.Load() {
+		t.run <- struct{}{}
+		return false
+	}
+	return true
+}
+
+// releaseRun returns the run token taken by claimRun.
+func (t *CodemodeTool) releaseRun() {
+	t.run <- struct{}{}
 }
 
 // takeRuntime returns the VM reused across calls, creating it on first use.
 // The VM outlives the request that created it, so its context is cancelled
-// only by Close or dropRuntime.
+// only by Close or dropRuntime. The caller holds the run token, so no other
+// Call can build a runtime at the same time.
 func (t *CodemodeTool) takeRuntime(options Options) (*Runtime, context.CancelFunc, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.rt != nil {
-		return t.rt, t.rtCancel, nil
+	if vm := t.vm.Load(); vm != nil && vm.rt != nil {
+		return vm.rt, vm.rtCancel, nil
 	}
 	rtCtx, rtCancel := context.WithCancel(context.Background())
 	options.Context = rtCtx
@@ -189,18 +223,21 @@ func (t *CodemodeTool) takeRuntime(options Options) (*Runtime, context.CancelFun
 		rtCancel()
 		return nil, nil, err
 	}
-	t.rt, t.rtCancel = rt, rtCancel
+	var unsub func()
+	if vm := t.vm.Load(); vm != nil {
+		unsub = vm.unsub
+	}
+	t.vm.Store(&vmState{rt: rt, rtCancel: rtCancel, unsub: unsub})
 	return rt, rtCancel, nil
 }
 
 // dropRuntime discards the reused VM after cancellation or poisoning so the
-// next call starts with a fresh one.
+// next call starts with a fresh one. The caller holds the run token.
 func (t *CodemodeTool) dropRuntime(rt *Runtime, rtCancel context.CancelFunc) {
-	t.mu.Lock()
-	if t.rt == rt {
-		t.rt, t.rtCancel = nil, nil
+	if vm := t.vm.Load(); vm != nil && vm.rt == rt {
+		kept := &vmState{unsub: vm.unsub}
+		t.vm.Store(kept)
 	}
-	t.mu.Unlock()
 	if rt != nil {
 		rt.Close()
 	}
@@ -221,14 +258,10 @@ func (t *CodemodeTool) Definition() transport.Tool {
 // Call prints the arguments, validates them, and evaluates the code in the
 // tool's reused VM bounded by the call timeout and context.
 func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (string, error) {
-	t.run.Lock()
-	defer t.run.Unlock()
-	t.mu.Lock()
-	closed := t.closed
-	t.mu.Unlock()
-	if closed {
+	if !t.claimRun() {
 		return "", ErrClosed
 	}
+	defer t.releaseRun()
 	if t.out != nil {
 		if _, err := fmt.Fprintf(t.out, "%s: %s\n", CodemodeName, arguments); err != nil {
 			return "", err
