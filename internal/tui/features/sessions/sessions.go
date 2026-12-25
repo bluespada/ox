@@ -185,14 +185,17 @@ func row(item state.SessionItem, selected bool, cols columns, colors uikit.Color
 	if width > 0 && width <= 4 {
 		indent = 0
 	}
+	// A row shows the model column only when it has a saved model of its
+	// own; sizing it from the widest row keeps the other cells aligned.
+	hasModel := settingsLabel(item) != ""
 	modelWidth := 0
-	if cols.model > 0 {
+	if cols.model > 0 && hasModel {
 		modelWidth = cols.model + len(separator)
 	}
 	cluster := cols.workspace + len(separator) + modelWidth + cols.age + len(separator) + cols.turns
 	available := width - 1 - indent - columnGap - cluster
 	showMeta := width <= 0 || available >= minTitleColumn
-	showModel := showMeta && cols.model > 0
+	showModel := showMeta && hasModel
 	titleWidth := width - indent
 	if showMeta {
 		titleWidth = min(cols.title, available)

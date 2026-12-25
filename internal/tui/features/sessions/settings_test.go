@@ -66,3 +66,24 @@ func TestShouldKeepPickerResumableWhenSettingsDrawn(t *testing.T) {
 		t.Fatalf("chosen = %q, want abc111", chosen)
 	}
 }
+
+func TestShouldOmitEmptyModelCellWhenOtherRowsHaveModels(t *testing.T) {
+	comp, _ := settingsPicker(t)
+	h := rentest.Render(t, comp, rentest.Size{Width: 140, Height: 16})
+	defer h.Close()
+	var bare string
+	for _, line := range strings.Split(h.Text(), "\n") {
+		if strings.Contains(line, "resume me") {
+			bare = line
+		}
+	}
+	if bare == "" {
+		t.Fatal("screen missing the row without a saved model")
+	}
+	if strings.Contains(bare, "acme/fast") {
+		t.Fatalf("row = %q, want the model column omitted", bare)
+	}
+	if strings.Contains(bare, "     ·") || strings.Contains(bare, "·     ·") {
+		t.Fatalf("row = %q, want no blank model cell", bare)
+	}
+}
