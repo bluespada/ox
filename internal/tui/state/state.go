@@ -6,7 +6,6 @@ package state
 import (
 	"encoding/json"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/bluespada/ranch"
@@ -152,6 +151,28 @@ type State struct {
 	// savedDraft is the composer draft set aside while a query menu owns the
 	// input, given back when the picker closes.
 	savedDraft string
+
+	// turnTracker is the reducer's turn-event sequencing state. It lives in
+	// the store so the store lock covers it.
+	turnTracker turnTracker
+
+	// compactTracker is the reducer's compaction-event sequencing state.
+	compactTracker compactTracker
+}
+
+type turnTracker struct {
+	tools []int
+	next  uint64
+	held  map[uint64]payload.TurnEvent
+	ready []payload.TurnEvent
+}
+
+type compactTracker struct {
+	seen  bool
+	cycle uint64
+	next  uint64
+	held  map[uint64]payload.CompactionPayload
+	ready []payload.CompactionPayload
 }
 
 // Store is the shared global store. It is a ranch.Store, so every method is
@@ -583,104 +604,63 @@ func SetStatus(s *Store, status Status) {
 // Reducer folds a turn's events into the store. The bus runs a separate
 // handler goroutine per event name, so events that share a turn can arrive out
 // of order; the reducer buffers by Seq and applies only up to the next
-// expected sequence number.
+// expected sequence number. The sequencing state lives in State, so the
+// store's own lock covers it.
 type Reducer struct {
 	store *Store
-
-	mu     sync.Mutex
-	tools  []int
-	next   uint64
-	held   map[uint64]payload.TurnEvent
-	ready  []payload.TurnEvent
-	active bool
-
-	// The compaction lifecycle uses its own sequence and buffer, so an auto
-	// compaction's events never hold back a turn's or the reverse.
-	compactMu     sync.Mutex
-	compactSeen   bool
-	compactCycle  uint64
-	compactNext   uint64
-	compactHeld   map[uint64]payload.CompactionPayload
-	compactReady  []payload.CompactionPayload
-	compactActive bool
 }
-
-// foldBatch is the most events one store Update applies, so a burst of
-// events never holds the store lock for long.
-const foldBatch = 32
 
 // NewReducer returns a reducer writing to s.
 func NewReducer(s *Store) *Reducer {
-	return &Reducer{store: s, next: 1, held: map[uint64]payload.TurnEvent{}, compactHeld: map[uint64]payload.CompactionPayload{}}
+	return &Reducer{store: s}
 }
 
-// Apply buffers ev until every earlier sequence number is applied. One
-// goroutine at a time drains the ready events into the store, so a slow write
-// never lets a later run overtake an earlier one. The lock is released before
-// the store write, so a subscriber that re-enters the reducer cannot deadlock.
+// Apply buffers ev until every earlier sequence number is applied.
 func (r *Reducer) Apply(ev payload.TurnEvent) {
-	r.mu.Lock()
-	if ev.Seq == 0 {
-		r.ready = append(r.ready, ev)
-	} else if ev.Seq >= r.next {
-		r.held[ev.Seq] = ev
-		for {
-			next, ok := r.held[r.next]
-			if !ok {
-				break
+	r.store.Update(func(st *State) {
+		t := &st.turnTracker
+		if t.next == 0 {
+			t.next = 1
+		}
+		if ev.Seq == 0 {
+			t.ready = append(t.ready, ev)
+		} else if ev.Seq >= t.next {
+			if t.held == nil {
+				t.held = map[uint64]payload.TurnEvent{}
 			}
-			delete(r.held, r.next)
-			r.next++
-			r.ready = append(r.ready, next)
-		}
-	}
-	if r.active || len(r.ready) == 0 {
-		r.mu.Unlock()
-		return
-	}
-	r.active = true
-	run := r.ready
-	r.ready = nil
-	r.mu.Unlock()
-
-	for {
-		// Bound each Update so a backlog of events never holds the store
-		// lock longer than one short batch, keeping key handling responsive.
-		for len(run) > 0 {
-			batch := run[:min(len(run), foldBatch)]
-			run = run[len(batch):]
-			r.store.Update(func(st *State) {
-				for _, ready := range batch {
-					r.fold(st, ready)
+			t.held[ev.Seq] = ev
+			for {
+				next, ok := t.held[t.next]
+				if !ok {
+					break
 				}
-			})
+				delete(t.held, t.next)
+				t.next++
+				t.ready = append(t.ready, next)
+			}
 		}
-		r.mu.Lock()
-		if len(r.ready) == 0 {
-			r.active = false
-			r.mu.Unlock()
-			return
+		for _, ready := range t.ready {
+			r.fold(st, ready)
 		}
-		run = r.ready
-		r.ready = nil
-		r.mu.Unlock()
-	}
+		t.ready = nil
+	})
 }
 
 // fold applies one event to st in sequence order. It runs inside the store
 // Update closure, so it reads and writes st directly and never calls the store.
 func (r *Reducer) fold(st *State, ev payload.TurnEvent) {
+	t := &st.turnTracker
 	switch ev.Type {
 	case events.EventTextDelta:
 		assistantDelta(st, ev.Text)
 	case events.EventToolCallStart:
-		r.tools = append(r.tools, startTool(st, ev.Name, string(ev.Arguments)))
+		t.tools = append(t.tools, startTool(st, ev.Name, string(ev.Arguments)))
 	case events.EventToolCallEnd:
-		endTool(st, r.pop(), ev.Result, ev.Error)
+		endTool(st, t.pop(), ev.Result, ev.Error)
 	case events.EventToolCallCanceled:
-		cancelTool(st, r.pop())
+		cancelTool(st, t.pop())
 	case events.EventTurnEnd, events.EventTurnCanceled:
-		r.tools = r.tools[:0]
+		t.tools = t.tools[:0]
 		finishTurn(st, ev.Error)
 	case events.EventDone, events.EventError:
 		// Numbered so the sequence stays contiguous; the turn end settles
@@ -688,12 +668,12 @@ func (r *Reducer) fold(st *State, ev payload.TurnEvent) {
 	}
 }
 
-func (r *Reducer) pop() int {
-	n := len(r.tools)
+func (t *turnTracker) pop() int {
+	n := len(t.tools)
 	if n == 0 {
 		return -1
 	}
-	index := r.tools[n-1]
-	r.tools = r.tools[:n-1]
+	index := t.tools[n-1]
+	t.tools = t.tools[:n-1]
 	return index
 }

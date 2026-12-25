@@ -30,7 +30,7 @@ func BenchmarkReducerToolResultFold(b *testing.B) {
 }
 
 // BenchmarkReducerBacklogBurst measures applying 64 ready events at once,
-// covering the foldBatch splits across store Updates.
+// covering a held burst draining in one store Update.
 func BenchmarkReducerBacklogBurst(b *testing.B) {
 	store := New(State{})
 	r := NewReducer(store)

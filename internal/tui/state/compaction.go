@@ -11,69 +11,45 @@ import (
 // got there first. A cycle number this reducer has not seen is adopted, so a
 // screen created after earlier compactions still renders the next one.
 func (r *Reducer) ApplyCompaction(ev payload.CompactionPayload) {
-	r.compactMu.Lock()
-	if ev.Seq == 0 {
-		// An unnumbered event carries no ordering claim; apply it as it comes.
-		r.compactReady = append(r.compactReady, ev)
-	} else {
-		if !r.compactSeen || ev.Cycle != r.compactCycle {
-			// A cycle numbers its own events from 1, so an unseen cycle starts
-			// at sequence 1 and a screen created after earlier compactions
-			// still renders this one in order.
-			r.compactSeen = true
-			r.compactCycle = ev.Cycle
-			r.compactNext = 1
-			r.compactHeld = map[uint64]payload.CompactionPayload{}
-		}
-		switch {
-		case ev.Seq < r.compactNext:
-			r.compactMu.Unlock()
-			return
-		case ev.Seq == r.compactNext:
-			r.compactNext++
-			r.compactReady = append(r.compactReady, ev)
-			for {
-				next, ok := r.compactHeld[r.compactNext]
-				if !ok {
-					break
-				}
-				delete(r.compactHeld, r.compactNext)
-				r.compactNext++
-				r.compactReady = append(r.compactReady, next)
+	r.store.Update(func(st *State) {
+		c := &st.compactTracker
+		if ev.Seq == 0 {
+			// An unnumbered event carries no ordering claim; apply it as it comes.
+			c.ready = append(c.ready, ev)
+		} else {
+			if !c.seen || ev.Cycle != c.cycle {
+				// A cycle numbers its own events from 1, so an unseen cycle starts
+				// at sequence 1 and a screen created after earlier compactions
+				// still renders this one in order.
+				c.seen = true
+				c.cycle = ev.Cycle
+				c.next = 1
+				c.held = map[uint64]payload.CompactionPayload{}
 			}
-		default:
-			r.compactHeld[ev.Seq] = ev
-		}
-	}
-	if r.compactActive || len(r.compactReady) == 0 {
-		r.compactMu.Unlock()
-		return
-	}
-	r.compactActive = true
-	run := r.compactReady
-	r.compactReady = nil
-	r.compactMu.Unlock()
-
-	for {
-		for len(run) > 0 {
-			batch := run[:min(len(run), foldBatch)]
-			run = run[len(batch):]
-			r.store.Update(func(st *State) {
-				for i := range batch {
-					applyCompaction(st, &batch[i])
+			switch {
+			case ev.Seq < c.next:
+				return
+			case ev.Seq == c.next:
+				c.next++
+				c.ready = append(c.ready, ev)
+				for {
+					next, ok := c.held[c.next]
+					if !ok {
+						break
+					}
+					delete(c.held, c.next)
+					c.next++
+					c.ready = append(c.ready, next)
 				}
-			})
+			default:
+				c.held[ev.Seq] = ev
+			}
 		}
-		r.compactMu.Lock()
-		if len(r.compactReady) == 0 {
-			r.compactActive = false
-			r.compactMu.Unlock()
-			return
+		for i := range c.ready {
+			applyCompaction(st, &c.ready[i])
 		}
-		run = r.compactReady
-		r.compactReady = nil
-		r.compactMu.Unlock()
-	}
+		c.ready = nil
+	})
 }
 
 // applyCompaction folds one compaction event into st. It runs inside a store
