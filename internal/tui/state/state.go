@@ -46,20 +46,22 @@ type Entry struct {
 	TokensBefore int
 	TokensAfter  int
 
-	// version changes whenever the entry changes, so a view can cache the
-	// measured height of a row and reuse it while the version holds.
-	version uint64
+	// Rev changes whenever the entry changes, so a view can cache the measured
+	// height of a row and reuse it while the revision holds. It is exported so
+	// ranch can snapshot an Entry in a frame dependency; an unexported field
+	// makes the whole selection volatile and draws a frame on every change.
+	Rev uint64
 }
 
 // Version reports the entry's version, which changes whenever the entry does.
 // A view uses it to cache work per row state.
-func (e Entry) Version() uint64 { return e.version }
+func (e Entry) Version() uint64 { return e.Rev }
 
 // bump gives an entry a fresh version, so a changed row never matches a
 // height cached for an earlier state. Unchanged rows keep their version and
 // their cached height.
 func bump(entry *Entry) {
-	entry.version = entryVersion.Add(1)
+	entry.Rev = entryVersion.Add(1)
 }
 
 // entryVersion numbers entry versions across the process.
