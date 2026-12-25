@@ -6,8 +6,13 @@ import (
 	"testing"
 	"time"
 
+	oxruntime "github.com/bluespada/ox/internal/runtime"
 	schematools "github.com/bluespada/ox/internal/schema/tools"
 )
+
+type appFuncTask func(context.Context) error
+
+func (f appFuncTask) Run(ctx context.Context) error { return f(ctx) }
 
 func newPoolApp(t *testing.T) *App {
 	t.Helper()
@@ -22,10 +27,10 @@ func TestShouldServeShortWorkWhileBlockingToolsSaturate(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	for range layer.pool.Size() - layer.pool.Reserve() {
-		if err := layer.pool.SubmitBlocking(context.Background(), func(context.Context) error {
+		if err := layer.pool.SubmitBlocking(context.Background(), &oxruntime.PoolJob{Task: appFuncTask(func(context.Context) error {
 			<-release
 			return nil
-		}); err != nil {
+		})}); err != nil {
 			t.Fatalf("SubmitBlocking() error = %v", err)
 		}
 	}
@@ -33,10 +38,10 @@ func TestShouldServeShortWorkWhileBlockingToolsSaturate(t *testing.T) {
 
 	start := time.Now()
 	done := make(chan struct{}, 1)
-	if err := layer.pool.Submit(context.Background(), func(context.Context) error {
+	if err := layer.pool.Submit(context.Background(), &oxruntime.PoolJob{Task: appFuncTask(func(context.Context) error {
 		done <- struct{}{}
 		return nil
-	}); err != nil {
+	})}); err != nil {
 		t.Fatalf("Submit() error = %v", err)
 	}
 	select {
@@ -54,10 +59,10 @@ func TestShouldWaitForBlockingTokenWhenAllTaken(t *testing.T) {
 	layer := a.runtimeLayer()
 	release := make(chan struct{})
 	for range layer.pool.Size() - layer.pool.Reserve() {
-		if err := layer.pool.SubmitBlocking(context.Background(), func(context.Context) error {
+		if err := layer.pool.SubmitBlocking(context.Background(), &oxruntime.PoolJob{Task: appFuncTask(func(context.Context) error {
 			<-release
 			return nil
-		}); err != nil {
+		})}); err != nil {
 			t.Fatalf("SubmitBlocking() error = %v", err)
 		}
 	}
@@ -65,7 +70,7 @@ func TestShouldWaitForBlockingTokenWhenAllTaken(t *testing.T) {
 
 	waited := make(chan error, 1)
 	go func() {
-		waited <- layer.pool.SubmitBlocking(context.Background(), func(context.Context) error { return nil })
+		waited <- layer.pool.SubmitBlocking(context.Background(), &oxruntime.PoolJob{Task: appFuncTask(func(context.Context) error { return nil })})
 	}()
 	select {
 	case err := <-waited:
@@ -98,9 +103,9 @@ func (f fakePooledTool) Call(context.Context, json.RawMessage) (any, error) {
 
 func TestShouldRunToolCallThroughPoolWhenPooled(t *testing.T) {
 	a := newPoolApp(t)
-	pooled := pooledTool{tool: fakePooledTool{name: "echo", result: "ok"}, pool: a.runtimeLayer().pool}
+	pooled := newPooledTool(fakePooledTool{name: "echo", result: "ok"}, a.runtimeLayer().pool)
 
-	got, err := pooled.Call(context.Background(), json.RawMessage(`{"x":1}`))
+	got, err := pooled.Call(context.Background(), json.RawMessage("{\"x\":1}"))
 
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
@@ -113,7 +118,7 @@ func TestShouldRunToolCallThroughPoolWhenPooled(t *testing.T) {
 func TestShouldPreserveDefinitionWhenToolIsPooled(t *testing.T) {
 	a := newPoolApp(t)
 	tool := fakePooledTool{name: "echo", result: "ok"}
-	pooled := pooledTool{tool: tool, pool: a.runtimeLayer().pool}
+	pooled := newPooledTool(tool, a.runtimeLayer().pool)
 
 	if got := pooled.Definition().Name; got != "echo" {
 		t.Errorf("Definition().Name = %q, want echo", got)

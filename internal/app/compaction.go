@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/bluespada/ox/internal/config"
@@ -158,22 +157,6 @@ func (a *App) compactionDue(store *sessions.Store) bool {
 	guard := a.compactorGuard()
 	guard.SetConfig(a.compactionConfig())
 	return guard.Due(store)
-}
-
-// compactSession runs one compaction as a blocking pool job, so the provider
-// call never escapes the pool bound and the caller returns at once. A
-// compaction already in flight wins; the second request is reported and
-// skipped.
-func (a *App) compactSession(ctx context.Context, reason string) {
-	pool := a.runtimeLayer().pool
-	if err := pool.SubmitBlocking(ctx, func(jobCtx context.Context) error {
-		if _, err := a.compactActiveSession(jobCtx, reason); errors.Is(err, ErrCompactionRunning) {
-			a.compactorGuard().NewCycle().EmitError(reason, ErrCompactionRunning.Error())
-		}
-		return nil
-	}); err != nil {
-		a.compactorGuard().NewCycle().EmitError(reason, err.Error())
-	}
 }
 
 // compactActiveSession summarizes the active session and publishes the start,
