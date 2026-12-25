@@ -40,9 +40,10 @@ func memoItemList(t *testing.T, entries []state.Entry) (*itemList, *int) {
 		heights: map[int]rowHeight{},
 		cache:   map[int]rowElement{},
 	}
+	l.animate = true
 	l.row = func(row rowItem) ranch.Element {
 		renders++
-		return rowFor(row.entry, colors, l.width, 0)
+		return rowFor(row.entry, colors, l.width, 0, l.animate)
 	}
 	return l, &renders
 }

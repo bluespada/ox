@@ -50,7 +50,7 @@ func BenchmarkAssistantRowRebuild(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = rowFor(entry, colors, 80, 0)
+		_ = rowFor(entry, colors, 80, 0, true)
 	}
 }
 
