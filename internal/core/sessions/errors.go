@@ -242,6 +242,7 @@ const (
 	msgOpenDirectoryFlush        = "sessions: open directory for flush: %w"
 	msgFlushDirectory            = "sessions: flush directory: %w"
 	msgPoisonedCause             = "%w: %v"
+	msgPruneRewriteFailed        = "%w: rewrite compacted main log: %w"
 	msgAppendToFile              = "append to %s: %w"
 	msgUnresolvedDocumentCopy    = "unresolved document.copy reached JSONL encoding"
 	msgUnknownWriteType          = "unknown storage write type %q"

@@ -117,7 +117,11 @@ func (s *Store) Compact(ctx context.Context, keepRecentTokens int, summarizer Su
 	if err != nil {
 		return CompactionResult{}, err
 	}
-	if err := s.appendCompaction(summary, data, prep.FirstKeptEntry); err != nil {
+	marker, err := s.appendCompaction(summary, data, prep.FirstKeptEntry)
+	if err != nil {
+		return CompactionResult{}, err
+	}
+	if err := s.storage.PruneCompacted(marker); err != nil {
 		return CompactionResult{}, err
 	}
 	return CompactionResult{
@@ -132,17 +136,22 @@ func (s *Store) Compact(ctx context.Context, keepRecentTokens int, summarizer Su
 	}, nil
 }
 
-func (s *Store) appendCompaction(summary string, data json.RawMessage, firstKept EntryID) error {
+func (s *Store) appendCompaction(summary string, data json.RawMessage, firstKept EntryID) (EntryID, error) {
 	head := firstKept
-	return s.session.Commit(context.Background(), func(tx *Tx) error {
-		_, err := tx.AppendEntry(s.conversationID, EntryDraft{
+	var marker EntryID
+	err := s.session.Commit(context.Background(), func(tx *Tx) error {
+		entry, err := tx.AppendEntry(s.conversationID, EntryDraft{
 			Kind:  compactionKind,
 			Head:  &head,
 			Model: []transport.Message{{Role: transport.RoleUser, Text: compactionSummaryPrefix + summary + compactionSummarySuffix}},
 			Data:  data,
 		})
+		if err == nil {
+			marker = entry.ID
+		}
 		return err
 	})
+	return marker, err
 }
 
 // activeEntries returns the active context's entries in order: the latest head

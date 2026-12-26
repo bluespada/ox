@@ -1125,3 +1125,113 @@ func (s *JSONLStorage) Close(context.Context) error {
 	s.closed = true
 	return s.memory.Close(context.Background())
 }
+
+// PruneCompacted rewrites main.jsonl to the checkpoint marker and the entries
+// it kept, then folds only the surviving commits into a fresh memory state.
+// The log remains authoritative: a failed rewrite leaves it untouched and
+// poisons this storage instance so it must be reopened.
+func (s *JSONLStorage) PruneCompacted(marker EntryID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pruneCompactedLocked(marker)
+}
+
+func (s *JSONLStorage) pruneCompactedLocked(marker EntryID) error {
+	if err := s.readable(); err != nil {
+		return err
+	}
+	entry, err := s.memory.Entry(context.Background(), marker)
+	if s.readOnly {
+		return ErrReadOnly
+	}
+	if err != nil || entry == nil || entry.Entry.Kind != compactionKind {
+		return ErrEntryNotFound
+	}
+	head := *entry.Entry.Head
+	mainLines, _, _, err := readJSONLLines(s.mainPath, func(text string, line int) (decodedMain, error) {
+		var wire mainMarkerWire
+		if err := json.Unmarshal([]byte(text), &wire); err != nil {
+			return decodedMain{}, newError(msgMalformedCommit, line, err)
+		}
+		return decodedMain{seq: wire.Seq, ops: wire.Writes}, nil
+	})
+	if err != nil {
+		return err
+	}
+	var ordered []decodedMain
+	for _, line := range mainLines {
+		if line.value.seq > entry.CommitSeq {
+			ordered = append(ordered, line.value)
+			continue
+		}
+		ops, err := pruneMainOps(line.value.ops, marker, head)
+		if err != nil {
+			return err
+		}
+		if len(ops) > 0 {
+			ordered = append(ordered, decodedMain{seq: line.value.seq, ops: ops})
+		}
+	}
+	var kept []byte
+	var nextSeq Seq = 1
+	for _, line := range ordered {
+		markerBytes, err := json.Marshal(mainMarkerWire{Format: jsonlFormatVersion, Type: "commit", Seq: nextSeq, Writes: line.ops})
+		if err != nil {
+			return err
+		}
+		kept = append(kept, markerBytes...)
+		kept = append(kept, '\n')
+		nextSeq++
+	}
+	if err := replaceFileWithContent(s.dir, mainFileName, kept, s.fsync); err != nil {
+		s.poisoned = newError(msgPruneRewriteFailed, ErrPoisoned, err)
+		return s.poisoned
+	}
+	s.memory = NewMemoryStorage()
+	return s.recover()
+}
+
+func pruneMainOps(ops []mainOp, marker, head EntryID) ([]mainOp, error) {
+	kept := make([]mainOp, 0, len(ops))
+	for _, op := range ops {
+		if op.Type != "entry" || len(op.Value) == 0 {
+			kept = append(kept, op)
+			continue
+		}
+		var record EntryRecord
+		if err := json.Unmarshal(op.Value, &record); err != nil {
+			return nil, newError(msgInvalidEntry, ErrCorrupt, err)
+		}
+		if record.Kind == compactionKind {
+			if record.ID == marker {
+				kept = append(kept, op)
+			}
+			continue
+		}
+		if record.ID >= head && record.ID < marker {
+			kept = append(kept, op)
+		}
+	}
+	return kept, nil
+}
+
+func replaceFileWithContent(dir, name string, content []byte, fsync bool) error {
+	temp := filepath.Join(dir, name+reclaimSuffix)
+	if err := os.WriteFile(temp, content, 0o600); err != nil {
+		return err
+	}
+	if fsync {
+		if err := flushFile(temp); err != nil {
+			_ = os.Remove(temp)
+			return err
+		}
+	}
+	if err := os.Rename(temp, filepath.Join(dir, name)); err != nil {
+		_ = os.Remove(temp)
+		return err
+	}
+	if fsync {
+		return syncDirectory(dir)
+	}
+	return nil
+}
