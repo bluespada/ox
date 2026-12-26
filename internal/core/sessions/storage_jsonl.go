@@ -1128,6 +1128,8 @@ func (s *JSONLStorage) Close(context.Context) error {
 
 // PruneCompacted rewrites main.jsonl to the checkpoint marker and the entries
 // it kept, then folds only the surviving commits into a fresh memory state.
+// Each surviving marker keeps its original sequence so sidecar records still
+// match their keys.
 // The log remains authoritative: a failed rewrite leaves it untouched and
 // poisons this storage instance so it must be reopened.
 func (s *JSONLStorage) PruneCompacted(marker EntryID) error {
@@ -1173,15 +1175,13 @@ func (s *JSONLStorage) pruneCompactedLocked(marker EntryID) error {
 		}
 	}
 	var kept []byte
-	var nextSeq Seq = 1
 	for _, line := range ordered {
-		markerBytes, err := json.Marshal(mainMarkerWire{Format: jsonlFormatVersion, Type: "commit", Seq: nextSeq, Writes: line.ops})
+		markerBytes, err := json.Marshal(mainMarkerWire{Format: jsonlFormatVersion, Type: "commit", Seq: line.seq, Writes: line.ops})
 		if err != nil {
 			return err
 		}
 		kept = append(kept, markerBytes...)
 		kept = append(kept, '\n')
-		nextSeq++
 	}
 	if err := replaceFileWithContent(s.dir, mainFileName, kept, s.fsync); err != nil {
 		s.poisoned = newError(msgPruneRewriteFailed, ErrPoisoned, err)

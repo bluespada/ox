@@ -337,14 +337,51 @@ func TestShouldReplaySurvivingCommitsInOrderAfterPrune(t *testing.T) {
 	if entry, err := storage.Entry(context.Background(), old.ID); err != nil || entry != nil {
 		t.Fatalf("in-memory Entry(old) = %+v, %v; want nil", entry, err)
 	}
+	// The conversation (1), kept entry (3) and marker (4) keep their original seqs.
 	seqs := readMainSeqs(t, filepath.Join(storage.dir, mainFileName))
-	if len(seqs) != 3 || seqs[0] != 1 || seqs[1] != 2 || seqs[2] != 3 {
-		t.Fatalf("surviving commit seqs = %v, want [1 2 3]", seqs)
+	if len(seqs) != 3 || seqs[0] != 1 || seqs[1] != 3 || seqs[2] != 4 {
+		t.Fatalf("surviving commit seqs = %v, want [1 3 4]", seqs)
 	}
 	next := EntryRecord{ID: 5, ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("next")}}
 	commitWrites(t, storage, StorageWrite{Type: WriteEntry, Entry: &next})
 	if entry, err := storage.Entry(context.Background(), next.ID); err != nil || entry == nil || entry.Entry.ID != 5 {
 		t.Fatalf("Entry(next) = %+v, %v; want ID 5", entry, err)
+	}
+}
+
+// A live document sidecar survives a prune because its marker keeps its seq.
+func TestShouldKeepDocumentSidecarAcrossPrune(t *testing.T) {
+	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	if err != nil {
+		t.Fatalf("OpenJSONL() error = %v", err)
+	}
+	t.Cleanup(func() { _ = storage.Close(context.Background()) })
+	ctx := context.Background()
+	root := ConversationRecord{ID: RootConversationID}
+	commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
+	docID, _ := storage.MintID(ctx)
+	doc := DocumentCreate{
+		ID:      DocumentID(docID),
+		Kind:    "example",
+		Scope:   DocumentScope{Kind: "conversation", ConversationID: ptrID(RootConversationID)},
+		History: "rewindable",
+		Fork:    "asOf",
+	}
+	base := DocumentContent{Version: 1, Kind: "base", Value: JSONObject{"a": json.Number("1")}}
+	commitWrites(t, storage, StorageWrite{Type: WriteDocumentCreate, Record: &doc, Content: &base})
+	old := mintEntry(t, storage, userMessage("old"))
+	kept := mintEntry(t, storage, userMessage("kept"))
+	marker := mintCompaction(t, storage, kept.ID)
+	commitWrites(t, storage,
+		StorageWrite{Type: WriteEntry, Entry: &old},
+		StorageWrite{Type: WriteEntry, Entry: &kept},
+		StorageWrite{Type: WriteEntry, Entry: &marker},
+	)
+	if err := storage.PruneCompacted(marker.ID); err != nil {
+		t.Fatalf("PruneCompacted() error = %v", err)
+	}
+	if stored, err := storage.Document(ctx, doc.ID, CurrentDocumentPoint()); err != nil || stored == nil {
+		t.Fatalf("Document() after prune = %+v, %v; want doc", stored, err)
 	}
 }
 
