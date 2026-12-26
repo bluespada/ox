@@ -9,12 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bluespada/ranch"
-
 	"github.com/bluespada/ox/internal/schema/events"
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/schema/transport"
 	"github.com/bluespada/ox/internal/tui/complete"
+	"github.com/bluespada/ranch"
 )
 
 // Role marks who produced a transcript entry.

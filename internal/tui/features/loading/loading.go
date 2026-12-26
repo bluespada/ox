@@ -21,12 +21,14 @@ type Component struct {
 	Store *state.Store
 }
 
-// snapshot is one frame's inputs, selected out of the store.
+// snapshot is one frame's inputs, selected out of the store. Every field is
+// comparable, so a store change that touches no field of the snapshot lets
+// ranch skip the frame. started is kept outside the snapshot because time.Time
+// has unexported fields and would make the selection volatile.
 type snapshot struct {
 	busy       bool
 	compacting bool
 	activity   string
-	started    time.Time
 	tokensIn   int
 	tokensOut  int
 	reasoning  bool
@@ -39,7 +41,6 @@ func (c *Component) Render() ranch.Element {
 			busy:       s.Status.Busy || s.Status.Compacting,
 			compacting: s.Status.Compacting,
 			activity:   s.Status.Activity,
-			started:    s.Status.TurnStart,
 			tokensIn:   s.Status.TurnInput,
 			tokensOut:  s.Status.TurnOutput,
 			reasoning:  s.Status.Reasoning,
@@ -49,10 +50,14 @@ func (c *Component) Render() ranch.Element {
 		return nil
 	}
 	colors := uikit.UseColors()
-	if snap.started.IsZero() {
+	// TurnStart is read without a dependency: it changes only alongside busy,
+	// which the snapshot already tracks, and a time.Time selection would be
+	// volatile and draw every frame.
+	started := c.Store.Get().Status.TurnStart
+	if started.IsZero() {
 		return tree(snap, 0, colors)
 	}
-	return &components.Tick{Start: snap.started, Build: func(tMs int) ranch.Element {
+	return &components.Tick{Start: started, Build: func(tMs int) ranch.Element {
 		return tree(snap, time.Duration(tMs)*time.Millisecond, colors)
 	}}
 }

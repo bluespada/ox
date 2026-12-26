@@ -5,11 +5,10 @@ package queue
 import (
 	"slices"
 
-	"github.com/bluespada/ranch"
-	uikit "github.com/bluespada/ranch-ui-kit"
-
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/tui/state"
+	"github.com/bluespada/ranch"
+	uikit "github.com/bluespada/ranch-ui-kit"
 )
 
 // Component draws one row per queued message with its mode tag.

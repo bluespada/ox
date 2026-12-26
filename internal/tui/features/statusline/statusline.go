@@ -38,9 +38,39 @@ func (c *Component) workspace() string {
 	return c.CWD
 }
 
+// statusView is one frame's status inputs, selected out of the store. Every
+// field is comparable, so a store change that touches none of them lets ranch
+// skip the frame. Usage pointers are reduced to the formatted figures in the
+// selector: a *transport.Usage or *transport.Cost selection is compared with
+// reflect.DeepEqual after every store change.
+type statusView struct {
+	model         string
+	effort        string
+	contextFigure string
+	cacheFigure   string
+	costFigure    string
+}
+
+// statusFigures reduces the status figures to the three formatted strings the
+// footer shows. Formats that come out empty disappear from the row.
+func statusFigures(status state.Status) (context, cache, cost string) {
+	return contextFigure(status), cacheHitFigure(status), costFigure(status)
+}
+
+func selectStatus(s *state.State) statusView {
+	context, cache, cost := statusFigures(s.Status)
+	return statusView{
+		model:         s.Status.Model,
+		effort:        s.Status.Effort,
+		contextFigure: context,
+		cacheFigure:   cache,
+		costFigure:    cost,
+	}
+}
+
 // Render implements ranch.Component.
 func (c *Component) Render() ranch.Element {
-	status := ranch.Use(c.Store, func(s *state.State) state.Status { return s.Status })
+	view := ranch.Use(c.Store, selectStatus)
 	open := ranch.Use(c.Store, func(s *state.State) bool { return s.Shortcuts })
 	colors := uikit.UseColors()
 
@@ -49,8 +79,8 @@ func (c *Component) Render() ranch.Element {
 		children = append(children, shortcuts(colors, ranch.TerminalSize().Width))
 	}
 	children = append(children,
-		line(text(c.workspace(), colors.Muted, false), model(status, colors)),
-		line(hint(colors, open), figures(status, colors)),
+		line(text(c.workspace(), colors.Muted, false), model(view, colors)),
+		line(hint(colors, open), figures(view, colors)),
 	)
 	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
 }
@@ -67,13 +97,13 @@ func line(left, right ranch.Element) ranch.Element {
 	}
 }
 
-func model(status state.Status, colors uikit.Colors) ranch.Element {
+func model(view statusView, colors uikit.Colors) ranch.Element {
 	parts := make([]ranch.Element, 0, 2)
-	if status.Model != "" {
-		parts = append(parts, text(status.Model, colors.Foreground, false))
+	if view.model != "" {
+		parts = append(parts, text(view.model, colors.Foreground, false))
 	}
-	if status.Effort != "" {
-		parts = append(parts, text(status.Effort, colors.Muted, false))
+	if view.effort != "" {
+		parts = append(parts, text(view.effort, colors.Muted, false))
 	}
 	return cluster(parts, colors)
 }
@@ -93,8 +123,8 @@ func hint(colors uikit.Colors, open bool) ranch.Element {
 	}
 }
 
-func figures(status state.Status, colors uikit.Colors) ranch.Element {
-	values := []string{contextFigure(status), cacheHitFigure(status), costFigure(status)}
+func figures(view statusView, colors uikit.Colors) ranch.Element {
+	values := []string{view.contextFigure, view.cacheFigure, view.costFigure}
 	parts := make([]ranch.Element, 0, len(values))
 	for _, value := range values {
 		if value != "" {

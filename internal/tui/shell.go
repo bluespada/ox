@@ -105,9 +105,11 @@ func (s *Shell) Render() ranch.Element {
 func renderSlot(components []ranch.Component) []ranch.Element {
 	elements := make([]ranch.Element, 0, len(components))
 	for _, component := range components {
-		if element := component.Render(); element != nil {
-			elements = append(elements, element)
+		element := ranch.Mount(component)
+		if element == nil {
+			continue
 		}
+		elements = append(elements, element)
 	}
 	return elements
 }

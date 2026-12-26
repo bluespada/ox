@@ -41,17 +41,14 @@ type Component struct {
 // Render implements ranch.Component. A nil element hides the slot when the
 // picker is closed.
 func (c *Component) Render() ranch.Element {
-	open := ranch.Use(c.Store, func(s *state.State) bool { return s.Sessions.Open })
-	if !open {
+	picker := ranch.UseEqual(c.Store, func(s *state.State) state.SessionPicker {
+		p := s.Sessions
+		p.Items = slices.Clone(s.Sessions.Items)
+		return p
+	}, pickerEqual)
+	if !picker.Open {
 		return nil
 	}
-	picker := ranch.Use(c.Store, func(s *state.State) state.SessionPicker {
-		return state.SessionPicker{
-			Tab:      s.Sessions.Tab,
-			Items:    slices.Clone(s.Sessions.Items),
-			Selected: s.Sessions.Selected,
-		}
-	})
 	colors := uikit.UseColors()
 	width := ranch.TerminalSize().Width
 	children := []ranch.Element{
@@ -68,6 +65,12 @@ func (c *Component) Render() ranch.Element {
 }
 
 // header draws the picker title and the boxed scope tabs on one row.
+// pickerEqual compares two pickers field by field with a slice fast path, so a
+// closed picker with no rows does not walk a snapshot through reflect.
+func pickerEqual(a, b state.SessionPicker) bool {
+	return a.Open == b.Open && a.Tab == b.Tab && a.Selected == b.Selected && slices.Equal(a.Items, b.Items)
+}
+
 func (c *Component) header(picker state.SessionPicker, colors uikit.Colors) ranch.Element {
 	style := components.DefaultTextStyle()
 	style.Foreground = colors.Foreground

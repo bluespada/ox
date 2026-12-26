@@ -30,7 +30,11 @@ type Component struct {
 // Render implements ranch.Component. A nil element hides the slot when the
 // menu is closed.
 func (c *Component) Render() ranch.Element {
-	menu := ranch.Use(c.Store, func(s *state.State) state.Menu { return cloneMenu(s.Menu) })
+	menu := ranch.UseEqual(c.Store, func(s *state.State) state.Menu {
+		m := s.Menu
+		m.Items = slices.Clone(s.Menu.Items)
+		return m
+	}, menuEqual)
 	if len(menu.Items) == 0 {
 		return nil
 	}
@@ -147,9 +151,12 @@ func row(item state.Completion, selected bool, cols columns, colors uikit.Colors
 	return ranch.Box{Style: style, Children: children}
 }
 
-func cloneMenu(menu state.Menu) state.Menu {
-	menu.Items = slices.Clone(menu.Items)
-	return menu
+// menuEqual compares two menus field by field with a slice fast path. The
+// default comparison snapshots the fresh slice the selector returns and walks
+// it with reflect.DeepEqual, since state.Completion is not comparable.
+func menuEqual(a, b state.Menu) bool {
+	return a.Kind == b.Kind && a.Start == b.Start && a.End == b.End && a.Selected == b.Selected &&
+		slices.Equal(a.Items, b.Items)
 }
 
 func firstLine(text string) string {
