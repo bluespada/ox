@@ -16,6 +16,9 @@ func ownedByCurrentUser(info os.FileInfo) bool {
 	return ok && int(stat.Uid) == os.Getuid()
 }
 
+// privateMode reports whether info grants group or other access.
+func privateMode(info os.FileInfo) bool { return info.Mode().Perm()&0o077 == 0 }
+
 // defaultRuntimeDir is $XDG_RUNTIME_DIR/ox when set, else
 // ~/Library/Application Support/ox/run: macOS has no XDG runtime dir.
 func defaultRuntimeDir(home string) string {

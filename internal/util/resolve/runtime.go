@@ -28,7 +28,7 @@ func (r Resolver) EnsureRuntimeDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve: runtime dir: %w", err)
 	}
-	if info.Mode().Perm()&0o077 != 0 {
+	if !privateMode(info) {
 		return "", fmt.Errorf("resolve: runtime dir %s has mode %#o, want 0700", dir, info.Mode().Perm())
 	}
 	if !ownedByCurrentUser(info) {
