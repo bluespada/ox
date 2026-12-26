@@ -39,7 +39,8 @@ type Component struct {
 }
 
 // Render implements ranch.Component. A nil element hides the slot when the
-// picker is closed.
+// picker is closed. The open picker is one mounted scope, so its tab header,
+// column measure, and row list are built only when the picker changes.
 func (c *Component) Render() ranch.Element {
 	picker := ranch.UseEqual(c.Store, func(s *state.State) state.SessionPicker {
 		p := s.Sessions
@@ -49,19 +50,19 @@ func (c *Component) Render() ranch.Element {
 	if !picker.Open {
 		return nil
 	}
-	colors := uikit.UseColors()
-	width := ranch.TerminalSize().Width
-	children := []ranch.Element{
-		c.header(picker, colors),
-		c.list(picker, colors, width),
-	}
-	children = append(children, ranch.Spans{Lines: [][]ranch.Span{{
-		{Text: "↑↓ navigate     tab scope     enter resume     esc close", Style: ranch.TextStyle{Color: colors.Muted}},
-	}}})
-	return ranch.Box{
-		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
-		Children: children,
-	}
+	return ranch.Mount(&pickerView{Host: c, Picker: picker})
+}
+
+// pickerView is the mounted body of the open resume picker: its header, its
+// visible rows, and the key hint. Each row is a retained scope keyed by its
+// session ID, so moving the selection rebuilds only the two rows that changed
+// highlight and the column measure runs once per item set.
+type pickerView struct {
+	Host   *Component
+	Picker state.SessionPicker
+
+	cols   columns
+	colsAt int
 }
 
 // header draws the picker title and the boxed scope tabs on one row.
@@ -155,29 +156,62 @@ func turnsLabel(turns int) string {
 	return strconv.Itoa(turns) + " turns"
 }
 
-func (c *Component) list(picker state.SessionPicker, colors uikit.Colors, width int) ranch.Element {
+// Render implements ranch.Component.
+func (v *pickerView) Render() ranch.Element {
+	colors := uikit.UseColors()
+	width := ranch.TerminalSize().Width
+	if v.colsAt != len(v.Picker.Items) {
+		v.colsAt = len(v.Picker.Items)
+		v.cols = measureColumns(v.Picker.Items)
+	}
+	children := []ranch.Element{
+		v.Host.header(v.Picker, colors),
+		v.list(colors, width),
+		ranch.Spans{Lines: [][]ranch.Span{{
+			{Text: "↑↓ navigate     tab scope     enter resume     esc close", Style: ranch.TextStyle{Color: colors.Muted}},
+		}}},
+	}
+	return ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
+		Children: children,
+	}
+}
+
+// list draws the visible window of sessions as retained row scopes keyed by
+// session ID, then the count of rows the window hides.
+func (v *pickerView) list(colors uikit.Colors, width int) ranch.Element {
+	picker := v.Picker
 	if len(picker.Items) == 0 {
 		return ranch.Spans{Lines: [][]ranch.Span{{
 			{Text: "  No sessions found.", Style: ranch.TextStyle{Color: colors.Muted}},
 		}}}
 	}
-	cols := measureColumns(picker.Items)
+	cols := v.cols
 	start := 0
 	if picker.Selected >= maxVisible {
 		start = picker.Selected - maxVisible + 1
 	}
 	end := min(start+maxVisible, len(picker.Items))
-	rows := make([]ranch.Element, 0, end-start+1)
-	for i := start; i < end; i++ {
-		rows = append(rows, row(picker.Items[i], i == picker.Selected, cols, colors, width))
+	visible := picker.Items[start:end]
+	selectedID := ""
+	if picker.Selected >= start && picker.Selected < end {
+		selectedID = picker.Items[picker.Selected].ID
 	}
+	children := []ranch.Element{ranch.For(visible, pickerRowKey, func(item state.SessionItem) ranch.Element {
+		selected := item.ID == selectedID
+		return row(item, selected, cols, colors, width)
+	})}
 	if hidden := len(picker.Items) - end; hidden > 0 {
-		rows = append(rows, ranch.Spans{Lines: [][]ranch.Span{{
+		children = append(children, ranch.Spans{Lines: [][]ranch.Span{{
 			{Text: "  ↓ " + strconv.Itoa(hidden) + " more", Style: ranch.TextStyle{Color: colors.Muted}},
 		}}})
 	}
-	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: rows}
+	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
 }
+
+// pickerRowKey keys one row by its session ID, so reordering the list keeps
+// every row's scope.
+func pickerRowKey(item state.SessionItem) string { return item.ID }
 
 // row draws one session: an arrow marker and its title on the left, then the
 // workspace, age, and turn count in fixed columns on the right. The selected

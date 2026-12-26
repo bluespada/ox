@@ -68,29 +68,50 @@ func selectStatus(s *state.State) statusView {
 	}
 }
 
-// Render implements ranch.Component.
+// Render implements ranch.Component. The shortcut panel is its own mounted
+// component, so its binding loop and column layout run only while the panel is
+// open or its width changes, never on a steady footer frame.
 func (c *Component) Render() ranch.Element {
 	view := ranch.Use(c.Store, selectStatus)
 	open := ranch.Use(c.Store, func(s *state.State) bool { return s.Shortcuts })
 	colors := uikit.UseColors()
+	width := ranch.TerminalSize().Width
 
 	children := make([]ranch.Element, 0, 3)
 	if open {
-		children = append(children, shortcuts(colors, ranch.TerminalSize().Width))
+		children = append(children, ranch.Mount(&shortcutsPanel{Width: width}))
 	}
 	children = append(children,
-		line(text(c.workspace(), colors.Muted, false), model(view, colors)),
-		line(hint(colors, open), figures(view, colors)),
+		line(text(c.workspace(), colors.Muted, false), model(view, colors), width),
+		line(hint(colors, open), figures(view, colors), width),
 	)
 	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
 }
 
+// shortcutsPanel draws the open shortcut help. It caches the laid-out panel
+// per width, so the binding loop runs once per width the footer is drawn at.
+type shortcutsPanel struct {
+	Width int
+
+	at    int
+	cache ranch.Element
+}
+
+// Render implements ranch.Component.
+func (p *shortcutsPanel) Render() ranch.Element {
+	if p.cache == nil || p.at != p.Width {
+		p.at = p.Width
+		p.cache = shortcuts(uikit.UseColors(), p.Width)
+	}
+	return p.cache
+}
+
 // line places left at the start and right at the end of one row.
-func line(left, right ranch.Element) ranch.Element {
+func line(left, right ranch.Element, width int) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{
 			Flex:    ranch.StyleFlexRow,
-			Width:   ranch.TerminalSize().Width,
+			Width:   width,
 			Justify: ranch.JustifySpaceBetween,
 		},
 		Children: []ranch.Element{left, right},
