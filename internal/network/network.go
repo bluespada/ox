@@ -8,7 +8,11 @@ import (
 	"errors"
 	"net"
 	"sync"
+
+	"github.com/bluespada/ox/internal/logger"
 )
+
+var logScope = logger.NewScope("network")
 
 var ErrClosed = errors.New("network: listener closed")
 
@@ -33,6 +37,7 @@ type Memory struct {
 
 // NewMemory returns an empty in-process network.
 func NewMemory() *Memory {
+	logScope.Infof("memory init")
 	m := &Memory{ops: make(chan func()), done: make(chan struct{})}
 	go func() {
 		defer close(m.done)
@@ -58,6 +63,7 @@ func (m *Memory) closeListeners() {
 // return ErrClosed.
 func (m *Memory) Close() {
 	m.closeOnce.Do(func() {
+		logScope.Infof("memory close")
 		select {
 		case m.ops <- nil:
 		case <-m.done:
@@ -116,6 +122,7 @@ func (m *Memory) listen(address string) (*memoryListener, error) {
 		m.listeners = map[string]*memoryListener{}
 	}
 	if _, exists := m.listeners[address]; exists {
+		logScope.Warnf("listen address=%s already listening", address)
 		return nil, errors.New("network: address already listening")
 	}
 	l := &memoryListener{
@@ -125,6 +132,7 @@ func (m *Memory) listen(address string) (*memoryListener, error) {
 		mem:   m,
 	}
 	m.listeners[address] = l
+	logScope.Infof("listen address=%s", address)
 	return l, nil
 }
 
@@ -155,6 +163,7 @@ func (m *Memory) Dial(ctx context.Context, address string) (net.Conn, error) {
 func (m *Memory) dial(address string) (net.Conn, error) {
 	l, ok := m.listeners[address]
 	if !ok {
+		logScope.Warnf("dial address=%s no listener", address)
 		return nil, errors.New("network: no listener on " + address)
 	}
 	select {

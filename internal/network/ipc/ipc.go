@@ -7,8 +7,11 @@ import (
 	"net"
 	"os"
 
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/util/resolve"
 )
+
+var logScope = logger.NewScope("network/ipc")
 
 // Transport listens and dials the daemon socket owned by a resolver, so callers
 // do not pass a path around.
@@ -31,19 +34,35 @@ func (t *Transport) Listen(string) (net.Listener, error) {
 		conn, dialErr := net.Dial("unix", path)
 		if dialErr == nil {
 			_ = conn.Close()
+			logScope.Warnf("listen %s: already listening", path)
 			return nil, fmt.Errorf("ipc: socket %s is already listening", path)
 		}
+		logScope.Warnf("listen %s: removing stale socket", path)
 		if err := os.Remove(path); err != nil {
+			logScope.Errorf("listen %s: remove stale socket: %v", path, err)
 			return nil, fmt.Errorf("ipc: remove stale socket: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
+		logScope.Errorf("listen %s: stat: %v", path, err)
 		return nil, fmt.Errorf("ipc: stat socket: %w", err)
 	}
-	return net.Listen("unix", path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		logScope.Errorf("listen %s: %v", path, err)
+		return nil, err
+	}
+	logScope.Infof("listen %s", path)
+	return l, nil
 }
 
 // Dial connects to the resolver's socket.
 func (t *Transport) Dial(ctx context.Context, _ string) (net.Conn, error) {
 	var dialer net.Dialer
-	return dialer.DialContext(ctx, "unix", t.resolver.Socket())
+	conn, err := dialer.DialContext(ctx, "unix", t.resolver.Socket())
+	if err != nil {
+		logScope.Warnf("dial %s: %v", t.resolver.Socket(), err)
+		return nil, err
+	}
+	logScope.Infof("dial %s", t.resolver.Socket())
+	return conn, nil
 }

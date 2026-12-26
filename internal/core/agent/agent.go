@@ -8,9 +8,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/runtime"
 )
+
+var logScope = logger.NewScope("agent")
 
 // ErrCanceled reports a turn stopped by Agent.Cancel.
 var ErrCanceled = errors.New("agent: canceled")
@@ -79,6 +82,7 @@ func (a *Agent) ID() ID { return a.id }
 // Cancel stops the running turn: the current stream and any later request
 // end, and Run returns ErrCanceled.
 func (a *Agent) Cancel() {
+	logScope.Infof("id=%s cancel", a.id)
 	a.canceled.Store(true)
 	if turnStop := a.turnStop.Load(); turnStop != nil {
 		(*turnStop)()
@@ -100,6 +104,8 @@ func (a *Agent) Cancel() {
 // Run returns the completed steps after the user input, and no steps when the
 // turn fails so the session stays unchanged.
 func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *protocol.Request, onEvent EventFunc) ([]Step, error) {
+	logScope.Infof("id=%s run start model=%s effort=%s", a.id, base.Model.ID, base.Effort)
+	defer logScope.Infof("id=%s run done", a.id)
 	request := *base
 	request.Tools = a.toolDefinitions()
 	messages := append([]protocol.Message(nil), base.Messages...)

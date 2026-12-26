@@ -189,6 +189,7 @@ func (c *Controller) FinishTurn(err error) {
 // Close stops the owner loop after draining accepted messages.
 func (c *Controller) Close() {
 	c.close.Do(func() {
+		logScope.Infof("controller close")
 		c.closed.Store(true)
 		c.actor.Close()
 		<-c.runDone
@@ -243,6 +244,7 @@ func (c *Controller) notify(n Notify) {
 }
 
 func (c *Controller) startTurn(prompt string) {
+	logScope.Infof("controller turn start chars=%d", len(prompt))
 	hooks := Hooks{
 		Steering:    c.queue.Steering(),
 		FollowUp:    c.queue.FollowUp(),

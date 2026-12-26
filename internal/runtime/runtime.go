@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/qjs"
 )
+
+var logScope = logger.NewScope("runtime")
 
 // ErrClosed reports a call on a closed runtime.
 var ErrClosed = errors.New("runtime: closed")
@@ -21,8 +24,10 @@ func New(options *Options) (*Runtime, error) {
 	opts := options.withDefaults()
 	rt, err := qjs.New(opts.qjsOption())
 	if err != nil {
+		logScope.Errorf("create failed: %v", err)
 		return nil, fmt.Errorf("runtime: create: %w", err)
 	}
+	logScope.Infof("created runtime")
 	return &Runtime{rt: rt}, nil
 }
 
@@ -72,4 +77,5 @@ func (r *Runtime) Close() {
 	}
 	r.rt.Close()
 	r.rt = nil
+	logScope.Infof("closed runtime")
 }

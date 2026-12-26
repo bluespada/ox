@@ -97,6 +97,7 @@ func NewManager(size int) *Manager {
 	if size <= 0 {
 		size = DefaultWorkers()
 	}
+	logScope.Infof("init slot manager size=%d", size)
 	m := &Manager{slots: make([]*Slot, 0, size), free: make(chan *Slot, size), closed: make(chan struct{})}
 	for range size {
 		slot := &Slot{
@@ -122,8 +123,10 @@ func (m *Manager) Borrow(ctx context.Context, build func() *CodemodeTool) (*Leas
 	select {
 	case slot = <-m.free:
 	case <-m.closed:
+		logScope.Warnf("borrow refused: slots closed")
 		return nil, nil, ErrSlotsClosed
 	case <-ctx.Done():
+		logScope.Warnf("borrow canceled: %v", ctx.Err())
 		return nil, nil, ctx.Err()
 	}
 	ready := make(chan *CodemodeTool, 1)

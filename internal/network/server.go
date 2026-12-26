@@ -6,7 +6,11 @@ import (
 	"time"
 
 	"github.com/containerd/ttrpc"
+
+	"github.com/bluespada/ox/internal/logger"
 )
+
+var serverLog = logger.NewScope("network/server")
 
 // DefaultShutdownTimeout bounds Server.Shutdown when the caller passes a nil
 // context.
@@ -37,7 +41,10 @@ func (s *Server) Addr() net.Addr { return s.listener.Addr() }
 
 // Serve accepts connections until the server closes.
 func (s *Server) Serve(ctx context.Context) error {
-	return s.srv.Serve(ctx, s.listener)
+	serverLog.Infof("serve addr=%s", s.Addr())
+	err := s.srv.Serve(ctx, s.listener)
+	serverLog.Infof("serve stopped: %v", err)
+	return err
 }
 
 // Shutdown stops accepting connections and waits for the active ones to drain.
@@ -58,5 +65,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 // Close closes the server and its listener without waiting.
 func (s *Server) Close() error {
-	return s.srv.Close()
+	serverLog.Infof("close")
+	err := s.srv.Close()
+	if err != nil {
+		serverLog.Warnf("close: %v", err)
+	}
+	return err
 }
