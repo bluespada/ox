@@ -40,9 +40,9 @@ type PoolTask interface {
 // is ignored. Done, when non-nil, receives one value after Run returns and
 // must be buffered so the worker never blocks.
 type PoolJob struct {
-	Ctx  context.Context
-	Task PoolTask
-	Done chan struct{}
+	Ctx   context.Context
+	Task  PoolTask
+	Done  chan struct{}
 	class Class
 }
 

@@ -28,4 +28,3 @@ func (e ErrorPayload) Error() string {
 	}
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
 }
-
