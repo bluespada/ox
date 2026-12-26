@@ -18,9 +18,11 @@ type Shell struct {
 	store      *state.Store
 	components *registry.Registry
 	deps       registry.Deps
-	once       sync.Once
-	built      map[registry.Slot][]ranch.Component
-	chrome     int
+	once        sync.Once
+	built       map[registry.Slot][]registry.Built
+	transcript  []registry.Built
+	chromeBuilt []registry.Built
+	chrome      int
 }
 
 // NewShell returns a shell over store that renders the components registered
@@ -33,63 +35,49 @@ func NewShell(store *state.Store, components *registry.Registry, deps registry.D
 	return shell
 }
 
-// build constructs the components on first use.
-func (s *Shell) build() map[registry.Slot][]ranch.Component {
-	s.once.Do(func() { s.built = s.components.Build(s.deps) })
+// build constructs the components and the chrome slot order on first use.
+func (s *Shell) build() map[registry.Slot][]registry.Built {
+	s.once.Do(func() {
+		s.built = s.components.Build(s.deps)
+		s.transcript = s.built[registry.SlotTranscript]
+		for _, slot := range registry.Slots() {
+			if slot != registry.SlotTranscript {
+				s.chromeBuilt = append(s.chromeBuilt, s.built[slot]...)
+			}
+		}
+	})
 	return s.built
 }
 
-// Render implements ranch.Component. The alternate screen fills the terminal
-// so the transcript clips inside a bounded viewport; inline drawing leaves the
-// height to the content.
+// Render implements ranch.Component. Each slot is a retained For scope keyed
+// by the registry name, so a component keeps its scope across frames. The
+// alternate screen fills the terminal so the transcript clips inside a bounded
+// viewport; inline drawing leaves the height to the content.
 func (s *Shell) Render() ranch.Element {
-	built := s.build()
+	s.build()
 	size := ranch.TerminalSize()
 	inline := ranch.Use(s.store, func(st *state.State) bool { return st.Inline })
 
-	// Render the slots around the transcript first and measure them, so the
-	// transcript knows how many rows the chrome takes on this frame and its
-	// scroll view follows the real viewport.
-	chrome := 0
-	below := make(map[registry.Slot][]ranch.Element)
-	for _, slot := range registry.Slots() {
-		if slot == registry.SlotTranscript {
-			continue
-		}
-		elements := renderSlot(built[slot])
-		if len(elements) == 0 {
-			continue
-		}
-		below[slot] = elements
-		for _, element := range elements {
-			chrome += element.Measure(ranch.Constraints{MaxWidth: size.Width}).Height
-		}
-	}
-	s.chrome = chrome
+	chrome := ranch.For(s.chromeBuilt, componentKey, func(b registry.Built) ranch.Element {
+		return b.Component.Render()
+	})
+	s.chrome = chrome.Measure(ranch.Constraints{MaxWidth: size.Width}).Height
 
-	slots := registry.Slots()
-	children := make([]ranch.Element, 0, len(slots))
-	for _, slot := range slots {
-		var elements []ranch.Element
-		if slot == registry.SlotTranscript {
-			elements = renderSlot(built[slot])
+	children := make([]ranch.Element, 0, 2)
+	if len(s.transcript) > 0 {
+		transcript := ranch.For(s.transcript, componentKey, func(b registry.Built) ranch.Element {
+			return b.Component.Render()
+		})
+		if inline {
+			children = append(children, transcript)
 		} else {
-			elements = below[slot]
-		}
-		if len(elements) == 0 {
-			continue
-		}
-		if slot == registry.SlotTranscript && !inline {
-			// The transcript fills the space the chrome leaves, and its own
-			// scroll view clips to that space.
 			children = append(children, ranch.Box{
 				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
-				Children: elements,
+				Children: []ranch.Element{transcript},
 			})
-			continue
 		}
-		children = append(children, elements...)
 	}
+	children = append(children, chrome)
 	style := ranch.BoxStyle{
 		Flex:  ranch.StyleFlexCol,
 		Width: size.Width,
@@ -100,19 +88,8 @@ func (s *Shell) Render() ranch.Element {
 	return ranch.Box{Style: style, Children: children}
 }
 
-// renderSlot renders each component and drops elements that are nil, which
-// components use to hide a slot without occupying a gap.
-func renderSlot(components []ranch.Component) []ranch.Element {
-	elements := make([]ranch.Element, 0, len(components))
-	for _, component := range components {
-		element := ranch.Mount(component)
-		if element == nil {
-			continue
-		}
-		elements = append(elements, element)
-	}
-	return elements
-}
+// componentKey keys one retained component scope by its registry name.
+func componentKey(b registry.Built) string { return b.Name }
 
 // OnKey implements ranch.KeyHandler. The focused input sees keys first; then
 // each registered component that implements ranch.KeyHandler gets the key in
@@ -120,8 +97,8 @@ func renderSlot(components []ranch.Component) []ranch.Element {
 func (s *Shell) OnKey(key ranch.Key) bool {
 	built := s.build()
 	for _, slot := range registry.Slots() {
-		for _, component := range built[slot] {
-			handler, ok := component.(ranch.KeyHandler)
+		for _, b := range built[slot] {
+			handler, ok := b.Component.(ranch.KeyHandler)
 			if ok && handler.OnKey(key) {
 				return true
 			}
