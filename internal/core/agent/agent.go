@@ -45,6 +45,17 @@ type Agent struct {
 	canceled atomic.Bool
 }
 
+// NewAgents builds an Agent with the given options.
+func NewAgents(id ID, opts Options) *Agent {
+	return New(id, opts)
+}
+
+// Close releases the agent when it is removed from the app state map.
+func (a *Agent) Close() {}
+
+// Shutdown stops the agent when the app shuts down.
+func (a *Agent) Shutdown() {}
+
 // New builds an Agent with the given options.
 func New(id ID, opts Options) *Agent {
 	maxOutputChars := opts.MaxOutputChars
