@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/bluespada/ranch-ui-kit"
+	"github.com/bluespada/ranch-ui-kit/components"
 
 	"github.com/bluespada/ox/internal/tui/state"
 )
@@ -50,10 +51,9 @@ func BenchmarkAssistantRowRebuild(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = rowFor(entry, colors, 80, 0, true)
+		_ = rowFor(entry, &components.Markdown{Content: entry.Text, Style: colors.MarkdownStyle()}, colors, 80, 0, true)
 	}
 }
-
 
 // BenchmarkRenderPerStreamFrame measures the frame a streaming delta triggers:
 // the newest entry changes every frame, so its row cannot be reused from the

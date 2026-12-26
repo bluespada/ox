@@ -5,11 +5,7 @@
 package transcript
 
 import (
-	"encoding/json"
-	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/bluespada/ranch"
@@ -25,6 +21,13 @@ const (
 	streamSpeed  = 180
 	streamWindow = 24
 
+	// settleMs is how long the newest runes of a streamed answer animate: the
+	// window at the stream speed.
+	settleMs = streamWindow * 1000 / streamSpeed
+
+	// pulsePeriodMs is one full pulse of a pending tool row's dot.
+	pulsePeriodMs = 1200
+
 	// Tool rows keep their arguments on one short line and show at most a few
 	// result lines, so a large code call or listing does not bury the reply.
 	maxArgRunes    = 64
@@ -36,14 +39,6 @@ const (
 	emptyText   = "Type a prompt and press Enter."
 )
 
-// streamPump keeps the frame clock active while an answer streams. It paints
-// nothing and stays inside the reply row, so the virtual list still paints
-// rows through Item instead of a Tick wrapper.
-var streamPump = ranch.Animate{
-	Children:   []ranch.Element{ranch.Text{Child: ""}, ranch.Text{Child: ""}},
-	DurationMs: 1,
-}
-
 // Component draws every transcript entry inside a scroll view that follows the
 // end while an answer streams.
 type Component struct {
@@ -51,26 +46,28 @@ type Component struct {
 
 	offset  *ranch.Store[int]
 	scroll  scroller
-	streams map[int]streamTrack
-	heights map[int]rowHeight
-	cache   map[int]rowElement
+	heights map[uint64]rowHeight
+	cache   map[uint64]rowElement
+	rows    map[int]*rowState
 	chrome  func() int
 }
 
-// streamTrack remembers the text last seen for an entry and when it arrived,
-// so the newest runes animate for a short time after each delta.
-type streamTrack struct {
-	text string
-	at   int64
+// rowState is the state one row owns across frames: its markdown renderer,
+// whose parsed snapshot survives content changes, and the text it last showed
+// with when it changed, so a pending answer streams on the frame clock from
+// the change without Render reading the wall clock for its progress.
+type rowState struct {
+	markdown *components.Markdown
+	text     string
+	changed  time.Time
 }
 
-// rowHeight is the cached height of one row: the entry version and width it
-// was measured for. It is keyed by entry index, so the cache holds at most one
-// record per entry.
+// rowHeight is the cached height of one row for a width. It is keyed by the
+// entry's revision, which changes whenever the entry does, so an insert at the
+// top does not invalidate the rows after it.
 type rowHeight struct {
-	version uint64
-	width   int
-	height  int
+	width  int
+	height int
 }
 
 // New returns a transcript reading store. chrome reports the rows the shell
@@ -83,9 +80,9 @@ func New(store *state.Store, chrome func() int) *Component {
 		Store:   store,
 		offset:  offset,
 		scroll:  scroller{offset: offset, pinned: true},
-		streams: map[int]streamTrack{},
-		heights: map[int]rowHeight{},
-		cache:   map[int]rowElement{},
+		heights: map[uint64]rowHeight{},
+		cache:   map[uint64]rowElement{},
+		rows:    map[int]*rowState{},
 		chrome:  chrome,
 	}
 }
@@ -100,10 +97,18 @@ type rowItem struct {
 // virtual list, so only the rows in the viewport build and measure. Inline
 // drawing leaves scrolling to the terminal scrollback and paints every row.
 func (c *Component) Render() ranch.Element {
-	// The selector clones: entry mutations happen in place under the store
-	// lock, so the render goroutine must read its own copy, never the shared
-	// backing array. One copy per rendered frame beats copying on every token.
-	entries := ranch.UseEqual(c.Store, func(s *state.State) []state.Entry { return slices.Clone(s.Entries) }, slices.Equal)
+	// The dependency is the entry revision list alone: a []uint64 compares
+	// with the slice fast path, while the entries themselves hold strings and
+	// would be cloned and walked on every store change. The payload is read
+	// once per frame after the dependency check.
+	ranch.UseEqual(c.Store, func(s *state.State) []uint64 {
+		revs := make([]uint64, len(s.Entries))
+		for i, entry := range s.Entries {
+			revs[i] = entry.Rev
+		}
+		return revs
+	}, slices.Equal)
+	entries := c.Store.Get().Entries
 	inline := ranch.Use(c.Store, func(s *state.State) bool { return s.Inline })
 	// busy gates every animation: a pending entry left behind by a settled
 	// turn must not keep the frame clock alive on an idle screen.
@@ -112,77 +117,64 @@ func (c *Component) Render() ranch.Element {
 	size := ranch.TerminalSize()
 	width := max(size.Width-2, 1)
 
-	// Track when each streaming answer last changed and whether any is still
-	// pending. The stream clock keeps frames coming while the newest runes
-	// settle.
-	streaming := false
-	at := make(map[int]int64)
+	// One pass over the entries marks the text each row last showed, drops
+	// the placeholder rows the loading indicator replaces, and collects the
+	// live revisions the caches prune against.
+	// One pass over the entries builds the row list, advances the per-entry
+	// row state, and drops the states of entries that are gone.
 	rows := make([]rowItem, 0, len(entries))
+	live := make(map[uint64]bool, len(entries))
 	for i, entry := range entries {
-		if pendingPlaceholder(entry) {
-			continue
+		if entry.Rev != 0 {
+			live[entry.Rev] = true
 		}
-		rows = append(rows, rowItem{index: i, entry: entry})
-		if entry.Role != state.RoleAssistant || !entry.Pending || entry.Text == "" || !busy {
-			continue
+		st := c.rows[i]
+		if st == nil {
+			st = &rowState{markdown: &components.Markdown{}}
+			c.rows[i] = st
 		}
-		streaming = true
-		at[i] = c.touch(i, entry.Text)
-	}
-	for index := range c.streams {
-		if index >= len(entries) {
-			delete(c.streams, index)
+		if st.text != entry.Text {
+			st.text = entry.Text
+			st.changed = time.Now()
 		}
-	}
-	for index := range c.heights {
-		if index >= len(entries) || pendingPlaceholder(entries[index]) {
-			delete(c.heights, index)
+		if !pendingPlaceholder(entry) {
+			rows = append(rows, rowItem{index: i, entry: entry})
 		}
 	}
-	for index := range c.cache {
-		if index >= len(entries) {
-			delete(c.cache, index)
+	for i := range c.rows {
+		if i >= len(entries) {
+			delete(c.rows, i)
 		}
 	}
-
-	// elapsed reports how long the answer at index i has been streaming.
-	elapsed := func(index int, extraMs int) int {
-		stampAt, ok := at[index]
-		if !ok {
-			return 0
+	for rev := range c.heights {
+		if !live[rev] {
+			delete(c.heights, rev)
 		}
-		return int(time.Since(time.Unix(0, stampAt)).Milliseconds()) + extraMs
+	}
+	for rev := range c.cache {
+		if !live[rev] {
+			delete(c.cache, rev)
+		}
 	}
 
 	if inline {
 		// Inline drawing leaves scrolling to the terminal scrollback: the
 		// transcript prints its full height with no internal scroll view. Rows
-		// go through the same cache as the virtual list, so a streaming frame
-		// only rebuilds the pending row.
-		build := func(extraMs int) ranch.Element {
-			if len(entries) == 0 {
-				return welcome(colors)
-			}
-			children := make([]ranch.Element, 0, len(rows))
-			for _, row := range rows {
-				children = append(children, c.cachedRow(row, colors, width, elapsed(row.index, extraMs), busy))
-			}
-			return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1}, Children: children}
+		// go through the same cache as the virtual list.
+		if len(entries) == 0 {
+			return Welcome{Colors: colors}.Render()
 		}
-		content := build(0)
-		if streaming {
-			start := time.Now()
-			content = &components.Tick{Start: start, Build: func(tMs int) ranch.Element {
-				return build(tMs)
-			}}
+		children := make([]ranch.Element, 0, len(rows))
+		for _, row := range rows {
+			children = append(children, c.cachedRow(row, colors, width, busy))
 		}
-		return content
+		return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1}, Children: children}
 	}
 
 	var content ranch.Element
 	extent := 0
 	if len(entries) == 0 {
-		content = welcome(colors)
+		content = Welcome{Colors: colors}.Render()
 		extent = content.Measure(ranch.Constraints{MaxWidth: width}).Height
 	} else {
 		list := &itemList{
@@ -192,7 +184,7 @@ func (c *Component) Render() ranch.Element {
 			cache:   c.cache,
 			animate: busy,
 			row: func(row rowItem) ranch.Element {
-				return rowFor(row.entry, colors, width, elapsed(row.index, 0), busy)
+				return c.rowFor(row, colors, width, busy)
 			},
 		}
 		list.measure()
@@ -224,8 +216,8 @@ func pendingPlaceholder(entry state.Entry) bool {
 type itemList struct {
 	items   []rowItem
 	width   int
-	heights map[int]rowHeight
-	cache   map[int]rowElement
+	heights map[uint64]rowHeight
+	cache   map[uint64]rowElement
 	animate bool
 	row     func(rowItem) ranch.Element
 	extent  int
@@ -248,46 +240,104 @@ func (l *itemList) ItemCount() int { return len(l.items) }
 
 func (l *itemList) Item(i int) ranch.Element {
 	item := l.items[i]
-	if item.entry.Pending && l.animate {
+	if rowAnimates(item.entry, l.animate) {
 		return l.row(item)
 	}
-	key := rowElementKey{version: item.entry.Version(), width: l.width}
-	if cached, ok := l.cache[item.index]; ok && cached.key == key {
+	rev := item.entry.Version()
+	key := rowElementKey{version: rev, width: l.width}
+	if cached, ok := l.cache[rev]; ok && cached.key == key {
 		return cached.element
 	}
 	element := l.row(item)
-	l.cache[item.index] = rowElement{key: key, element: element}
+	l.cache[rev] = rowElement{key: key, element: element}
 	return element
+}
+
+// rowAnimates reports whether a row has to rebuild every frame: a pending
+// row while the turn runs, or a settled row whose markdown the kit publishes
+// from its worker.
+func rowAnimates(entry state.Entry, _ bool) bool {
+	return entry.Pending || entryHasMarkdown(entry)
+}
+
+// entryHasMarkdown reports whether a row draws markdown through the kit.
+func entryHasMarkdown(entry state.Entry) bool {
+	switch entry.Role {
+	case state.RoleAssistant:
+		return entry.Text != "" && entry.Error == ""
+	case state.RoleCompact:
+		return entry.Text != ""
+	}
+	return false
 }
 
 // cachedRow builds or reuses the row element for one inline row. A pending
 // row while the turn runs renders every frame because its markdown ages; any
 // other row reuses the cached element while its version and width hold.
-func (c *Component) cachedRow(row rowItem, colors uikit.Colors, width, sinceMs int, animate bool) ranch.Element {
-	if row.entry.Pending && animate {
-		return rowFor(row.entry, colors, width, sinceMs, animate)
+func (c *Component) cachedRow(row rowItem, colors uikit.Colors, width int, animate bool) ranch.Element {
+	if rowAnimates(row.entry, animate) {
+		return c.rowFor(row, colors, width, animate)
 	}
-	key := rowElementKey{version: row.entry.Version(), width: width}
-	if cached, ok := c.cache[row.index]; ok && cached.key == key {
+	rev := row.entry.Version()
+	key := rowElementKey{version: rev, width: width}
+	if cached, ok := c.cache[rev]; ok && cached.key == key {
 		return cached.element
 	}
-	element := rowFor(row.entry, colors, width, sinceMs, animate)
-	c.cache[row.index] = rowElement{key: key, element: element}
+	element := c.rowFor(row, colors, width, animate)
+	c.cache[rev] = rowElement{key: key, element: element}
 	return element
+}
+
+// rowFor builds one transcript row. A pending assistant answer renders on the
+// frame clock through components.Tick, so its newest runes settle from the
+// time the text last changed and Render reads no wall clock.
+func (c *Component) rowFor(row rowItem, colors uikit.Colors, width int, animate bool) ranch.Element {
+	entry := row.entry
+	st := c.rows[row.index]
+	if st == nil {
+		st = &rowState{markdown: &components.Markdown{}}
+		c.rows[row.index] = st
+	}
+	md := st.markdown
+	md.Content = entry.Text
+	md.Style = colors.MarkdownStyle()
+	if entry.Pending && animate {
+		switch entry.Role {
+		case state.RoleAssistant:
+			if entry.Text != "" {
+				return &components.Tick{
+					Start:   st.changed,
+					UntilMs: settleMs,
+					Build: func(tMs int) ranch.Element {
+						return rowFor(entry, md, colors, width, tMs, true)
+					},
+				}
+			}
+		case state.RoleTool:
+			return &components.Tick{
+				Start:   st.changed,
+				UntilMs: pulsePeriodMs,
+				Build: func(tMs int) ranch.Element {
+					return Tool{Entry: entry, Colors: colors, Animate: true, SinceMs: tMs}.Render()
+				},
+			}
+		}
+	}
+	return rowFor(entry, md, colors, width, 0, animate)
 }
 
 // ItemExtent reports the cached height of item i plus the one-row gap after
 // it, measuring the row once per entry version and width.
 func (l *itemList) ItemExtent(i int) int {
 	item := l.items[i]
-	cached, ok := l.heights[item.index]
-	if !ok || cached.version != item.entry.Version() || cached.width != l.width {
+	rev := item.entry.Version()
+	cached, ok := l.heights[rev]
+	if !ok || cached.width != l.width {
 		cached = rowHeight{
-			version: item.entry.Version(),
-			width:   l.width,
-			height:  max(l.row(item).Measure(ranch.Constraints{MaxWidth: l.width}).Height, 1),
+			width:  l.width,
+			height: max(l.row(item).Measure(ranch.Constraints{MaxWidth: l.width}).Height, 1),
 		}
-		l.heights[item.index] = cached
+		l.heights[rev] = cached
 	}
 	height := cached.height
 	if i < len(l.items)-1 {
@@ -318,299 +368,3 @@ func (l *itemList) Measure(c ranch.Constraints) ranch.Size {
 // Paint implements ranch.Element with no output: a ScrollView detects Virtual
 // and paints the visible items through Item.
 func (l *itemList) Paint(p *ranch.Painter) {}
-
-// welcome is the startup block shown before the first prompt.
-func welcome(colors uikit.Colors) ranch.Element {
-	title := []ranch.Span{
-		{Text: replyGlyph + " ", Style: ranch.TextStyle{Color: colors.Accent}},
-		{Text: "ox", Style: ranch.TextStyle{Color: colors.Foreground, Bold: true}},
-	}
-	return ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol},
-		Children: []ranch.Element{
-			ranch.Spans{Lines: [][]ranch.Span{title}},
-			ranch.Box{
-				Style:    ranch.BoxStyle{Padding: ranch.Padding{Left: 2}},
-				Children: []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: emptyText}},
-			},
-		},
-	}
-}
-
-// rowFor builds the element for entry i. animate is true while the turn is
-// running: only then does a pending row pulse or stream, so a pending entry
-// left on an idle screen draws still.
-func rowFor(entry state.Entry, colors uikit.Colors, width, sinceMs int, animate bool) ranch.Element {
-	switch entry.Role {
-	case state.RoleUser:
-		return userRow(colors, entry.Text)
-	case state.RoleAssistant:
-		return assistantRow(entry, colors, width, sinceMs, animate)
-	case state.RoleTool:
-		return toolRow(colors, entry, animate)
-	case state.RoleCompact:
-		return compactRow(entry, colors, width)
-	default:
-		return infoRow(colors, entry.Text)
-	}
-}
-
-// userRow draws one user prompt with the muted prompt glyph. The prompt is
-// drawn on the terminal background with no fill.
-func userRow(colors uikit.Colors, prompt string) ranch.Element {
-	return ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
-		Children: []ranch.Element{
-			ranch.Text{
-				Style: ranch.TextStyle{Color: colors.Muted},
-				Child: promptGlyph,
-			},
-			ranch.Box{
-				Style: ranch.BoxStyle{
-					Flex:   ranch.StyleFlexRow,
-					Grow:   1,
-					Shrink: 1,
-				},
-				Children: []ranch.Element{
-					ranch.Text{
-						Style: ranch.TextStyle{Color: colors.Foreground},
-						Child: prompt,
-					},
-				},
-			},
-		},
-	}
-}
-
-// assistantRow draws the reply bullet and the markdown answer. A streaming
-// answer renders through Markdown.Live so only the newest runes animate.
-func assistantRow(entry state.Entry, colors uikit.Colors, width, sinceMs int, animate bool) ranch.Element {
-	contentWidth := max(width-2, 1)
-	var body ranch.Element
-	switch {
-	case entry.Error != "":
-		body = ranch.Text{Style: ranch.TextStyle{Color: colors.Danger}, Child: entry.Error}
-	case entry.Pending && animate:
-		md := components.Markdown{
-			Content: entry.Text,
-			Style:   colors.MarkdownStyle(),
-			Effect:  components.Opacity,
-			Window:  streamWindow,
-		}
-		body = ranch.Stack{Children: []ranch.Element{
-			md.Live(contentWidth, sinceMs, streamSpeed),
-			ranch.Positioned{Child: streamPump, Width: 1, Height: 1},
-		}}
-	default:
-		md := components.Markdown{
-			Content: entry.Text,
-			Style:   colors.MarkdownStyle(),
-			Effect:  components.Opacity,
-		}
-		body = md.Static(contentWidth)
-	}
-	return ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
-		Children: []ranch.Element{
-			ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground}, Child: replyGlyph},
-			ranch.Box{
-				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
-				Children: []ranch.Element{body},
-			},
-		},
-	}
-}
-
-// touch records the text last seen for entry index and returns the time it
-// changed in Unix nanoseconds.
-func (c *Component) touch(index int, text string) int64 {
-	track, ok := c.streams[index]
-	if !ok || track.text != text {
-		track = streamTrack{text: text, at: time.Now().UnixNano()}
-		c.streams[index] = track
-	}
-	return track.at
-}
-
-// toolRow draws a tool call with an animated spinner glyph while it runs, a
-// check glyph when it succeeds, or an error glyph when it fails, followed by
-// the tool name, arguments, and the result or error line.
-func toolRow(colors uikit.Colors, entry state.Entry, animate bool) ranch.Element {
-	glyph, nameColor := toolGlyph(colors, entry, animate)
-	header := []ranch.Span{
-		{Text: entry.Name, Style: ranch.TextStyle{Color: nameColor, Bold: true}},
-	}
-	if args := argsSummary(entry.Args); args != "" {
-		argsColor := colors.Muted
-		switch {
-		case entry.Error != "":
-			argsColor = colors.Danger
-		case entry.Cancelled:
-			argsColor = colors.Warning
-		}
-		header = append(header, ranch.Span{Text: "(" + args + ")", Style: ranch.TextStyle{Color: argsColor}})
-	}
-	status, statusColor := "", colors.Muted
-	switch {
-	case entry.Pending:
-	case entry.Cancelled:
-		status, statusColor = "cancelled", colors.Warning
-	case entry.Error != "":
-		status, statusColor = shorten(entry.Error), colors.Danger
-	default:
-		status = shorten(entry.Result)
-	}
-	children := []ranch.Element{
-		ranch.Box{
-			Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
-			Children: []ranch.Element{
-				glyph,
-				ranch.Spans{Lines: [][]ranch.Span{header}},
-			},
-		},
-	}
-	if status != "" {
-		children = append(children, ranch.Box{
-			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Padding: ranch.Padding{Left: 2}},
-			Children: []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: statusColor}, Child: "⎿  " + status}},
-		})
-	}
-	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
-}
-
-// toolGlyph returns the leading dot glyph and name color for a tool entry: a
-// pulsing accent dot while pending, success color when done, warning when
-// cancelled, and error color when failed.
-func toolGlyph(colors uikit.Colors, entry state.Entry, animate bool) (ranch.Element, ranch.Color) {
-	switch {
-	case entry.Pending && animate:
-		return pulseGlyph(colors), colors.Foreground
-	case entry.Pending:
-		return dotGlyph(colors.Muted), colors.Foreground
-	case entry.Cancelled:
-		return dotGlyph(colors.Warning), colors.Warning
-	case entry.Error != "":
-		return dotGlyph(colors.Danger), colors.Danger
-	default:
-		return dotGlyph(colors.Success), colors.Foreground
-	}
-}
-
-// dotGlyph draws the reply dot in one color.
-func dotGlyph(color ranch.Color) ranch.Element {
-	return ranch.Text{Style: ranch.TextStyle{Color: color}, Child: replyGlyph}
-}
-
-// pulseGlyph draws the reply dot pulsing between the accent and muted colors
-// on the frame clock while a tool runs.
-func pulseGlyph(colors uikit.Colors) ranch.Element {
-	return ranch.Animate{
-		Children: []ranch.Element{
-			dotGlyph(colors.Accent),
-			dotGlyph(colors.Muted),
-		},
-		DurationMs: 1200,
-		Transition: ranch.TransitionTween,
-		Ease:       ranch.EaseLinear,
-	}
-}
-
-// argsSummary renders tool arguments on one short line. JSON arguments with a
-// command, query, or path field show that field; JSON with only code and a
-// status (a codemode call whose status goes to the loading indicator) shows
-// nothing; anything else is flattened to one line and truncated.
-func argsSummary(args string) string {
-	if args == "" {
-		return ""
-	}
-	var fields struct {
-		Code    string `json:"code"`
-		Command string `json:"command"`
-		Query   string `json:"query"`
-		Path    string `json:"path"`
-		Status  string `json:"status"`
-	}
-	if json.Unmarshal([]byte(args), &fields) == nil {
-		if fields.Code != "" || fields.Status != "" {
-			for _, candidate := range []string{fields.Command, fields.Query, fields.Path} {
-				if candidate != "" {
-					return truncate(candidate, maxArgRunes)
-				}
-			}
-			return ""
-		}
-		for _, candidate := range []string{fields.Command, fields.Query, fields.Path} {
-			if candidate != "" {
-				return truncate(candidate, maxArgRunes)
-			}
-		}
-	}
-	return truncate(strings.Join(strings.Fields(args), " "), maxArgRunes)
-}
-
-// shorten limits a tool result or error to a few short lines and reports how
-// many lines were hidden.
-func shorten(text string) string {
-	if text == "" {
-		return ""
-	}
-	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	hidden := 0
-	if len(lines) > maxResultLines {
-		hidden = len(lines) - maxResultLines
-		lines = lines[:maxResultLines]
-	}
-	for i, line := range lines {
-		lines[i] = truncate(line, maxResultRunes)
-	}
-	if hidden > 0 {
-		lines = append(lines, fmt.Sprintf("… +%d lines", hidden))
-	}
-	return strings.Join(lines, "\n")
-}
-
-func truncate(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	return string(runes[:limit-1]) + "…"
-}
-
-// compactRow draws a compaction checkpoint: a one-line header with the before
-// and after token counts, then the summary markdown the model now carries.
-func compactRow(entry state.Entry, colors uikit.Colors, width int) ranch.Element {
-	label := fmt.Sprintf("[compacted] %s → %s tokens", tokenCount(entry.TokensBefore), tokenCount(entry.TokensAfter))
-	children := []ranch.Element{
-		ranch.Text{Style: ranch.TextStyle{Color: colors.Accent, Bold: true}, Child: label},
-	}
-	if entry.Text != "" {
-		md := components.Markdown{Content: entry.Text, Style: colors.MarkdownStyle()}
-		children = append(children, ranch.Box{
-			Style:    ranch.BoxStyle{Padding: ranch.Padding{Left: 2}},
-			Children: []ranch.Element{md.Static(max(width-2, 1))},
-		})
-	}
-	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
-}
-
-// tokenCount formats a token count with thousands separators, matching the
-// count pi shows on a compaction notice.
-func tokenCount(n int) string {
-	digits := strconv.Itoa(n)
-	if n < 0 {
-		return digits
-	}
-	for i := len(digits) - 3; i > 0; i -= 3 {
-		digits = digits[:i] + "," + digits[i:]
-	}
-	return digits
-}
-
-// infoRow draws a muted system note, such as a slash command reply.
-func infoRow(colors uikit.Colors, note string) ranch.Element {
-	return ranch.Box{
-		Style:    ranch.BoxStyle{Padding: ranch.Padding{Left: 2}},
-		Children: []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: note}},
-	}
-}

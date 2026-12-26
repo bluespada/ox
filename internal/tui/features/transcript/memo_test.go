@@ -4,25 +4,24 @@ import (
 	"testing"
 
 	"github.com/bluespada/ranch"
-	"github.com/bluespada/ranch-ui-kit"
+	uikit "github.com/bluespada/ranch-ui-kit"
+	"github.com/bluespada/ranch-ui-kit/components"
+
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
-// Memo contract: itemList.Item returns the cached row element while the
-// entry version, width, and settled state hold, so a frame that only changed
-// unrelated state does not re-render markdown. A new entry version or a width
-// change rebuilds. A pending (streaming) row is never cached because its
-// markdown ages every frame.
+// Memo contract: itemList.Item returns the cached row element while the entry
+// version and width hold for a settled non-markdown row. A new entry version
+// or a width change rebuilds. A pending row and a markdown row are never
+// cached because their content can change with the frame.
 //
 // Observable: a counting row function records how many times the row was
 // rendered; a cache hit must not call it.
 
-const settledMarkdown = "answer\n\n- item a\n- item b\n\n" + "```go\nfunc f() {}\n```"
-
-func settledEntries(t *testing.T, pending bool) []state.Entry {
+func userEntry(t *testing.T, pending bool) []state.Entry {
 	t.Helper()
 	store := state.New(state.State{})
-	state.AddEntry(store, state.Entry{Role: state.RoleAssistant, Text: settledMarkdown, Pending: pending})
+	state.AddEntry(store, state.Entry{Role: state.RoleUser, Text: "question", Pending: pending})
 	return store.Get().Entries
 }
 
@@ -31,25 +30,25 @@ func memoItemList(t *testing.T, entries []state.Entry) (*itemList, *int) {
 	colors := uikit.UseColors()
 	items := make([]rowItem, len(entries))
 	for i, e := range entries {
-		items[i] = rowItem{index: i, entry: e}
+		items[i] = rowItem{entry: e}
 	}
 	renders := 0
 	l := &itemList{
 		items:   items,
 		width:   80,
-		heights: map[int]rowHeight{},
-		cache:   map[int]rowElement{},
+		heights: map[uint64]rowHeight{},
+		cache:   map[uint64]rowElement{},
+		animate: true,
 	}
-	l.animate = true
 	l.row = func(row rowItem) ranch.Element {
 		renders++
-		return rowFor(row.entry, colors, l.width, 0, l.animate)
+		return rowFor(row.entry, &components.Markdown{Content: row.entry.Text, Style: colors.MarkdownStyle()}, colors, l.width, 0, l.animate)
 	}
 	return l, &renders
 }
 
 func TestShouldNotRenderAgainWhenSettledRowIsReused(t *testing.T) {
-	l, renders := memoItemList(t, settledEntries(t, false))
+	l, renders := memoItemList(t, userEntry(t, false))
 	_ = l.Item(0)
 	_ = l.Item(0)
 
@@ -59,9 +58,9 @@ func TestShouldNotRenderAgainWhenSettledRowIsReused(t *testing.T) {
 }
 
 func TestShouldRenderAgainWhenEntryVersionChanges(t *testing.T) {
-	l, renders := memoItemList(t, settledEntries(t, false))
+	l, renders := memoItemList(t, userEntry(t, false))
 	_ = l.Item(0)
-	l.items[0].entry = settledEntries(t, false)[0]
+	l.items[0].entry = userEntry(t, false)[0]
 	_ = l.Item(0)
 
 	if *renders != 2 {
@@ -70,7 +69,7 @@ func TestShouldRenderAgainWhenEntryVersionChanges(t *testing.T) {
 }
 
 func TestShouldRenderAgainWhenWidthChanges(t *testing.T) {
-	l, renders := memoItemList(t, settledEntries(t, false))
+	l, renders := memoItemList(t, userEntry(t, false))
 	_ = l.Item(0)
 	l.width = 40
 	_ = l.Item(0)
@@ -81,11 +80,23 @@ func TestShouldRenderAgainWhenWidthChanges(t *testing.T) {
 }
 
 func TestShouldRenderPendingRowEveryCall(t *testing.T) {
-	l, renders := memoItemList(t, settledEntries(t, true))
+	l, renders := memoItemList(t, userEntry(t, true))
 	_ = l.Item(0)
 	_ = l.Item(0)
 
 	if *renders != 2 {
 		t.Errorf("row renders = %d, want 2 (a pending row is never cached)", *renders)
+	}
+}
+
+func TestShouldRenderMarkdownRowEveryCall(t *testing.T) {
+	store := state.New(state.State{})
+	state.AddEntry(store, state.Entry{Role: state.RoleAssistant, Text: "answer"})
+	l, renders := memoItemList(t, store.Get().Entries)
+	_ = l.Item(0)
+	_ = l.Item(0)
+
+	if *renders != 2 {
+		t.Errorf("row renders = %d, want 2 (a markdown row is never cached)", *renders)
 	}
 }
