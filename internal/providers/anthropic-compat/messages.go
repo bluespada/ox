@@ -92,16 +92,39 @@ func buildMessagesParams(req *transport.Request) (anthropic.MessageNewParams, er
 	return params, nil
 }
 
+// userBlocks builds one user message's content: text then each attached image.
+func userBlocks(msg *transport.Message) []anthropic.ContentBlockParamUnion {
+	blocks := make([]anthropic.ContentBlockParamUnion, 0, len(msg.Images)+1)
+	if msg.Text != "" {
+		blocks = append(blocks, anthropic.NewTextBlock(msg.Text))
+	}
+	for i := range msg.Images {
+		img := msg.Images[i]
+		switch {
+		case img.URL != "":
+			blocks = append(blocks, anthropic.NewImageBlock(anthropic.URLImageSourceParam{URL: img.URL}))
+		case img.Data != "":
+			mediaType := img.MediaType
+			if mediaType == "" {
+				mediaType = "image/png"
+			}
+			blocks = append(blocks, anthropic.NewImageBlockBase64(mediaType, img.Data))
+		}
+	}
+	return blocks
+}
+
 func messagesParams(messages []transport.Message, includeReasoning bool) []anthropic.MessageParam {
 	out := make([]anthropic.MessageParam, 0, len(messages))
 	for i := 0; i < len(messages); i++ {
 		msg := &messages[i]
 		switch msg.Role {
 		case transport.RoleUser:
-			if msg.Text == "" {
+			blocks := userBlocks(msg)
+			if len(blocks) == 0 {
 				continue
 			}
-			out = append(out, anthropic.NewUserMessage(anthropic.NewTextBlock(msg.Text)))
+			out = append(out, anthropic.NewUserMessage(blocks...))
 		case transport.RoleAssistant:
 			blocks := assistantBlocks(msg, includeReasoning)
 			if len(blocks) == 0 {

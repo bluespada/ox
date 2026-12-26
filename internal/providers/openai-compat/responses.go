@@ -87,16 +87,37 @@ func buildResponsesParams(req *transport.Request) (responses.ResponseNewParams, 
 	return params, nil
 }
 
+// responsesUserMessage builds one user input item, using a content list when
+// the message carries images and a plain string otherwise.
+func responsesUserMessage(msg *transport.Message) (responses.ResponseInputItemUnionParam, bool) {
+	urls := userImageURLs(msg)
+	if len(urls) == 0 {
+		if msg.Text == "" {
+			return responses.ResponseInputItemUnionParam{}, false
+		}
+		return responses.ResponseInputItemParamOfMessage(msg.Text, responses.EasyInputMessageRoleUser), true
+	}
+	content := make(responses.ResponseInputMessageContentListParam, 0, len(urls)+1)
+	if msg.Text != "" {
+		content = append(content, responses.ResponseInputContentParamOfInputText(msg.Text))
+	}
+	for _, url := range urls {
+		image := responses.ResponseInputContentParamOfInputImage(responses.ResponseInputImageDetailAuto)
+		image.OfInputImage.ImageURL = param.NewOpt(url)
+		content = append(content, image)
+	}
+	return responses.ResponseInputItemParamOfMessage(content, responses.EasyInputMessageRoleUser), true
+}
+
 func responsesInput(req *transport.Request) []responses.ResponseInputItemUnionParam {
 	items := make([]responses.ResponseInputItemUnionParam, 0, len(req.Messages))
 	for i := range req.Messages {
 		msg := &req.Messages[i]
 		switch msg.Role {
 		case transport.RoleUser:
-			if msg.Text == "" {
-				continue
+			if item, ok := responsesUserMessage(msg); ok {
+				items = append(items, item)
 			}
-			items = append(items, responses.ResponseInputItemParamOfMessage(msg.Text, responses.EasyInputMessageRoleUser))
 		case transport.RoleAssistant:
 			if msg.Text != "" {
 				items = append(items, responses.ResponseInputItemParamOfMessage(msg.Text, responses.EasyInputMessageRoleAssistant))

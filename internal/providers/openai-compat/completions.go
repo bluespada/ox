@@ -81,6 +81,26 @@ func buildCompletionsParams(req *transport.Request) (openai.ChatCompletionNewPar
 	return params, nil
 }
 
+// completionsUserMessage builds one user message, using content parts when the
+// message carries images and a plain string otherwise.
+func completionsUserMessage(msg *transport.Message) (openai.ChatCompletionMessageParamUnion, bool) {
+	urls := userImageURLs(msg)
+	if len(urls) == 0 {
+		if msg.Text == "" {
+			return openai.ChatCompletionMessageParamUnion{}, false
+		}
+		return openai.UserMessage(msg.Text), true
+	}
+	parts := make([]openai.ChatCompletionContentPartUnionParam, 0, len(urls)+1)
+	if msg.Text != "" {
+		parts = append(parts, openai.TextContentPart(msg.Text))
+	}
+	for _, url := range urls {
+		parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{URL: url}))
+	}
+	return openai.UserMessage(parts), true
+}
+
 func completionsMessages(req *transport.Request) []openai.ChatCompletionMessageParamUnion {
 	msgs := make([]openai.ChatCompletionMessageParamUnion, 0, len(req.Messages)+1)
 	if req.System != "" {
@@ -90,10 +110,9 @@ func completionsMessages(req *transport.Request) []openai.ChatCompletionMessageP
 		msg := &req.Messages[i]
 		switch msg.Role {
 		case transport.RoleUser:
-			if msg.Text == "" {
-				continue
+			if m, ok := completionsUserMessage(msg); ok {
+				msgs = append(msgs, m)
 			}
-			msgs = append(msgs, openai.UserMessage(msg.Text))
 		case transport.RoleAssistant:
 			calls := make([]openai.ChatCompletionMessageToolCallUnionParam, 0, len(msg.ToolCalls))
 			for _, call := range msg.ToolCalls {
