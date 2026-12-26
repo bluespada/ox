@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -25,12 +26,23 @@ func TestShouldCreateSessionOnFirstEnsureWhenNoneActive(t *testing.T) {
 	}
 }
 
-func TestShouldReturnNilStoreWhenNoSessionConfigured(t *testing.T) {
-	m := NewSessionManager(SessionConfig{Root: t.TempDir(), CWD: "/work/proj", NoSession: true})
+func TestShouldReturnMemoryStoreWhenNoSessionConfigured(t *testing.T) {
+	root := t.TempDir()
+	m := NewSessionManager(SessionConfig{Root: root, CWD: "/work/proj", NoSession: true})
 
 	store, err := m.Ensure()
-	if err != nil || store != nil {
-		t.Fatalf("Ensure() = %v, %v, want nil, nil", store, err)
+	if err != nil || store == nil {
+		t.Fatalf("Ensure() = %v, %v, want a memory store", store, err)
+	}
+	if store.ID() == "" {
+		t.Fatal("Ensure() returned a store with no ID")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatalf("ReadDir(root) error = %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("root has %d entries, want none written for NoSession", len(entries))
 	}
 }
 

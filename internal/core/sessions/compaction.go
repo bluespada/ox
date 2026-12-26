@@ -121,8 +121,10 @@ func (s *Store) Compact(ctx context.Context, keepRecentTokens int, summarizer Su
 	if err != nil {
 		return CompactionResult{}, err
 	}
-	if err := s.storage.PruneCompacted(marker); err != nil {
-		return CompactionResult{}, err
+	if pruner, ok := s.storage.(interface{ PruneCompacted(EntryID) error }); ok {
+		if err := pruner.PruneCompacted(marker); err != nil {
+			return CompactionResult{}, err
+		}
 	}
 	return CompactionResult{
 		Summary:       summary,

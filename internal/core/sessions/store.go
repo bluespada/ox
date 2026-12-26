@@ -81,7 +81,7 @@ type Store struct {
 	effort    string
 	agentID   string
 
-	storage *JSONLStorage
+	storage Storage
 	session *Session
 	lock    *fileLock
 	opts    StoreOptions
@@ -164,6 +164,52 @@ func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 	if err != nil {
 		_ = store.session.Close(context.Background())
 		lock.release()
+		return nil, err
+	}
+	return store, nil
+}
+
+// CreateMemoryStore creates a session that lives only in memory: it has a
+// generated session ID and the same session document as a durable store, but
+// writes nothing to disk and is released when Close runs.
+func CreateMemoryStore(cwd string, opts StoreOptions) (*Store, error) {
+	absCWD, err := filepath.Abs(cwd)
+	if err != nil {
+		return nil, newError(msgResolveCWD, err)
+	}
+	absCWD = filepath.Clean(absCWD)
+	now := opts.clock()
+	id, err := newSessionID(now, opts.rand())
+	if err != nil {
+		return nil, err
+	}
+	createdAt := now.UTC().Format(time.RFC3339Nano)
+	storage := NewMemoryStorage()
+	store := &Store{
+		id:             id,
+		cwd:            absCWD,
+		createdAt:      createdAt,
+		storage:        storage,
+		session:        NewSession(storage, SessionOptions{Now: opts.clock}),
+		opts:           opts,
+		conversationID: RootConversationID,
+	}
+	err = store.session.Commit(context.Background(), func(tx *Tx) error {
+		if _, err := tx.CreateRootConversation(); err != nil {
+			return err
+		}
+		doc, err := tx.SessionDoc(sessionMetaDefinition, "", nil)
+		if err != nil {
+			return err
+		}
+		doc.Value["id"] = id
+		doc.Value["cwd"] = absCWD
+		doc.Value["createdAt"] = createdAt
+		doc.Value["conversationId"] = float64(RootConversationID)
+		return nil
+	})
+	if err != nil {
+		_ = store.session.Close(context.Background())
 		return nil, err
 	}
 	return store, nil

@@ -62,16 +62,22 @@ func (m *SessionManager) root() (string, error) {
 }
 
 // Ensure returns the active store, creating a new session on first use. A
-// manager with NoSession enabled returns nil without creating one; the nil
-// store is the "no session" answer, not a failure.
-//
-//nolint:nilnil // a nil store with no error is the disabled-session result.
+// manager with NoSession enabled creates an in-memory session with a generated
+// ID instead of a durable one.
 func (m *SessionManager) Ensure() (*sessions.Store, error) {
 	if slot := m.slot.Load(); slot != nil {
 		return slot.store, nil
 	}
 	if m.cfg.NoSession {
-		return nil, nil
+		store, err := sessions.CreateMemoryStore(m.cfg.CWD, sessions.StoreOptions{})
+		if err != nil {
+			return nil, err
+		}
+		if !m.slot.CompareAndSwap(nil, &sessionSlot{store: store}) {
+			_ = store.Close()
+			return m.slot.Load().store, nil
+		}
+		return store, nil
 	}
 	root, err := m.root()
 	if err != nil {
