@@ -14,8 +14,9 @@ type TurnEvent struct {
 	Text      string          `json:"text,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
-	Result    string          `json:"result,omitempty"`
-	Error     string          `json:"error,omitempty"`
-	Canceled  bool            `json:"canceled,omitempty"`
+	Result     string          `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Canceled   bool            `json:"canceled,omitempty"`
+	DurationMs int64           `json:"durationMs,omitempty"`
 	Message   string          `json:"message,omitempty"`
 }

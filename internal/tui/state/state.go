@@ -50,6 +50,11 @@ type Entry struct {
 	// ranch can snapshot an Entry in a frame dependency; an unexported field
 	// makes the whole selection volatile and draws a frame on every change.
 	Rev uint64
+
+	// StartedAtMs is when a tool call started in Unix milliseconds; DurationMs
+	// is its measured wall time once it settled.
+	StartedAtMs int64
+	DurationMs  int64
 }
 
 // Version reports the entry's version, which changes whenever the entry does.
@@ -332,7 +337,7 @@ func startTool(st *State, name, args string) int {
 		}
 	}
 	index := len(st.Entries)
-	entry := Entry{Role: RoleTool, Name: name, Args: args, Pending: true}
+	entry := Entry{Role: RoleTool, Name: name, Args: args, Pending: true, StartedAtMs: time.Now().UnixMilli()}
 	st.Entries = append(st.Entries, entry)
 	bump(&st.Entries[index])
 	st.Status.Activity = toolActivity(entry)
@@ -342,13 +347,13 @@ func startTool(st *State, name, args string) int {
 
 // EndTool marks the tool entry at index settled with its result or error.
 func EndTool(s *Store, index int, result, errText string) {
-	s.Update(func(st *State) { endTool(st, index, result, errText) })
+	s.Update(func(st *State) { endTool(st, index, result, errText, 0) })
 }
 
 // endTool marks the tool entry at index settled. Activity stays until the next
 // tool starts or the turn ends, so the loading indicator keeps naming the work
 // instead of falling back to Working... between tools.
-func endTool(st *State, index int, result, errText string) {
+func endTool(st *State, index int, result, errText string, durationMs int64) {
 	if index < 0 || index >= len(st.Entries) {
 		return
 	}
@@ -356,7 +361,20 @@ func endTool(st *State, index int, result, errText string) {
 	entry.Pending = false
 	entry.Result = resultSummary(result)
 	entry.Error = errText
+	entry.DurationMs = measuredDuration(entry, durationMs)
 	bump(entry)
+}
+
+// measuredDuration takes the caller's measured time when present and otherwise
+// falls back to the wall time since the tool entry started.
+func measuredDuration(entry *Entry, durationMs int64) int64 {
+	if durationMs > 0 {
+		return durationMs
+	}
+	if entry.StartedAtMs == 0 {
+		return 0
+	}
+	return max(time.Now().UnixMilli()-entry.StartedAtMs, 0)
 }
 
 // resultSummary bounds a stored tool result to what the transcript row can
@@ -374,17 +392,18 @@ func resultSummary(result string) string {
 
 // CancelTool marks the tool entry at index stopped before it finished.
 func CancelTool(s *Store, index int) {
-	s.Update(func(st *State) { cancelTool(st, index) })
+	s.Update(func(st *State) { cancelTool(st, index, 0) })
 }
 
 // cancelTool marks the tool entry at index stopped before it finished.
-func cancelTool(st *State, index int) {
+func cancelTool(st *State, index int, durationMs int64) {
 	if index < 0 || index >= len(st.Entries) {
 		return
 	}
 	entry := &st.Entries[index]
 	entry.Pending = false
 	entry.Cancelled = true
+	entry.DurationMs = measuredDuration(entry, durationMs)
 	bump(entry)
 }
 
@@ -679,9 +698,9 @@ func (r *Reducer) fold(st *State, ev payload.TurnEvent) {
 	case events.EventToolCallStart:
 		t.tools = append(t.tools, startTool(st, ev.Name, string(ev.Arguments)))
 	case events.EventToolCallEnd:
-		endTool(st, t.pop(), ev.Result, ev.Error)
+		endTool(st, t.pop(), ev.Result, ev.Error, ev.DurationMs)
 	case events.EventToolCallCanceled:
-		cancelTool(st, t.pop())
+		cancelTool(st, t.pop(), ev.DurationMs)
 	case events.EventTurnEnd, events.EventTurnCanceled:
 		t.tools = t.tools[:0]
 		finishTurn(st, ev.Error)
