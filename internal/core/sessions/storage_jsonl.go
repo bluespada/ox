@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 )
 
@@ -39,7 +38,7 @@ type JSONLStorage struct {
 	fsync    bool
 	readOnly bool
 
-	mu       sync.RWMutex
+	mu       spinLock
 	memory   *MemoryStorage
 	closed   bool
 	poisoned error

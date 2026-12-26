@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"context"
-	"sync"
 	"time"
 )
 
@@ -68,8 +67,8 @@ type SessionOptions struct {
 // publishes them in line order.
 type Session struct {
 	storage Storage
-	lineMu  sync.Mutex
-	stateMu sync.Mutex
+	lineMu  spinLock
+	stateMu spinLock
 
 	closed bool
 	failed error
