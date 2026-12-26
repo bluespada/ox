@@ -16,6 +16,17 @@ ox *prompt: generate
 generate:
     go generate ./...
 
+# Generate protobuf and ttrpc bindings on demand. The plugins are built from
+# the go.mod tool versions, so the host needs no protoc-gen-* installed.
+# Usage: just proto internal/protobuf/ox.proto
+proto *files:
+    protoc -I . \
+        --plugin=protoc-gen-go="$(go tool -n google.golang.org/protobuf/cmd/protoc-gen-go)" \
+        --plugin=protoc-gen-go-ttrpc="$(go tool -n github.com/containerd/ttrpc/cmd/protoc-gen-go-ttrpc)" \
+        --go_out=. --go_opt=paths=source_relative \
+        --go-ttrpc_out=. --go-ttrpc_opt=paths=source_relative \
+        {{files}}
+
 # Compile every package without writing binaries.
 compile: generate
     go build ./...
