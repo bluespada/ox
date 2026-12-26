@@ -26,27 +26,67 @@ type Transport interface {
 // owns the listener map, so there is no mutex.
 type Memory struct {
 	ops       chan func()
+	done      chan struct{}
+	closeOnce sync.Once
 	listeners map[string]*memoryListener
 }
 
 // NewMemory returns an empty in-process network.
 func NewMemory() *Memory {
-	m := &Memory{ops: make(chan func())}
+	m := &Memory{ops: make(chan func()), done: make(chan struct{})}
 	go func() {
+		defer close(m.done)
 		for op := range m.ops {
+			if op == nil {
+				m.closeListeners()
+				return
+			}
 			op()
 		}
 	}()
 	return m
 }
 
-func (m *Memory) do(op func()) {
-	done := make(chan struct{})
-	m.ops <- func() {
-		op()
-		close(done)
+func (m *Memory) closeListeners() {
+	for addr, l := range m.listeners {
+		l.closeDone()
+		delete(m.listeners, addr)
 	}
-	<-done
+}
+
+// Close stops the actor and closes every listener. Listen and Dial after Close
+// return ErrClosed.
+func (m *Memory) Close() {
+	m.closeOnce.Do(func() {
+		select {
+		case m.ops <- nil:
+		case <-m.done:
+		}
+	})
+	<-m.done
+}
+
+func (m *Memory) do(op func()) bool {
+	select {
+	case <-m.done:
+		return false
+	default:
+	}
+	ran := make(chan struct{})
+	select {
+	case m.ops <- func() {
+		op()
+		close(ran)
+	}:
+	case <-m.done:
+		return false
+	}
+	select {
+	case <-ran:
+		return true
+	case <-m.done:
+		return false
+	}
 }
 
 // Listen registers address and returns its listener.
@@ -55,14 +95,16 @@ func (m *Memory) Listen(address string) (net.Listener, error) {
 		listener *memoryListener
 		listErr  error
 	)
-	m.do(func() {
+	if !m.do(func() {
 		l, err := m.listen(address)
 		if err != nil {
 			listErr = err
 			return
 		}
 		listener = l
-	})
+	}) {
+		return nil, ErrClosed
+	}
 	if listErr != nil {
 		return nil, listErr
 	}
@@ -95,9 +137,11 @@ func (m *Memory) Dial(ctx context.Context, address string) (net.Conn, error) {
 		conn    net.Conn
 		dialErr error
 	)
-	m.do(func() {
+	if !m.do(func() {
 		conn, dialErr = m.dial(address)
-	})
+	}) {
+		return nil, ErrClosed
+	}
 	if dialErr != nil {
 		return nil, dialErr
 	}
@@ -152,15 +196,17 @@ func (l *memoryListener) Accept() (net.Conn, error) {
 }
 
 func (l *memoryListener) Close() error {
-	l.once.Do(func() {
-		close(l.done)
-		l.mem.do(func() {
-			if current := l.mem.listeners[l.addr.String()]; current == l {
-				delete(l.mem.listeners, l.addr.String())
-			}
-		})
+	l.closeDone()
+	l.mem.do(func() {
+		if current := l.mem.listeners[l.addr.String()]; current == l {
+			delete(l.mem.listeners, l.addr.String())
+		}
 	})
 	return nil
+}
+
+func (l *memoryListener) closeDone() {
+	l.once.Do(func() { close(l.done) })
 }
 
 func (l *memoryListener) Addr() net.Addr { return l.addr }

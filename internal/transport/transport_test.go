@@ -2,13 +2,13 @@ package transport
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/bluespada/ox/internal/network"
 	"github.com/bluespada/ox/internal/network/ipc"
 	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/util/resolve"
 )
 
 func TestShouldReplayEventsAfterFromSeqForMatchingScope(t *testing.T) {
@@ -78,7 +78,13 @@ func TestShouldStreamEventsOverMemoryConnection(t *testing.T) {
 
 func TestShouldStreamEventsOverIPCSocket(t *testing.T) {
 	hub := New()
-	listener, err := ipc.New().Listen(filepath.Join(t.TempDir(), "ox.sock"))
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	resolver, err := resolve.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve.New() error = %v", err)
+	}
+	tr := ipc.New(resolver)
+	listener, err := tr.Listen("")
 	if err != nil {
 		t.Fatalf("Listen() error = %v", err)
 	}
@@ -86,7 +92,7 @@ func TestShouldStreamEventsOverIPCSocket(t *testing.T) {
 	defer cancel()
 	go func() { _ = Serve(ctx, listener, hub) }()
 
-	conn, err := ipc.New().Dial(ctx, listener.Addr().String())
+	conn, err := tr.Dial(ctx, "")
 	if err != nil {
 		t.Fatalf("Dial() error = %v", err)
 	}
