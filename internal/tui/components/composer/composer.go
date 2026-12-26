@@ -19,9 +19,12 @@ type state struct {
 }
 
 // Component is the prompt input. Draft and cursor live in its local store;
-// OnSubmit receives each trimmed submitted text.
+// OnSubmit receives each trimmed submitted text. cursor is the caret the input
+// writes through, owned by the component so the pointer stays valid across
+// frames the way ranch's nvim-keybind example keeps it.
 type Component struct {
 	store       *ranch.Store[state]
+	cursor      ranch.InputCursor
 	Placeholder string
 	OnSubmit    func(string)
 }
@@ -37,20 +40,21 @@ func New() *Component {
 // Render implements ranch.Component.
 func (c *Component) Render() ranch.Element {
 	draft := ranch.Use(c.store, func(s *state) string { return s.Draft })
-	cursor := ranch.Use(c.store, func(s *state) ranch.InputCursor { return s.Cursor })
+	c.cursor = ranch.Use(c.store, func(s *state) ranch.InputCursor { return s.Cursor })
 	colors := uikit.UseColors()
 	return ranch.Input{
 		Style: ranch.InputStyle{
 			Color:         colors.Foreground,
 			Placeholder:   colors.Muted,
 			Cursor:        colors.Accent,
+			CursorNative:  true,
 			InputType:     ranch.InputTypeMultiLine,
 			MaxLine:       maxLines,
 			CurPosHandler: c.cursorHandler(),
 		},
 		Placeholder: c.Placeholder,
 		Value:       draft,
-		Cursor:      &cursor,
+		Cursor:      &c.cursor,
 		Focused:     true,
 		OnChange: func(value string) {
 			c.store.Update(func(s *state) { s.Draft = value })
@@ -79,6 +83,7 @@ func (c *Component) submit() {
 	if text == "" {
 		return
 	}
+	c.cursor = ranch.InputCursor{}
 	c.store.Update(func(s *state) {
 		s.Draft = ""
 		s.Cursor = ranch.InputCursor{}
