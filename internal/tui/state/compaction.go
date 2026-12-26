@@ -73,7 +73,7 @@ func applyCompaction(st *State, ev *payload.CompactionPayload) {
 		next = append(next, kept...)
 		next = append(next, compactEntry(ev))
 		for i := range next {
-			bump(&next[i])
+			st.bump(&next[i])
 		}
 		st.Entries = next
 		st.Status.Compacting = false
@@ -85,7 +85,7 @@ func applyCompaction(st *State, ev *payload.CompactionPayload) {
 			text = "compaction failed"
 		}
 		st.Entries = append(st.Entries, Entry{Role: RoleSystem, Text: "compaction failed: " + text})
-		bump(&st.Entries[len(st.Entries)-1])
+		st.bump(&st.Entries[len(st.Entries)-1])
 		st.Status.Compacting = false
 		st.Status.Activity = ""
 	case events.EventSessionCompact:

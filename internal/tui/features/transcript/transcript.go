@@ -4,7 +4,6 @@
 package transcript
 
 import (
-	"slices"
 	"strconv"
 	"time"
 
@@ -31,8 +30,10 @@ const (
 )
 
 // TranscriptState is the transcript's own state: the scroll position, the
-// chrome rows the shell draws around it, and one Row per entry identity so a
-// row's markdown and pulse clock survive entry revisions.
+// chrome rows the shell draws around it, and the split between the frozen
+// transcript and the streaming tail. Frozen entries are settled and rebuilt
+// only when they change; the streaming tail holds the pending entries of a
+// running turn and merges into the frozen list when Busy turns false.
 type TranscriptState struct {
 	Store  *state.Store
 	offset *ranch.Store[int]
@@ -40,6 +41,9 @@ type TranscriptState struct {
 	chrome func() int
 
 	rows map[uint64]*Row
+
+	frozenView *FreezedTranscript
+	liveView   *StreamingTranscript
 }
 
 // NewTranscriptState returns the transcript state for store. chrome reports the
@@ -47,27 +51,31 @@ type TranscriptState struct {
 // real viewport.
 func NewTranscriptState(store *state.Store, chrome func() int) *TranscriptState {
 	offset := ranch.NewStore(0)
-	return &TranscriptState{
+	st := &TranscriptState{
 		Store:  store,
 		offset: offset,
 		scroll: scroller{offset: offset, pinned: true},
 		chrome: chrome,
 		rows:   map[uint64]*Row{},
 	}
+	st.frozenView = &FreezedTranscript{State: st}
+	st.liveView = &StreamingTranscript{State: st}
+	return st
 }
 
 // scroller keeps the scroll offset pinned to the end while the user has not
-// scrolled away from it. The end offset is not known when Render runs: the row
-// scopes are unbuilt then, so the content measures as empty. Instead the
-// scroller asks for an offset past the end; the ScrollView clamps it to the
-// real end on paint and writes the clamped value back, which the next frame
-// reads as the end.
+// scrolled away from it. The end offset is not known when Render runs, so the
+// scroller asks for an offset past the end; the ScrollView clamps it on paint
+// and writes the real end back. The store version tells the clamp write apart
+// from a user wheel write: exactly one write follows the request when the
+// engine clamps, and any extra write means something else moved the offset.
 type scroller struct {
-	offset *ranch.Store[int]
-	pinned bool
-	asked  bool
-	wrote  int
-	end    int
+	offset  *ranch.Store[int]
+	pinned  bool
+	asked   bool
+	wrote   int
+	end     int
+	version uint64
 }
 
 // pastEnd is an offset past any content, asking the ScrollView to clamp to the
@@ -75,20 +83,32 @@ type scroller struct {
 const pastEnd = 1 << 30
 
 // follow re-pins the view on the next paint when pinned, and releases the pin
-// when something other than this scroller moved the offset away from the end.
+// when anything above the clamp wrote the offset away from the end.
 func (s *scroller) follow() {
 	observed := s.offset.Get()
 	if s.asked {
-		// The ScrollView clamped our request: record the real end.
-		s.asked = false
-		s.end = observed
-		return
+		delta := s.offset.Version() - s.version
+		switch {
+		case delta <= 1:
+			// The clamp has not written yet; keep the request pending.
+			return
+		case delta == 2:
+			s.asked = false
+			s.end = observed
+			s.wrote = observed
+		default:
+			// Another writer, such as the user's wheel, moved the offset.
+			s.asked = false
+			s.pinned = false
+			s.wrote = observed
+		}
 	}
 	if observed != s.wrote {
 		s.pinned = observed >= s.end
 		s.wrote = observed
 	}
 	if s.pinned {
+		s.version = s.offset.Version()
 		s.offset.Set(pastEnd)
 		s.asked = true
 		s.wrote = pastEnd
@@ -106,53 +126,109 @@ func New(store *state.Store, chrome func() int) *Transcript {
 	return &Transcript{State: NewTranscriptState(store, chrome)}
 }
 
-// Render implements ranch.Component. Each row is its own retained scope keyed
-// by entry identity, so a settled row is never rebuilt and a streaming row
-// rebuilds alone.
+// Render implements ranch.Component. It mounts the frozen half and the
+// streaming half so each reads its own state revision and rebuilds alone. The
+// outer scope only watches structural changes: entry count and CommitRev.
 func (t *Transcript) Render() ranch.Element {
 	st := t.State
-	entries := ranch.UseEqual(st.Store, func(s *state.State) []state.Entry {
-		return slices.Clone(s.Entries)
-	}, entriesEqual)
+	total := ranch.Use(st.Store, func(s *state.State) int { return len(s.Entries) })
+	ranch.Use(st.Store, func(s *state.State) uint64 { return s.CommitRev })
 	inline := ranch.Use(st.Store, func(s *state.State) bool { return s.Inline })
-	busy := ranch.Use(st.Store, func(s *state.State) bool { return s.Status.Busy })
 	colors := uikit.UseColors()
-	size := ranch.TerminalSize()
-	width := max(size.Width-2, 1)
-
-	visible := make([]state.Entry, 0, len(entries))
-	for _, entry := range entries {
-		if !pendingPlaceholder(entry) {
-			visible = append(visible, entry)
-		}
-	}
-	if len(visible) == 0 {
-		st.prune(nil)
+	if total == 0 {
 		return st.welcome(colors, inline)
 	}
-	st.prune(visible)
-
-	rows := ranch.For(visible, entryKey, func(entry state.Entry) ranch.Element {
-		return st.row(entry, colors, width, busy)
-	})
-	// ranch.For returns a plain box: take its children so the gap lives on the
-	// box that holds the rows, keeping one blank line between them.
-	content := ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1}}
-	if box, ok := rows.(ranch.Box); ok {
-		content.Children = box.Children
-	} else {
-		content.Children = []ranch.Element{rows}
+	st.prune(st.Store.Get().Entries)
+	children := []ranch.Element{ranch.Mount(st.frozenView)}
+	if st.Store.Get().Streaming() {
+		children = append(children, ranch.Mount(st.liveView))
+	}
+	body := ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 1},
+		Children: children,
 	}
 	if inline {
-		return content
+		// Inline drawing has no viewport: the whole transcript is the frame.
+		return body
 	}
 	st.scroll.follow()
 	return ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
-		Children: []ranch.Element{
-			ranch.ScrollView{Offset: st.offset, Child: content},
+		Style: ranch.BoxStyle{
+			Flex:       ranch.StyleFlexCol,
+			Grow:       1,
+			Shrink:     1,
+			Background: colors.Background,
 		},
+		Children: []ranch.Element{ranch.ScrollView{Offset: st.offset, Child: body}},
 	}
+}
+
+// frozenView is the committed part of the transcript: the entries before the
+// pending tail, valid at CommitRev.
+type frozenView struct {
+	Rev  uint64
+	List []state.Entry
+}
+
+// liveView is the pending tail, valid at StreamRev.
+type liveView struct {
+	Rev  uint64
+	List []state.Entry
+}
+
+// pendingCut is the index where the trailing pending entries start. Entries
+// before it are settled and frozen; the rest are the streaming tail.
+func pendingCut(list []state.Entry) int {
+	cut := len(list)
+	for cut > 0 && list[cut-1].Pending {
+		cut--
+	}
+	return cut
+}
+
+// FreezedTranscript draws the settled entries. Its scope reads the committed
+// entries by CommitRev, so a stream delta never rebuilds it.
+type FreezedTranscript struct{ State *TranscriptState }
+
+// Render implements ranch.Component.
+func (f *FreezedTranscript) Render() ranch.Element {
+	view := ranch.UseEqual(f.State.Store, func(s *state.State) frozenView {
+		cut := pendingCut(s.Entries)
+		return frozenView{Rev: s.CommitRev, List: s.Entries[:cut]}
+	}, func(a, b frozenView) bool { return a.Rev == b.Rev })
+	return f.State.rowList(view.List, false)
+}
+
+// StreamingTranscript draws the running turn's pending entries. Its scope
+// reads the tail by StreamRev, so it rebuilds on each delta without touching
+// the frozen half.
+type StreamingTranscript struct{ State *TranscriptState }
+
+// Render implements ranch.Component.
+func (s *StreamingTranscript) Render() ranch.Element {
+	view := ranch.UseEqual(s.State.Store, func(st *state.State) liveView {
+		cut := pendingCut(st.Entries)
+		return liveView{Rev: st.StreamRev, List: st.Entries[cut:]}
+	}, func(a, b liveView) bool { return a.Rev == b.Rev })
+	if len(view.List) == 0 {
+		return nil
+	}
+	return s.State.rowList(view.List, true)
+}
+
+// rows builds one retained scope per entry, keyed by identity and revision.
+// The palette and width are read inside each row scope, so a theme or resize
+// rebuilds rows without rebuilding the list around them.
+func (s *TranscriptState) rowList(list []state.Entry, animate bool) ranch.Element {
+	return ranch.For(list, entryKey, func(entry state.Entry) ranch.Element {
+		colors := uikit.UseColors()
+		width := max(ranch.TerminalSize().Width-2, 1)
+		row := s.row(entry, colors, width, animate)
+		if row == nil {
+			return ranch.Box{}
+		}
+		return ranch.Box{Style: ranch.BoxStyle{Margin: ranch.Padding{Bottom: 1}}, Children: []ranch.Element{row}}
+	})
 }
 
 // prune drops the rows of entries that left the transcript, so a long session
@@ -203,29 +279,6 @@ func (s *TranscriptState) welcome(colors uikit.Colors, inline bool) ranch.Elemen
 		Children: []ranch.Element{block},
 	}}
 }
-
-// entriesEqual compares entry slices by revision; the selector returns a clone
-// because entries change in place and a shared backing array would compare
-// equal to itself.
-func entriesEqual(a, b []state.Entry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Rev != b[i].Rev {
-			return false
-		}
-	}
-	return true
-}
-
-// pendingPlaceholder reports an assistant entry that has no content yet; the
-// loading indicator shows its state instead.
-func pendingPlaceholder(entry state.Entry) bool {
-	return entry.Role == state.RoleAssistant && entry.Pending && entry.Text == "" && entry.Error == ""
-}
-
-
 
 // Row is one entry's retained row: its entry as of the last draw, the width
 // and animate flag it was drawn at, and the component state that must survive
@@ -279,7 +332,7 @@ func (r *Row) assistant(entry state.Entry) ranch.Element {
 	if r.md == nil || entry.Text == "" {
 		return Assistant{Entry: entry, Colors: r.colors}.Render()
 	}
-	r.md.Colors, r.md.Width, r.md.Animate = r.colors, max(r.width-2, 1), entry.Pending && r.animate
+	r.md.Colors, r.md.Width, r.md.Animate = r.colors, max(r.width-2, 1), false
 	return Assistant{Entry: entry, Body: r.md.Render(), Colors: r.colors}.Render()
 }
 
@@ -315,5 +368,3 @@ func entryHasMarkdown(entry state.Entry) bool {
 	}
 	return false
 }
-
-

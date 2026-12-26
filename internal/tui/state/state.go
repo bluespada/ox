@@ -67,15 +67,32 @@ type Entry struct {
 // A view uses it to cache work per row state.
 func (e Entry) Version() uint64 { return e.Rev }
 
-// bump gives an entry a fresh version, so a changed row never matches a
+// bumpEntry gives an entry a fresh version, so a changed row never matches a
 // height cached for an earlier state. Unchanged rows keep their version and
 // their cached height. It also assigns the entry's ID once, so per-row state
 // keyed by ID survives the revision change.
-func bump(entry *Entry) {
+func bumpEntry(entry *Entry) {
 	if entry.ID == 0 {
 		entry.ID = entryVersion.Add(1)
 	}
 	entry.Rev = entryVersion.Add(1)
+}
+
+// bump records a structural entry change: the entry's shape or position
+// changed, so both the committed list and the streaming tail get a new
+// version.
+func (st *State) bump(entry *Entry) {
+	bumpEntry(entry)
+	st.CommitRev++
+	st.StreamRev++
+}
+
+// streamBump records a pending entry's content change. Only the streaming tail
+// gets a new version, so the committed transcript stays cached while text
+// streams in.
+func (st *State) streamBump(entry *Entry) {
+	bumpEntry(entry)
+	st.StreamRev++
 }
 
 // entryVersion numbers entry identities and versions across the process.
@@ -162,7 +179,12 @@ type SessionPicker struct {
 // instead of on the alternate screen: the transcript then keeps its natural
 // height instead of filling the viewport.
 type State struct {
-	Entries  []Entry
+	Entries []Entry
+	// CommitRev bumps when a settled entry or the entry list changes.
+	// StreamRev bumps when the pending tail changes on its own, such as a
+	// streamed text delta. A reader of one is not invalidated by the other.
+	CommitRev uint64
+	StreamRev uint64
 	Queue    []Queued
 	Draft    string
 	Menu     Menu
@@ -200,6 +222,21 @@ type compactTracker struct {
 	ready []payload.CompactionPayload
 }
 
+// Streaming reports whether the transcript has a pending tail, which the
+// StreamingTranscript half draws while a turn runs.
+func (s State) Streaming() bool {
+	return pendingCut(s.Entries) < len(s.Entries)
+}
+
+// pendingCut is the index where the trailing pending entries start.
+func pendingCut(list []Entry) int {
+	cut := len(list)
+	for cut > 0 && list[cut-1].Pending {
+		cut--
+	}
+	return cut
+}
+
 // Store is the shared global store. It is a ranch.Store, so every method is
 // safe from any goroutine and wakes the frame loop.
 type Store = ranch.Store[State]
@@ -221,8 +258,8 @@ func Submit(s *Store, prompt string) {
 func recordUser(st *State, prompt string) {
 	st.Entries = append(st.Entries, Entry{Role: RoleUser, Text: prompt}, Entry{Role: RoleAssistant, Pending: true})
 	n := len(st.Entries)
-	bump(&st.Entries[n-2])
-	bump(&st.Entries[n-1])
+	st.bump(&st.Entries[n-2])
+	st.bump(&st.Entries[n-1])
 	st.Status.Busy = true
 	st.Status.TurnStart = time.Now()
 	st.Status.TurnInput = 0
@@ -267,7 +304,11 @@ func DeliverQueued(s *Store, text string) bool {
 
 // ClearTranscript removes every transcript entry.
 func ClearTranscript(s *Store) {
-	s.Update(func(st *State) { st.Entries = nil })
+	s.Update(func(st *State) {
+		st.Entries = nil
+		st.CommitRev++
+		st.StreamRev++
+	})
 }
 
 // LoadTranscript replaces every transcript entry in one Update, used when a
@@ -276,7 +317,7 @@ func LoadTranscript(s *Store, entries []Entry) {
 	s.Update(func(st *State) {
 		st.Entries = entries
 		for i := range st.Entries {
-			bump(&st.Entries[i])
+			st.bump(&st.Entries[i])
 		}
 	})
 }
@@ -285,7 +326,7 @@ func LoadTranscript(s *Store, entries []Entry) {
 func Note(s *Store, text string) {
 	s.Update(func(st *State) {
 		st.Entries = append(st.Entries, Entry{Role: RoleSystem, Text: text})
-		bump(&st.Entries[len(st.Entries)-1])
+		st.bump(&st.Entries[len(st.Entries)-1])
 	})
 }
 
@@ -315,12 +356,12 @@ func assistantDelta(st *State, delta string) {
 		last := &st.Entries[n-1]
 		if last.Role == RoleAssistant && last.Pending && last.Error == "" {
 			last.Text += delta
-			bump(last)
+			st.streamBump(last)
 			return
 		}
 	}
 	st.Entries = append(st.Entries, Entry{Role: RoleAssistant, Text: delta, Pending: true})
-	bump(&st.Entries[len(st.Entries)-1])
+	st.streamBump(&st.Entries[len(st.Entries)-1])
 }
 
 // StartTool settles the trailing assistant entry, drops an empty pending
@@ -342,14 +383,14 @@ func startTool(st *State, name, args string) int {
 				st.Entries = st.Entries[:n-1]
 			} else {
 				last.Pending = false
-				bump(last)
+				st.bump(last)
 			}
 		}
 	}
 	index := len(st.Entries)
 	entry := Entry{Role: RoleTool, Name: name, Args: args, Pending: true, StartedAtMs: time.Now().UnixMilli()}
 	st.Entries = append(st.Entries, entry)
-	bump(&st.Entries[index])
+	st.bump(&st.Entries[index])
 	st.Status.Activity = toolActivity(entry)
 	st.Status.Reasoning = false
 	return index
@@ -372,7 +413,7 @@ func endTool(st *State, index int, result, errText string, durationMs int64) {
 	entry.Result = resultSummary(result)
 	entry.Error = errText
 	entry.DurationMs = measuredDuration(entry, durationMs)
-	bump(entry)
+	st.bump(entry)
 }
 
 // measuredDuration takes the caller's measured time when present and otherwise
@@ -414,7 +455,7 @@ func cancelTool(st *State, index int, durationMs int64) {
 	entry.Pending = false
 	entry.Cancelled = true
 	entry.DurationMs = measuredDuration(entry, durationMs)
-	bump(entry)
+	st.bump(entry)
 }
 
 // toolActivity names a running tool for the loading indicator: the status
@@ -446,7 +487,7 @@ func finishTurn(st *State, errText string) {
 		entry := &st.Entries[i]
 		if entry.Role == RoleTool && entry.Pending {
 			entry.Pending = false
-			bump(entry)
+			st.bump(entry)
 		}
 		if entry.Role == RoleAssistant && entry.Pending {
 			entry.Pending = false
@@ -454,13 +495,13 @@ func finishTurn(st *State, errText string) {
 				entry.Error = errText
 				settled = true
 			}
-			bump(entry)
+			st.bump(entry)
 			continue
 		}
 	}
 	if errText != "" && !settled {
 		st.Entries = append(st.Entries, Entry{Role: RoleAssistant, Error: errText})
-		bump(&st.Entries[len(st.Entries)-1])
+		st.bump(&st.Entries[len(st.Entries)-1])
 	}
 	st.Status.Busy = false
 	st.Status.Activity = ""
@@ -474,7 +515,7 @@ func AddEntry(s *Store, entry Entry) int {
 	s.Update(func(st *State) {
 		index = len(st.Entries)
 		st.Entries = append(st.Entries, entry)
-		bump(&st.Entries[index])
+		st.bump(&st.Entries[index])
 	})
 	return index
 }
