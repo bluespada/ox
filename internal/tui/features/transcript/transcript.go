@@ -97,18 +97,9 @@ type rowItem struct {
 // virtual list, so only the rows in the viewport build and measure. Inline
 // drawing leaves scrolling to the terminal scrollback and paints every row.
 func (c *Component) Render() ranch.Element {
-	// The dependency is the entry revision list alone: a []uint64 compares
-	// with the slice fast path, while the entries themselves hold strings and
-	// would be cloned and walked on every store change. The payload is read
-	// once per frame after the dependency check.
-	ranch.UseEqual(c.Store, func(s *state.State) []uint64 {
-		revs := make([]uint64, len(s.Entries))
-		for i, entry := range s.Entries {
-			revs[i] = entry.Rev
-		}
-		return revs
-	}, slices.Equal)
-	entries := c.Store.Get().Entries
+	entries := ranch.UseEqual(c.Store, func(s *state.State) []state.Entry {
+		return slices.Clone(s.Entries)
+	}, entriesEqual)
 	inline := ranch.Use(c.Store, func(s *state.State) bool { return s.Inline })
 	// busy gates every animation: a pending entry left behind by a settled
 	// turn must not keep the frame clock alive on an idle screen.
@@ -208,6 +199,21 @@ func (c *Component) Render() ranch.Element {
 // loading indicator shows its state instead.
 func pendingPlaceholder(entry state.Entry) bool {
 	return entry.Role == state.RoleAssistant && entry.Pending && entry.Text == "" && entry.Error == ""
+}
+
+// entriesEqual compares entry slices by revision; the selector returns a clone
+// because entries change in place and a shared backing array would compare
+// equal to itself.
+func entriesEqual(a, b []state.Entry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Rev != b[i].Rev {
+			return false
+		}
+	}
+	return true
 }
 
 // itemList is the transcript as a virtual list: one item per visible entry,
@@ -314,13 +320,11 @@ func (c *Component) rowFor(row rowItem, colors uikit.Colors, width int, animate 
 				}
 			}
 		case state.RoleTool:
-			return &components.Tick{
-				Start:   st.changed,
-				UntilMs: pulsePeriodMs,
-				Build: func(tMs int) ranch.Element {
-					return Tool{Entry: entry, Colors: colors, Animate: true, SinceMs: tMs}.Render()
-				},
+			started := time.UnixMilli(entry.StartedAtMs)
+			if entry.StartedAtMs == 0 {
+				started = time.Now()
 			}
+			return toolPulse{Entry: entry, Colors: colors, Started: started}
 		}
 	}
 	return rowFor(entry, md, colors, width, 0, animate)
