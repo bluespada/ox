@@ -9,8 +9,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
-
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 const (
@@ -28,7 +27,7 @@ type Client struct {
 	sdk     anthropic.Client
 }
 
-func New(cfg transport.ClientConfig) *Client {
+func New(cfg protocol.ClientConfig) *Client {
 	c := &Client{
 		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
 		apiKey:  cfg.APIKey,
@@ -61,10 +60,10 @@ func sdkBaseURL(baseURL string) string {
 
 func (c *Client) validate() error {
 	if c.baseURL == "" {
-		return transport.ErrMissingBaseURL
+		return protocol.ErrMissingBaseURL
 	}
 	if c.apiKey == "" && !hasHeader(c.headers, "x-api-key") && !hasHeader(c.headers, "authorization") {
-		return transport.ErrMissingAPIKey
+		return protocol.ErrMissingAPIKey
 	}
 	return nil
 }
@@ -101,7 +100,7 @@ func toolArguments(raw []byte) (args json.RawMessage, errText string) {
 }
 
 func reasoningEnabled(effort string) (bool, error) {
-	return transport.EffortEnabled(effort)
+	return protocol.EffortEnabled(effort)
 }
 
 func mapAnthropicError(err error) error {
@@ -110,7 +109,7 @@ func mapAnthropicError(err error) error {
 	}
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 {
-		return &transport.APIError{StatusCode: apiErr.StatusCode, Body: anthropicErrorBody(apiErr)}
+		return &protocol.APIError{StatusCode: apiErr.StatusCode, Body: anthropicErrorBody(apiErr)}
 	}
 	return err
 }

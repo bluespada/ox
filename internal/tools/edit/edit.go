@@ -11,8 +11,7 @@ import (
 	"os"
 	"strings"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 )
 
@@ -33,50 +32,50 @@ type patchArguments struct {
 	Patch string `json:"patch"`
 }
 
-// Tool is the simple string-replace edit tool.
-type Tool struct {
+// EditFunction is the simple string-replace edit tool.
+type EditFunction struct {
 	cwd string
 }
 
-// PatchTool is the unified-diff edit tool.
-type PatchTool struct {
+// PatchFunction is the unified-diff edit tool.
+type PatchFunction struct {
 	cwd string
 }
 
 // New returns the edit and edit_patch tools for cwd.
-func New(cwd string) []tools.Tool {
-	return []tools.Tool{&Tool{cwd: cwd}, &PatchTool{cwd: cwd}}
+func New(cwd string) []tools.Function {
+	return []tools.Function{&EditFunction{cwd: cwd}, &PatchFunction{cwd: cwd}}
 }
 
 // Definition returns the edit tool schema.
-func (t *Tool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *EditFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        Name,
 		Description: "Edit a file by replacing one exact text match with new text. The old text must occur exactly once in the file. Use edit_patch for unified diffs or write for full rewrites.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("path", "Path to the file to edit (relative or absolute).", schemaruntime.String()),
-			schemaruntime.Required("oldText", "Exact text to replace. It must occur exactly once in the file.", schemaruntime.String()),
-			schemaruntime.Required("newText", "Replacement text.", schemaruntime.String()),
+		Parameters: []protocol.Property{
+			protocol.Required("path", "Path to the file to edit (relative or absolute).", protocol.String()),
+			protocol.Required("oldText", "Exact text to replace. It must occur exactly once in the file.", protocol.String()),
+			protocol.Required("newText", "Replacement text.", protocol.String()),
 		},
-		Returns: schemaruntime.String(),
+		Returns: protocol.String(),
 	}
 }
 
 // Definition returns the edit_patch tool schema.
-func (t *PatchTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *PatchFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        PatchName,
 		Description: "Apply a unified diff patch to a file. The patch may include ---/+++ file headers and one or more @@ hunks; context, removal, and addition lines are matched against the file.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("path", "Path to the file to patch (relative or absolute).", schemaruntime.String()),
-			schemaruntime.Required("patch", "Unified diff text with @@ -start,count +start,count @@ hunk headers.", schemaruntime.String()),
+		Parameters: []protocol.Property{
+			protocol.Required("path", "Path to the file to patch (relative or absolute).", protocol.String()),
+			protocol.Required("patch", "Unified diff text with @@ -start,count +start,count @@ hunk headers.", protocol.String()),
 		},
-		Returns: schemaruntime.String(),
+		Returns: protocol.String(),
 	}
 }
 
 // Call replaces oldText with newText in the file.
-func (t *Tool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *EditFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -115,7 +114,7 @@ func (t *Tool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 }
 
 // Call applies a unified diff patch to the file.
-func (t *PatchTool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *PatchFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

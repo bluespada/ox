@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 type testURL struct {
@@ -87,17 +87,17 @@ func sseServer(t *testing.T, body string) *testServer {
 }
 
 func newTestClient(url testURL) *Client {
-	return New(transport.ClientConfig{
+	return New(protocol.ClientConfig{
 		BaseURL:    url.text,
 		APIKey:     "sk-test",
 		HTTPClient: url.server.HTTPClient,
 	})
 }
 
-func collectEvents(t *testing.T, stream transport.Stream) []transport.Event {
+func collectEvents(t *testing.T, stream protocol.Stream) []protocol.StreamEvent {
 	t.Helper()
 	defer func() { _ = stream.Close() }()
-	var events []transport.Event
+	var events []protocol.StreamEvent
 	for {
 		ev, err := stream.Next()
 		if errors.Is(err, io.EOF) {

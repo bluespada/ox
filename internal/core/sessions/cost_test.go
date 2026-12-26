@@ -3,7 +3,7 @@ package sessions
 import (
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldPersistCostWhenAppendingMessageWithUsage(t *testing.T) {
@@ -13,11 +13,11 @@ func TestShouldPersistCostWhenAppendingMessageWithUsage(t *testing.T) {
 		t.Fatalf("CreateStore() error = %v", err)
 	}
 	id := store.ID()
-	usage := &transport.Usage{
+	usage := &protocol.Usage{
 		Input:       1000,
 		Output:      200,
 		TotalTokens: 1200,
-		Cost:        &transport.Cost{Input: 0.003, Output: 0.003, Total: 0.006},
+		Cost:        &protocol.Cost{Input: 0.003, Output: 0.003, Total: 0.006},
 	}
 	if _, err := store.AppendMessage(ptrMessage(assistantMessage("two")), MessageMeta{Model: "m", Usage: usage}); err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
@@ -36,7 +36,7 @@ func TestShouldPersistCostWhenAppendingMessageWithUsage(t *testing.T) {
 	if len(entries) != 1 || entries[0].Usage == nil || entries[0].Usage.Cost == nil {
 		t.Fatalf("entries = %+v, want usage with cost", entries)
 	}
-	want := transport.Cost{Input: 0.003, Output: 0.003, Total: 0.006}
+	want := protocol.Cost{Input: 0.003, Output: 0.003, Total: 0.006}
 	if got := *entries[0].Usage.Cost; got != want {
 		t.Errorf("cost = %+v, want %+v", got, want)
 	}
@@ -50,8 +50,8 @@ func TestShouldNotAliasCallerCostWhenStagingMessage(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	cost := &transport.Cost{Total: 1}
-	usage := &transport.Usage{Input: 1, Cost: cost}
+	cost := &protocol.Cost{Total: 1}
+	usage := &protocol.Usage{Input: 1, Cost: cost}
 	entry, err := store.StageMessage(ptrMessage(assistantMessage("two")), MessageMeta{Usage: usage})
 	if err != nil {
 		t.Fatalf("StageMessage() error = %v", err)

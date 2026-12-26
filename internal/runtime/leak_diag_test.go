@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/core/bus"
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tools"
 )
 
 func leakCall(t *testing.T, tool *CodemodeTool, ctx context.Context, code string, timeoutMs int) string {
@@ -188,14 +188,14 @@ var leakProxyCollected atomic.Uint64
 
 type leakProxyTool struct{}
 
-func (leakProxyTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "make_leak_proxy", Returns: schemaruntime.Proxy()}
+func (leakProxyTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "make_leak_proxy", Returns: protocol.Proxy()}
 }
 
 func (leakProxyTool) Call(context.Context, json.RawMessage) (any, error) {
 	value := &struct{ Name string }{Name: "opaque"}
 	runtime.SetFinalizer(value, func(*struct{ Name string }) { leakProxyCollected.Add(1) })
-	return schemaruntime.ProxyValue{Value: value}, nil
+	return protocol.ProxyValue{Value: value}, nil
 }
 
 // Contract: a ProxyValue returned to JavaScript must stay reachable for the

@@ -8,19 +8,18 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 type fakeStream struct {
-	events []transport.Event
+	events []protocol.Event
 	next   int
 	closed bool
 }
 
-func (s *fakeStream) Next() (transport.Event, error) {
+func (s *fakeStream) Next() (protocol.Event, error) {
 	if s.next >= len(s.events) {
-		return transport.Event{}, io.EOF
+		return protocol.Event{}, io.EOF
 	}
 	ev := s.events[s.next]
 	s.next++
@@ -33,15 +32,15 @@ func (s *fakeStream) Close() error {
 }
 
 type streamScript struct {
-	events   [][]transport.Event
-	requests []transport.Request
+	events   [][]protocol.Event
+	requests []protocol.Request
 	streams  []*fakeStream
 	err      error
 }
 
-func (s *streamScript) stream(_ context.Context, req *transport.Request) (transport.Stream, error) {
+func (s *streamScript) stream(_ context.Context, req *protocol.Request) (protocol.Stream, error) {
 	copied := *req
-	copied.Messages = append([]transport.Message(nil), req.Messages...)
+	copied.Messages = append([]protocol.Message(nil), req.Messages...)
 	s.requests = append(s.requests, copied)
 	if s.err != nil {
 		return nil, s.err
@@ -56,13 +55,13 @@ func (s *streamScript) stream(_ context.Context, req *transport.Request) (transp
 }
 
 type fakeTool struct {
-	definition transport.Tool
+	definition protocol.ToolDefinition
 	results    []string
 	arguments  []string
 	err        error
 }
 
-func (t *fakeTool) Definition() transport.Tool { return t.definition }
+func (t *fakeTool) Definition() protocol.ToolDefinition { return t.definition }
 
 func (t *fakeTool) Call(_ context.Context, arguments json.RawMessage) (string, error) {
 	t.arguments = append(t.arguments, string(arguments))
@@ -76,23 +75,23 @@ func (t *fakeTool) Call(_ context.Context, arguments json.RawMessage) (string, e
 	return t.results[index], nil
 }
 
-func doneMessage(msg *transport.AssistantMessage) transport.Event {
-	return transport.Event{Type: events.EventDone, Message: msg}
+func doneMessage(msg *protocol.AssistantMessage) protocol.Event {
+	return protocol.Event{Type: protocol.EventDone, Message: msg}
 }
 
 func TestShouldReturnAssistantStepWhenModelRepliesWithoutToolCalls(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventTextDelta, Delta: "hello"},
-		doneMessage(&transport.AssistantMessage{
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "hello"},
+		doneMessage(&protocol.AssistantMessage{
 			Model:      "m",
 			Text:       "hello",
-			StopReason: transport.StopReasonStop,
-			Usage:      transport.Usage{Input: 1, Output: 2, TotalTokens: 3},
+			StopReason: protocol.StopReasonStop,
+			Usage:      protocol.Usage{Input: 1, Output: 2, TotalTokens: 3},
 		}),
 	}}}
-	base := &transport.Request{
-		Model:    transport.Model{ID: "m"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	base := &protocol.Request{
+		Model:    protocol.Model{ID: "m"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	}
 
 	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
@@ -100,10 +99,10 @@ func TestShouldReturnAssistantStepWhenModelRepliesWithoutToolCalls(t *testing.T)
 		t.Fatalf("Run() error = %v", err)
 	}
 	want := []Step{{
-		Message:    transport.Message{Role: transport.RoleAssistant, Text: "hello"},
+		Message:    protocol.Message{Role: protocol.RoleAssistant, Text: "hello"},
 		Model:      "m",
-		StopReason: transport.StopReasonStop,
-		Usage:      &transport.Usage{Input: 1, Output: 2, TotalTokens: 3},
+		StopReason: protocol.StopReasonStop,
+		Usage:      &protocol.Usage{Input: 1, Output: 2, TotalTokens: 3},
 	}}
 	if !reflect.DeepEqual(steps, want) {
 		t.Errorf("steps = %#v, want %#v", steps, want)
@@ -120,25 +119,25 @@ func TestShouldReturnAssistantStepWhenModelRepliesWithoutToolCalls(t *testing.T)
 }
 
 func TestShouldKeepBaseRequestFieldsWhenRequestingFollowUp(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{
 			Model:      "m",
-			StopReason: transport.StopReasonToolUse,
-			ToolCalls: []transport.ToolCall{{
+			StopReason: protocol.StopReasonToolUse,
+			ToolCalls: []protocol.ToolCall{{
 				ID:        "c1",
 				Name:      "codemode",
 				Arguments: json.RawMessage(`{"code":"1","status":"s"}`),
 			}},
 		})},
-		{doneMessage(&transport.AssistantMessage{Model: "m", Text: "done", StopReason: transport.StopReasonStop})},
+		{doneMessage(&protocol.AssistantMessage{Model: "m", Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{
-		Model:    transport.Model{ID: "m", MaxOutput: 42, Reasoning: true},
+	base := &protocol.Request{
+		Model:    protocol.Model{ID: "m", MaxOutput: 42, Reasoning: true},
 		System:   "sys",
 		Effort:   "high",
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	}
-	a := New("", Options{Tools: []Tool{&fakeTool{definition: transport.Tool{Name: "codemode"}}}})
+	a := New("", Options{Tools: []ModelTool{&fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}}}})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -156,41 +155,41 @@ func TestShouldKeepBaseRequestFieldsWhenRequestingFollowUp(t *testing.T) {
 }
 
 func TestShouldAdvertiseConfiguredToolDefinitionWhenToolConfigured(t *testing.T) {
-	definition := transport.Tool{Name: "calc", Description: "Run calc.", Parameters: json.RawMessage(`{"type":"object"}`)}
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{Text: "ok", StopReason: transport.StopReasonStop}),
+	definition := protocol.ToolDefinition{Name: "calc", Description: "Run calc.", Parameters: json.RawMessage(`{"type":"object"}`)}
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop}),
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []Tool{&fakeTool{definition: definition}}})
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	a := New("", Options{Tools: []ModelTool{&fakeTool{definition: definition}}})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	want := []transport.Tool{{Name: "calc", Description: "Run calc.", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	want := []protocol.ToolDefinition{{Name: "calc", Description: "Run calc.", Parameters: json.RawMessage(`{"type":"object"}`)}}
 	if len(script.requests) != 1 || !reflect.DeepEqual(script.requests[0].Tools, want) {
 		t.Fatalf("request tools = %#v, want %#v", script.requests[0].Tools, want)
 	}
 }
 
 func TestShouldRunToolAndContinueWhenModelRequestsToolCall(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1+1","status":"math"}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "codemode"}, results: []string{"42"}}
-	script := &streamScript{events: [][]transport.Event{
+	call := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1+1","status":"math"}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
 		{
-			{Type: events.EventToolCall, ToolCall: &call},
-			doneMessage(&transport.AssistantMessage{
+			{Type: protocol.EventToolCall, ToolCall: &call},
+			doneMessage(&protocol.AssistantMessage{
 				Model:      "m",
-				StopReason: transport.StopReasonToolUse,
-				ToolCalls:  []transport.ToolCall{call},
+				StopReason: protocol.StopReasonToolUse,
+				ToolCalls:  []protocol.ToolCall{call},
 			}),
 		},
-		{doneMessage(&transport.AssistantMessage{Model: "m", Text: "done", StopReason: transport.StopReasonStop})},
+		{doneMessage(&protocol.AssistantMessage{Model: "m", Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{
-		Model:    transport.Model{ID: "m"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	base := &protocol.Request{
+		Model:    protocol.Model{ID: "m"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	}
-	a := New("", Options{Tools: []Tool{tool}})
+	a := New("", Options{Tools: []ModelTool{tool}})
 
 	steps, err := a.Run(context.Background(), script.stream, base, nil)
 	if err != nil {
@@ -198,19 +197,19 @@ func TestShouldRunToolAndContinueWhenModelRequestsToolCall(t *testing.T) {
 	}
 	want := []Step{
 		{
-			Message:    transport.Message{Role: transport.RoleAssistant, ToolCalls: []transport.ToolCall{call}},
+			Message:    protocol.Message{Role: protocol.RoleAssistant, ToolCalls: []protocol.ToolCall{call}},
 			Model:      "m",
-			StopReason: transport.StopReasonToolUse,
-			Usage:      &transport.Usage{},
+			StopReason: protocol.StopReasonToolUse,
+			Usage:      &protocol.Usage{},
 		},
 		{
-			Message: transport.Message{Role: transport.RoleTool, ToolCallID: "c1", ToolName: "codemode", Text: "42"},
+			Message: protocol.Message{Role: protocol.RoleTool, ToolCallID: "c1", ToolName: "codemode", Text: "42"},
 		},
 		{
-			Message:    transport.Message{Role: transport.RoleAssistant, Text: "done"},
+			Message:    protocol.Message{Role: protocol.RoleAssistant, Text: "done"},
 			Model:      "m",
-			StopReason: transport.StopReasonStop,
-			Usage:      &transport.Usage{},
+			StopReason: protocol.StopReasonStop,
+			Usage:      &protocol.Usage{},
 		},
 	}
 	if !reflect.DeepEqual(steps, want) {
@@ -222,10 +221,10 @@ func TestShouldRunToolAndContinueWhenModelRequestsToolCall(t *testing.T) {
 	if len(script.requests) != 2 {
 		t.Fatalf("provider requests = %d, want 2", len(script.requests))
 	}
-	wantMessages := []transport.Message{
-		{Role: transport.RoleUser, Text: "hi"},
-		{Role: transport.RoleAssistant, ToolCalls: []transport.ToolCall{call}},
-		{Role: transport.RoleTool, ToolCallID: "c1", ToolName: "codemode", Text: "42"},
+	wantMessages := []protocol.Message{
+		{Role: protocol.RoleUser, Text: "hi"},
+		{Role: protocol.RoleAssistant, ToolCalls: []protocol.ToolCall{call}},
+		{Role: protocol.RoleTool, ToolCallID: "c1", ToolName: "codemode", Text: "42"},
 	}
 	if !reflect.DeepEqual(script.requests[1].Messages, wantMessages) {
 		t.Errorf("follow-up messages = %#v, want %#v", script.requests[1].Messages, wantMessages)
@@ -233,16 +232,16 @@ func TestShouldRunToolAndContinueWhenModelRequestsToolCall(t *testing.T) {
 }
 
 func TestShouldEmitToolCallStartAndEndEventsWhenToolRuns(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	var observed []transport.Event
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	var observed []protocol.Event
 
-	steps, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, func(ev transport.Event) error {
+	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		observed = append(observed, ev)
 		return nil
 	})
@@ -256,26 +255,26 @@ func TestShouldEmitToolCallStartAndEndEventsWhenToolRuns(t *testing.T) {
 		t.Fatalf("observed events = %d, want 4", len(observed))
 	}
 	start := observed[1]
-	if start.Type != events.EventToolCallStart || start.ToolCall == nil || start.ToolCall.ID != "c1" || start.ToolCall.Name != "calc" {
+	if start.Type != protocol.EventToolCallStart || start.ToolCall == nil || start.ToolCall.ID != "c1" || start.ToolCall.Name != "calc" {
 		t.Errorf("event 1 = %#v, want tool_call_start c1 calc", start)
 	}
 	end := observed[2]
-	if end.Type != events.EventToolCallEnd || end.ToolCall == nil || end.ToolCall.ID != "c1" || end.Result != "42" || end.Error != "" {
+	if end.Type != protocol.EventToolCallEnd || end.ToolCall == nil || end.ToolCall.ID != "c1" || end.Result != "42" || end.Error != "" {
 		t.Errorf("event 2 = %#v, want tool_call_end c1 with result 42", end)
 	}
 }
 
 func TestShouldEmitToolCallEndErrorWhenToolFails(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, err: errors.New("boom")}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, err: errors.New("boom")}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	var observed []transport.Event
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	var observed []protocol.Event
 
-	if _, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, func(ev transport.Event) error {
+	if _, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		observed = append(observed, ev)
 		return nil
 	}); err != nil {
@@ -285,37 +284,37 @@ func TestShouldEmitToolCallEndErrorWhenToolFails(t *testing.T) {
 		t.Fatalf("observed events = %d, want 4", len(observed))
 	}
 	end := observed[2]
-	if end.Type != events.EventToolCallEnd || end.ToolCall == nil || end.ToolCall.ID != "c1" || end.Result != "" || end.Error != "boom" {
+	if end.Type != protocol.EventToolCallEnd || end.ToolCall == nil || end.ToolCall.ID != "c1" || end.Result != "" || end.Error != "boom" {
 		t.Errorf("event 2 = %#v, want tool_call_end c1 with error boom", end)
 	}
 }
 
 func TestShouldRunEveryToolCallWhenModelRequestsMultiple(t *testing.T) {
 	tool := &fakeTool{
-		definition: transport.Tool{Name: "calc"},
+		definition: protocol.ToolDefinition{Name: "calc"},
 		results:    []string{"2", "3"},
 	}
-	calls := []transport.ToolCall{
+	calls := []protocol.ToolCall{
 		{ID: "a", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)},
 		{ID: "b", Name: "calc", Arguments: json.RawMessage(`{"n":2}`)},
 	}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: calls})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: calls})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if len(steps) != 4 {
 		t.Fatalf("steps = %d, want 4", len(steps))
 	}
-	if !reflect.DeepEqual(steps[1].Message, transport.Message{Role: transport.RoleTool, ToolCallID: "a", ToolName: "calc", Text: "2"}) {
+	if !reflect.DeepEqual(steps[1].Message, protocol.Message{Role: protocol.RoleTool, ToolCallID: "a", ToolName: "calc", Text: "2"}) {
 		t.Errorf("step 1 message = %#v, want tool a with 2", steps[1].Message)
 	}
-	if !reflect.DeepEqual(steps[2].Message, transport.Message{Role: transport.RoleTool, ToolCallID: "b", ToolName: "calc", Text: "3"}) {
+	if !reflect.DeepEqual(steps[2].Message, protocol.Message{Role: protocol.RoleTool, ToolCallID: "b", ToolName: "calc", Text: "3"}) {
 		t.Errorf("step 2 message = %#v, want tool b with 3", steps[2].Message)
 	}
 	if !reflect.DeepEqual(tool.arguments, []string{`{"n":1}`, `{"n":2}`}) {
@@ -324,22 +323,22 @@ func TestShouldRunEveryToolCallWhenModelRequestsMultiple(t *testing.T) {
 }
 
 func TestShouldMarkToolResultWhenToolFails(t *testing.T) {
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, err: errors.New("boom")}
-	call := transport.ToolCall{ID: "a", Name: "calc", Arguments: json.RawMessage(`{}`)}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "recovered", StopReason: transport.StopReasonStop})},
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, err: errors.New("boom")}
+	call := protocol.ToolCall{ID: "a", Name: "calc", Arguments: json.RawMessage(`{}`)}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "recovered", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if len(steps) != 3 {
 		t.Fatalf("steps = %d, want 3", len(steps))
 	}
-	want := transport.Message{Role: transport.RoleTool, ToolCallID: "a", ToolName: "calc", Text: "boom", IsError: true}
+	want := protocol.Message{Role: protocol.RoleTool, ToolCallID: "a", ToolName: "calc", Text: "boom", IsError: true}
 	if !reflect.DeepEqual(steps[1].Message, want) {
 		t.Errorf("tool step = %#v, want %#v", steps[1].Message, want)
 	}
@@ -349,19 +348,19 @@ func TestShouldMarkToolResultWhenToolFails(t *testing.T) {
 }
 
 func TestShouldMarkToolResultWhenToolUnknown(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "missing", Arguments: json.RawMessage(`{}`)}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "missing", Arguments: json.RawMessage(`{}`)}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
 	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	want := transport.Message{
-		Role:       transport.RoleTool,
+	want := protocol.Message{
+		Role:       protocol.RoleTool,
 		ToolCallID: "c1",
 		ToolName:   "missing",
 		Text:       `agent: unknown tool: "missing"`,
@@ -373,13 +372,13 @@ func TestShouldMarkToolResultWhenToolUnknown(t *testing.T) {
 }
 
 func TestShouldReturnIncompleteErrorWhenStreamEndsWithoutDone(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventTextDelta, Delta: "partial"},
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "partial"},
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
 	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
-	if !errors.Is(err, transport.ErrStreamIncomplete) {
+	if !errors.Is(err, protocol.ErrStreamIncomplete) {
 		t.Fatalf("Run() error = %v, want ErrStreamIncomplete", err)
 	}
 	if steps != nil {
@@ -394,10 +393,10 @@ func TestShouldReturnIncompleteErrorWhenStreamEndsWithoutDone(t *testing.T) {
 }
 
 func TestShouldCloseStreamWhenResponseCompletes(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{Text: "ok", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop}),
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
 	if _, err := New("", Options{}).Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -411,10 +410,10 @@ func TestShouldCloseStreamWhenResponseCompletes(t *testing.T) {
 }
 
 func TestShouldReturnEventErrorWhenStreamEmitsError(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventError, Error: "boom"},
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventError, Error: "boom"},
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
 	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
 	if err == nil || err.Error() != "boom" {
@@ -426,10 +425,10 @@ func TestShouldReturnEventErrorWhenStreamEmitsError(t *testing.T) {
 }
 
 func TestShouldReturnResponseErrorWhenDoneMessageStopsWithError(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonError, Error: "bad"}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonError, Error: "bad"}),
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
 	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
 	if err == nil || err.Error() != "bad" {
@@ -441,13 +440,13 @@ func TestShouldReturnResponseErrorWhenDoneMessageStopsWithError(t *testing.T) {
 }
 
 func TestShouldReturnIncompleteErrorWhenDoneMessageStopsWithErrorAndNoMessage(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonError}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonError}),
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
 	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
-	if !errors.Is(err, transport.ErrStreamIncomplete) {
+	if !errors.Is(err, protocol.ErrStreamIncomplete) {
 		t.Fatalf("Run() error = %v, want ErrStreamIncomplete", err)
 	}
 	if steps != nil {
@@ -458,7 +457,7 @@ func TestShouldReturnIncompleteErrorWhenDoneMessageStopsWithErrorAndNoMessage(t 
 func TestShouldReturnStreamErrorWhenStreamCannotOpen(t *testing.T) {
 	streamErr := errors.New("open failed")
 	script := &streamScript{err: streamErr}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
 	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
 	if !errors.Is(err, streamErr) {
@@ -470,10 +469,10 @@ func TestShouldReturnStreamErrorWhenStreamCannotOpen(t *testing.T) {
 }
 
 func TestShouldReturnContextErrorWhenContextCanceled(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{Text: "ok", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop}),
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -490,15 +489,15 @@ func TestShouldReturnContextErrorWhenContextCanceled(t *testing.T) {
 }
 
 func TestShouldObserveStreamEventsWhenEventsArrive(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventTextDelta, Delta: "a"},
-		{Type: events.EventTextDelta, Delta: "b"},
-		doneMessage(&transport.AssistantMessage{Text: "ab", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "a"},
+		{Type: protocol.EventTextDelta, Delta: "b"},
+		doneMessage(&protocol.AssistantMessage{Text: "ab", StopReason: protocol.StopReasonStop}),
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	var observed []transport.Event
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	var observed []protocol.Event
 
-	if _, err := New("", Options{}).Run(context.Background(), script.stream, base, func(ev transport.Event) error {
+	if _, err := New("", Options{}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		observed = append(observed, ev)
 		return nil
 	}); err != nil {
@@ -507,26 +506,26 @@ func TestShouldObserveStreamEventsWhenEventsArrive(t *testing.T) {
 	if len(observed) != 3 {
 		t.Fatalf("observed events = %d, want 3", len(observed))
 	}
-	if observed[0].Type != events.EventTextDelta || observed[0].Delta != "a" {
+	if observed[0].Type != protocol.EventTextDelta || observed[0].Delta != "a" {
 		t.Errorf("event 0 = %#v, want text delta a", observed[0])
 	}
-	if observed[1].Type != events.EventTextDelta || observed[1].Delta != "b" {
+	if observed[1].Type != protocol.EventTextDelta || observed[1].Delta != "b" {
 		t.Errorf("event 1 = %#v, want text delta b", observed[1])
 	}
-	if observed[2].Type != events.EventDone {
+	if observed[2].Type != protocol.EventDone {
 		t.Errorf("event 2 = %#v, want done", observed[2])
 	}
 }
 
 func TestShouldReturnEventHandlerErrorWhenCallbackFails(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventTextDelta, Delta: "a"},
-		doneMessage(&transport.AssistantMessage{Text: "a", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "a"},
+		doneMessage(&protocol.AssistantMessage{Text: "a", StopReason: protocol.StopReasonStop}),
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	writeErr := errors.New("write failed")
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, func(transport.Event) error {
+	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, func(protocol.Event) error {
 		return writeErr
 	})
 	if !errors.Is(err, writeErr) {
@@ -544,12 +543,12 @@ func TestShouldReturnEventHandlerErrorWhenCallbackFails(t *testing.T) {
 }
 
 func TestShouldUseRequestModelWhenResponseModelEmpty(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{Text: "ok", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop}),
 	}}}
-	base := &transport.Request{
-		Model:    transport.Model{ID: "m"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	base := &protocol.Request{
+		Model:    protocol.Model{ID: "m"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	}
 
 	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
@@ -562,16 +561,16 @@ func TestShouldUseRequestModelWhenResponseModelEmpty(t *testing.T) {
 }
 
 func TestShouldObserveEachCompletedStepWhenOnStepSet(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	var observed []Step
 
-	_, err := New("", Options{Tools: []Tool{tool}, OnStep: func(step Step) error {
+	_, err := New("", Options{Tools: []ModelTool{tool}, OnStep: func(step Step) error {
 		observed = append(observed, step)
 		return nil
 	}}).Run(context.Background(), script.stream, base, nil)
@@ -581,27 +580,27 @@ func TestShouldObserveEachCompletedStepWhenOnStepSet(t *testing.T) {
 	if len(observed) != 3 {
 		t.Fatalf("observed steps = %d, want 3", len(observed))
 	}
-	if observed[0].Message.Role != transport.RoleAssistant || len(observed[0].Message.ToolCalls) != 1 {
+	if observed[0].Message.Role != protocol.RoleAssistant || len(observed[0].Message.ToolCalls) != 1 {
 		t.Errorf("step 0 = %+v, want assistant tool call", observed[0].Message)
 	}
-	if !reflect.DeepEqual(observed[1].Message, transport.Message{Role: transport.RoleTool, ToolCallID: "c1", ToolName: "calc", Text: "42"}) {
+	if !reflect.DeepEqual(observed[1].Message, protocol.Message{Role: protocol.RoleTool, ToolCallID: "c1", ToolName: "calc", Text: "42"}) {
 		t.Errorf("step 1 = %+v, want tool result 42", observed[1].Message)
 	}
-	if observed[2].Message.Text != "done" || observed[2].StopReason != transport.StopReasonStop {
+	if observed[2].Message.Text != "done" || observed[2].StopReason != protocol.StopReasonStop {
 		t.Errorf("step 2 = %+v, want done with stop reason", observed[2])
 	}
 }
 
 func TestShouldAbortToolCallWhenOnStepFails(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{"n":1}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	boom := errors.New("stage failed")
 
-	steps, err := New("", Options{Tools: []Tool{tool}, OnStep: func(Step) error {
+	steps, err := New("", Options{Tools: []ModelTool{tool}, OnStep: func(Step) error {
 		return boom
 	}}).Run(context.Background(), script.stream, base, nil)
 	if !errors.Is(err, boom) {
@@ -616,16 +615,16 @@ func TestShouldAbortToolCallWhenOnStepFails(t *testing.T) {
 }
 
 func TestShouldEmitToolCallCanceledWhenToolStopsOnCancel(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, err: context.Canceled}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, err: context.Canceled}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	var observed []transport.Event
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	var observed []protocol.Event
 
-	if _, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, func(ev transport.Event) error {
+	if _, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		observed = append(observed, ev)
 		return nil
 	}); err != nil {
@@ -635,7 +634,7 @@ func TestShouldEmitToolCallCanceledWhenToolStopsOnCancel(t *testing.T) {
 		t.Fatalf("observed events = %d, want 4", len(observed))
 	}
 	canceled := observed[2]
-	if canceled.Type != events.EventToolCallCanceled || canceled.ToolCall == nil || canceled.ToolCall.ID != "c1" {
+	if canceled.Type != protocol.EventToolCallCanceled || canceled.ToolCall == nil || canceled.ToolCall.ID != "c1" {
 		t.Errorf("event 2 = %#v, want tool_call_canceled c1", canceled)
 	}
 }

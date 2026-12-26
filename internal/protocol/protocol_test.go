@@ -5,7 +5,7 @@ import (
 )
 
 func TestShouldRoundTripPayloadThroughMarshalDecode(t *testing.T) {
-	ev := Event{Channel: ChannelTheme, Topic: TopicThemeChanged}.Marshal(ThemePayload{Name: "dracula", Revision: 2})
+	ev := Envelope{Channel: ChannelTheme, Topic: TopicThemeChanged}.Marshal(ThemePayload{Name: "dracula", Revision: 2})
 	var got ThemePayload
 	if err := ev.Decode(&got); err != nil {
 		t.Fatalf("Decode() error = %v", err)
@@ -16,7 +16,7 @@ func TestShouldRoundTripPayloadThroughMarshalDecode(t *testing.T) {
 }
 
 func TestShouldKeepNilPayloadForActionTopic(t *testing.T) {
-	ev := Event{Channel: ChannelActions, Topic: TopicAgentClose}.Marshal(nil)
+	ev := Envelope{Channel: ChannelActions, Topic: TopicAgentClose}.Marshal(nil)
 	if len(ev.Payload) != 0 {
 		t.Fatalf("payload = %q, want empty for a nil action payload", ev.Payload)
 	}
@@ -31,7 +31,7 @@ func TestShouldKeepNilPayloadForActionTopic(t *testing.T) {
 
 func TestShouldRoundTripSessionPickerPayload(t *testing.T) {
 	want := SessionPickerPayload{Open: true, Tab: 1, Items: []SessionSummary{{ID: "s1", Preview: "hi"}}}
-	ev := Event{Channel: ChannelSessions, Topic: TopicSessionsPicker}.Marshal(want)
+	ev := Envelope{Channel: ChannelSessions, Topic: TopicSessionsPicker}.Marshal(want)
 	var got SessionPickerPayload
 	if err := ev.Decode(&got); err != nil {
 		t.Fatalf("Decode() error = %v", err)
@@ -42,7 +42,7 @@ func TestShouldRoundTripSessionPickerPayload(t *testing.T) {
 }
 
 func TestShouldRoundTripModelAndCompactActions(t *testing.T) {
-	model := Event{Channel: ChannelConfig, Topic: TopicModelSet}.Marshal(ModelPayload{Model: "openai/gpt"})
+	model := Envelope{Channel: ChannelConfig, Topic: TopicModelSet}.Marshal(ModelPayload{Model: "openai/gpt"})
 	var gotModel ModelPayload
 	if err := model.Decode(&gotModel); err != nil {
 		t.Fatalf("Decode(model) error = %v", err)
@@ -51,7 +51,7 @@ func TestShouldRoundTripModelAndCompactActions(t *testing.T) {
 		t.Fatalf("model payload = %+v, want openai/gpt", gotModel)
 	}
 
-	compact := Event{Channel: ChannelActions, Topic: TopicCompact}.Marshal(CompactRequestPayload{Reason: "manual"})
+	compact := Envelope{Channel: ChannelActions, Topic: TopicCompact}.Marshal(CompactRequestPayload{Reason: "manual"})
 	var gotCompact CompactRequestPayload
 	if err := compact.Decode(&gotCompact); err != nil {
 		t.Fatalf("Decode(compact) error = %v", err)

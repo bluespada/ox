@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/bluespada/ox/internal/core/sessions"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 type recordingSummarizer struct {
@@ -14,7 +14,7 @@ type recordingSummarizer struct {
 	err  error
 }
 
-func (s recordingSummarizer) Summarize(context.Context, string, string) (string, *transport.Usage, error) {
+func (s recordingSummarizer) Summarize(context.Context, string, string) (string, *protocol.Usage, error) {
 	return s.text, nil, s.err
 }
 
@@ -233,7 +233,7 @@ func newCompactionStore(t *testing.T) *sessions.Store {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	for range 2 {
-		message := transport.Message{Role: transport.RoleUser, Text: string(make([]byte, 4000))}
+		message := protocol.Message{Role: protocol.RoleUser, Text: string(make([]byte, 4000))}
 		if _, err := store.AppendMessage(&message, sessions.MessageMeta{}); err != nil {
 			t.Fatalf("AppendMessage error: %v", err)
 		}

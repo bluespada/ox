@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 	"github.com/bluespada/ox/internal/util/bm25"
 )
@@ -15,35 +14,35 @@ import (
 // ToolsSearchName is the built-in opcode that searches registered tools.
 const ToolsSearchName = "tools_search"
 
-// ToolInfo is one tool match returned by tools_search.
-type ToolInfo struct {
+// FunctionInfo is one function match returned by tools_search.
+type FunctionInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Call        string `json:"call"`
 	Example     string `json:"example,omitempty"`
 }
 
-// ToolRegistry holds the tools bound as codemode opcodes and a BM25 index
-// over their definitions for the built-in tools_search opcode.
-type ToolRegistry struct {
-	list   []tools.Tool
-	byName map[string]tools.Tool
+// FunctionRegistry holds the tools bound as codemode opcodes and a BM25
+// index over their definitions for the built-in tools_search opcode.
+type FunctionRegistry struct {
+	list   []tools.Function
+	byName map[string]tools.Function
 	index  *bm25.Index
 }
 
-// NewToolRegistry returns an empty registry.
-func NewToolRegistry() *ToolRegistry {
-	return &ToolRegistry{byName: map[string]tools.Tool{}}
+// NewFunctionRegistry returns an empty registry.
+func NewFunctionRegistry() *FunctionRegistry {
+	return &FunctionRegistry{byName: map[string]tools.Function{}}
 }
 
 // Register adds or replaces a tool by definition name.
-func (r *ToolRegistry) Register(tool tools.Tool) {
+func (r *FunctionRegistry) Register(tool tools.Function) {
 	if tool == nil {
 		return
 	}
 	name := tool.Definition().Name
 	if r.byName == nil {
-		r.byName = map[string]tools.Tool{}
+		r.byName = map[string]tools.Function{}
 	}
 	if _, exists := r.byName[name]; !exists {
 		r.list = append(r.list, tool)
@@ -60,15 +59,15 @@ func (r *ToolRegistry) Register(tool tools.Tool) {
 }
 
 // List returns every registered tool in registration order.
-func (r *ToolRegistry) List() []tools.Tool {
+func (r *FunctionRegistry) List() []tools.Function {
 	if r == nil {
 		return nil
 	}
-	return append([]tools.Tool(nil), r.list...)
+	return append([]tools.Function(nil), r.list...)
 }
 
 // Lookup returns one registered tool by name.
-func (r *ToolRegistry) Lookup(name string) (tools.Tool, bool) {
+func (r *FunctionRegistry) Lookup(name string) (tools.Function, bool) {
 	if r == nil {
 		return nil, false
 	}
@@ -78,7 +77,7 @@ func (r *ToolRegistry) Lookup(name string) (tools.Tool, bool) {
 
 // Search ranks registered tools against query with BM25 and returns at most
 // limit matches.
-func (r *ToolRegistry) Search(query string, limit int) []ToolInfo {
+func (r *FunctionRegistry) Search(query string, limit int) []FunctionInfo {
 	if r == nil || limit <= 0 || len(r.list) == 0 {
 		return nil
 	}
@@ -89,7 +88,7 @@ func (r *ToolRegistry) Search(query string, limit int) []ToolInfo {
 		return nil
 	}
 	results := r.index.Search(query, limit)
-	out := make([]ToolInfo, 0, len(results))
+	out := make([]FunctionInfo, 0, len(results))
 	for _, result := range results {
 		tool, ok := r.byName[result.ID]
 		if !ok {
@@ -100,17 +99,17 @@ func (r *ToolRegistry) Search(query string, limit int) []ToolInfo {
 		if len(definition.Examples) > 0 {
 			example = definition.Examples[0].Code
 		}
-		out = append(out, ToolInfo{
+		out = append(out, FunctionInfo{
 			Name:        definition.Name,
 			Description: definition.Description,
-			Call:        ToolSignature(definition),
+			Call:        FunctionSignature(definition),
 			Example:     example,
 		})
 	}
 	return out
 }
 
-func (r *ToolRegistry) rebuildIndex() {
+func (r *FunctionRegistry) rebuildIndex() {
 	docs := make([]bm25.Document, 0, len(r.list))
 	for _, tool := range r.list {
 		definition := tool.Definition()
@@ -124,7 +123,7 @@ func (r *ToolRegistry) rebuildIndex() {
 	r.index = index
 }
 
-func searchableText(definition schematools.Tool) string {
+func searchableText(definition tools.FunctionDefinition) string {
 	var builder strings.Builder
 	builder.WriteString(definition.Name)
 	builder.WriteByte(' ')
@@ -138,21 +137,21 @@ func searchableText(definition schematools.Tool) string {
 	return builder.String()
 }
 
-// ToolsSearchDefinition returns the definition of the built-in tools_search
-// opcode.
-func ToolsSearchDefinition() schematools.Tool {
-	return schematools.Tool{
+// ToolsSearchFunctionDefinition returns the definition of the built-in
+// tools_search opcode.
+func ToolsSearchFunctionDefinition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        ToolsSearchName,
 		Description: "Search available tools by keyword and return matching tool names, descriptions, and call signatures. Use it to discover tools that are not listed in the prompt.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("query", "What you want to do.", schemaruntime.String()),
-			schemaruntime.Optional("limit", "Maximum number of results (default 5).", schemaruntime.Integer()),
+		Parameters: []protocol.Property{
+			protocol.Required("query", "What you want to do.", protocol.String()),
+			protocol.Optional("limit", "Maximum number of results (default 5).", protocol.Integer()),
 		},
-		Returns: schemaruntime.Array(schemaruntime.Object(
-			schemaruntime.Required("name", "Tool name.", schemaruntime.String()),
-			schemaruntime.Optional("description", "What the tool does.", schemaruntime.String()),
-			schemaruntime.Required("call", "Call signature with parameter and return types.", schemaruntime.String()),
-			schemaruntime.Optional("example", "Example call.", schemaruntime.String()),
+		Returns: protocol.Array(protocol.Object(
+			protocol.Required("name", "Tool name.", protocol.String()),
+			protocol.Optional("description", "What the tool does.", protocol.String()),
+			protocol.Required("call", "Call signature with parameter and return types.", protocol.String()),
+			protocol.Optional("example", "Example call.", protocol.String()),
 		)),
 	}
 }
@@ -162,15 +161,15 @@ type toolsSearchArguments struct {
 	Limit int    `json:"limit"`
 }
 
-type toolsSearchTool struct {
-	registry *ToolRegistry
+type toolsSearchFunction struct {
+	registry *FunctionRegistry
 }
 
-func (t *toolsSearchTool) Definition() schematools.Tool {
-	return ToolsSearchDefinition()
+func (t *toolsSearchFunction) Definition() tools.FunctionDefinition {
+	return ToolsSearchFunctionDefinition()
 }
 
-func (t *toolsSearchTool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *toolsSearchFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -9,8 +9,7 @@ import (
 	"os"
 	"strings"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 )
 
@@ -23,32 +22,32 @@ type arguments struct {
 	Limit  int    `json:"limit"`
 }
 
-// Tool is the read tool.
-type Tool struct {
+// ReadFunction is the read tool.
+type ReadFunction struct {
 	cwd string
 }
 
 // New returns the read tool for cwd.
-func New(cwd string) []tools.Tool {
-	return []tools.Tool{&Tool{cwd: cwd}}
+func New(cwd string) []tools.Function {
+	return []tools.Function{&ReadFunction{cwd: cwd}}
 }
 
 // Definition returns the read tool schema.
-func (t *Tool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *ReadFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        Name,
 		Description: "Read a text file and return its lines. Use offset and limit to page through large files.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("path", "Path to the file to read (relative or absolute).", schemaruntime.String()),
-			schemaruntime.Optional("offset", "Line number to start reading from (1-indexed).", schemaruntime.Integer()),
-			schemaruntime.Optional("limit", "Maximum number of lines to read.", schemaruntime.Integer()),
+		Parameters: []protocol.Property{
+			protocol.Required("path", "Path to the file to read (relative or absolute).", protocol.String()),
+			protocol.Optional("offset", "Line number to start reading from (1-indexed).", protocol.Integer()),
+			protocol.Optional("limit", "Maximum number of lines to read.", protocol.Integer()),
 		},
-		Returns: schemaruntime.String(),
+		Returns: protocol.String(),
 	}
 }
 
 // Call reads the file and returns the selected lines joined by newlines.
-func (t *Tool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *ReadFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

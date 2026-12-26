@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func compactTestStore(t *testing.T) *Store {
@@ -31,10 +31,10 @@ func compactTestStore(t *testing.T) *Store {
 // the reopened in-memory state, leaving only the marker and kept tail.
 func TestShouldLoadOnlyCompactedWindowAfterReopen(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, "old question"),
-		compactionMessage(transport.RoleAssistant, "old answer"),
-		compactionMessage(transport.RoleUser, "tail question"),
-		compactionMessage(transport.RoleAssistant, "tail answer"),
+		compactionMessage(protocol.RoleUser, "old question"),
+		compactionMessage(protocol.RoleAssistant, "old answer"),
+		compactionMessage(protocol.RoleUser, "tail question"),
+		compactionMessage(protocol.RoleAssistant, "tail answer"),
 	)
 	if _, err := store.Compact(context.Background(), 4, &fixedSummarizer{text: "## Goal\nkeep tests green"}); err != nil {
 		t.Fatalf("Compact() error = %v", err)
@@ -78,9 +78,9 @@ func TestShouldLoadOnlyCompactedWindowAfterReopen(t *testing.T) {
 
 func TestShouldRemoveSupersededEntryBytesFromMainLog(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, "SUPERSEDED_SECRET_MARKER"),
-		compactionMessage(transport.RoleAssistant, "old answer"),
-		compactionMessage(transport.RoleUser, "kept question"),
+		compactionMessage(protocol.RoleUser, "SUPERSEDED_SECRET_MARKER"),
+		compactionMessage(protocol.RoleAssistant, "old answer"),
+		compactionMessage(protocol.RoleUser, "kept question"),
 	)
 	if _, err := store.Compact(context.Background(), 1, &fixedSummarizer{text: "summary"}); err != nil {
 		t.Fatalf("Compact() error = %v", err)
@@ -241,10 +241,10 @@ func TestShouldReturnErrReadOnlyWhenPruningReadOnlyStorage(t *testing.T) {
 // A rewrite failure propagates out of Compact instead of being swallowed.
 func TestShouldReportPruneFailureFromCompact(t *testing.T) {
 	store := compactTestStore(t)
-	for _, msg := range []transport.Message{
-		compactionMessage(transport.RoleUser, longText(400)),
-		compactionMessage(transport.RoleAssistant, longText(400)),
-		compactionMessage(transport.RoleUser, "tail"),
+	for _, msg := range []protocol.Message{
+		compactionMessage(protocol.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleAssistant, longText(400)),
+		compactionMessage(protocol.RoleUser, "tail"),
 	} {
 		if _, err := store.AppendMessage(&msg, MessageMeta{}); err != nil {
 			t.Fatalf("AppendMessage() error = %v", err)
@@ -268,8 +268,8 @@ func TestShouldKeepOriginalMainLogWhenPruneRewriteFails(t *testing.T) {
 	}
 	root := ConversationRecord{ID: RootConversationID}
 	commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
-	old := EntryRecord{ID: 2, ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("old")}}
-	kept := EntryRecord{ID: 3, ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("kept")}}
+	old := EntryRecord{ID: 2, ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{userMessage("old")}}
+	kept := EntryRecord{ID: 3, ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{userMessage("kept")}}
 	marker := EntryRecord{ID: 4, ConversationID: RootConversationID, Kind: compactionKind, Head: &kept.ID}
 	commitWrites(t, storage,
 		StorageWrite{Type: WriteEntry, Entry: &old},
@@ -325,9 +325,9 @@ func TestShouldReplaySurvivingCommitsInOrderAfterPrune(t *testing.T) {
 	t.Cleanup(func() { _ = storage.Close(context.Background()) })
 	root := ConversationRecord{ID: RootConversationID}
 	commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
-	old := EntryRecord{ID: 2, ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("old")}}
+	old := EntryRecord{ID: 2, ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{userMessage("old")}}
 	commitWrites(t, storage, StorageWrite{Type: WriteEntry, Entry: &old})
-	kept := EntryRecord{ID: 3, ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("kept")}}
+	kept := EntryRecord{ID: 3, ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{userMessage("kept")}}
 	commitWrites(t, storage, StorageWrite{Type: WriteEntry, Entry: &kept})
 	marker := EntryRecord{ID: 4, ConversationID: RootConversationID, Kind: compactionKind, Head: &kept.ID}
 	commitWrites(t, storage, StorageWrite{Type: WriteEntry, Entry: &marker})
@@ -342,7 +342,7 @@ func TestShouldReplaySurvivingCommitsInOrderAfterPrune(t *testing.T) {
 	if len(seqs) != 3 || seqs[0] != 1 || seqs[1] != 3 || seqs[2] != 4 {
 		t.Fatalf("surviving commit seqs = %v, want [1 3 4]", seqs)
 	}
-	next := EntryRecord{ID: 5, ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("next")}}
+	next := EntryRecord{ID: 5, ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{userMessage("next")}}
 	commitWrites(t, storage, StorageWrite{Type: WriteEntry, Entry: &next})
 	if entry, err := storage.Entry(context.Background(), next.ID); err != nil || entry == nil || entry.Entry.ID != 5 {
 		t.Fatalf("Entry(next) = %+v, %v; want ID 5", entry, err)
@@ -385,13 +385,13 @@ func TestShouldKeepDocumentSidecarAcrossPrune(t *testing.T) {
 	}
 }
 
-func mintEntry(t *testing.T, storage Storage, message transport.Message) EntryRecord {
+func mintEntry(t *testing.T, storage Storage, message protocol.Message) EntryRecord {
 	t.Helper()
 	id, err := storage.MintID(context.Background())
 	if err != nil {
 		t.Fatalf("MintID() error = %v", err)
 	}
-	return EntryRecord{ID: EntryID(id), ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{message}}
+	return EntryRecord{ID: EntryID(id), ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{message}}
 }
 
 func mintCompaction(t *testing.T, storage Storage, head EntryID) EntryRecord {

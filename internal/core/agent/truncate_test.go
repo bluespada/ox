@@ -6,20 +6,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/runtime"
-	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 func TestShouldTruncateToolMessageWhenSendingToProvider(t *testing.T) {
 	long := strings.Repeat("x", 100)
-	call := transport.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "codemode"}, results: []string{long}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}, results: []string{long}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []Tool{tool}, MaxOutputChars: 10})
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	a := New("", Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
 
 	steps, err := a.Run(context.Background(), script.stream, base, nil)
 	if err != nil {
@@ -29,7 +29,7 @@ func TestShouldTruncateToolMessageWhenSendingToProvider(t *testing.T) {
 		t.Fatalf("provider requests = %d, want 2", len(script.requests))
 	}
 	sent := script.requests[1].Messages[2]
-	if sent.Role != transport.RoleTool {
+	if sent.Role != protocol.RoleTool {
 		t.Fatalf("sent message role = %q, want tool", sent.Role)
 	}
 	if strings.Count(sent.Text, "x") != 10 || !strings.Contains(sent.Text, "Output truncated") {
@@ -45,14 +45,14 @@ func TestShouldTruncateToolMessageWhenSendingToProvider(t *testing.T) {
 
 func TestShouldKeepTranscriptFullWhenToolResultTruncated(t *testing.T) {
 	long := strings.Repeat("x", 100)
-	call := transport.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "codemode"}, results: []string{long}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}, results: []string{long}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []Tool{tool}, MaxOutputChars: 10})
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	a := New("", Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
 
 	steps, err := a.Run(context.Background(), script.stream, base, nil)
 	if err != nil {
@@ -65,21 +65,21 @@ func TestShouldKeepTranscriptFullWhenToolResultTruncated(t *testing.T) {
 
 func TestShouldTruncateEveryToolMessageWhenSendingToProvider(t *testing.T) {
 	long := strings.Repeat("x", 100)
-	first := transport.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
-	second := transport.ToolCall{ID: "c2", Name: "codemode", Arguments: json.RawMessage(`{"code":"2","status":"s"}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "codemode"}, results: []string{long, long}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{first, second}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	first := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
+	second := protocol.ToolCall{ID: "c2", Name: "codemode", Arguments: json.RawMessage(`{"code":"2","status":"s"}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}, results: []string{long, long}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{first, second}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []Tool{tool}, MaxOutputChars: 10})
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	a := New("", Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	for i, msg := range script.requests[1].Messages {
-		if msg.Role != transport.RoleTool {
+		if msg.Role != protocol.RoleTool {
 			continue
 		}
 		if strings.Count(msg.Text, "x") != 10 {
@@ -90,14 +90,14 @@ func TestShouldTruncateEveryToolMessageWhenSendingToProvider(t *testing.T) {
 
 func TestShouldLeaveToolOutputUnchangedWhenMaxOutputCharsNegative(t *testing.T) {
 	long := strings.Repeat("x", 100)
-	call := transport.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "codemode"}, results: []string{long}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}, results: []string{long}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []Tool{tool}, MaxOutputChars: -1})
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	a := New("", Options{Tools: []ModelTool{tool}, MaxOutputChars: -1})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)

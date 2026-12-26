@@ -1,4 +1,4 @@
-package runtime
+package protocol
 
 // Value describes one JavaScript value that can cross the QuickJS boundary.
 // It is a plain data tree so it serializes to JSON and can be shared by the

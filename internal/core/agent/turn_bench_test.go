@@ -5,9 +5,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/events/payload"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func benchTurn(stream StreamFunc) Turn {
@@ -15,15 +13,15 @@ func benchTurn(stream StreamFunc) Turn {
 		AgentID: "bench",
 		Request: turnRequest(),
 		Stream:  stream,
-		Emit:    func(payload.TurnEvent) {},
+		Emit:    func(protocol.TurnEvent) {},
 	}
 }
 
 func statelessStream() StreamFunc {
-	return func(context.Context, *transport.Request) (transport.Stream, error) {
-		return &fakeStream{events: []transport.Event{
-			{Type: events.EventTextDelta, Delta: "hello"},
-			doneMessage(&transport.AssistantMessage{Text: "hello", StopReason: transport.StopReasonStop}),
+	return func(context.Context, *protocol.Request) (protocol.Stream, error) {
+		return &fakeStream{events: []protocol.Event{
+			{Type: protocol.EventTextDelta, Delta: "hello"},
+			doneMessage(&protocol.AssistantMessage{Text: "hello", StopReason: protocol.StopReasonStop}),
 		}}, nil
 	}
 }

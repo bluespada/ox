@@ -5,8 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/events/payload"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // ToolCall is one tool invocation observed by middleware hooks.
@@ -148,11 +147,11 @@ func (m *ToolMiddleware) runAfter(ctx context.Context, call *ToolCall) {
 // ToolEventHooks returns hooks that emit tool lifecycle events through
 // emitter.
 func ToolEventHooks(emitter EventEmitter) ToolHooks {
-	emit := func(name string, call *ToolCall) {
+	emit := func(name protocol.Topic, call *ToolCall) {
 		if emitter == nil {
 			return
 		}
-		event := payload.ToolCallPayload{
+		event := protocol.ToolPayload{
 			Name:       call.Name,
 			Arguments:  call.Arguments,
 			DurationMs: call.Duration.Milliseconds(),
@@ -167,13 +166,13 @@ func ToolEventHooks(emitter EventEmitter) ToolHooks {
 	}
 	return ToolHooks{
 		Before: func(_ context.Context, call *ToolCall) (context.Context, error) {
-			emit(events.EventToolBefore, call)
+			emit(protocol.TopicToolBefore, call)
 			return nil, nil
 		},
-		Start:    func(_ context.Context, call *ToolCall) { emit(events.EventToolStart, call) },
-		End:      func(_ context.Context, call *ToolCall) { emit(events.EventToolEnd, call) },
-		Error:    func(_ context.Context, call *ToolCall) { emit(events.EventToolError, call) },
-		Canceled: func(_ context.Context, call *ToolCall) { emit(events.EventToolCanceled, call) },
-		After:    func(_ context.Context, call *ToolCall) { emit(events.EventToolAfter, call) },
+		Start:    func(_ context.Context, call *ToolCall) { emit(protocol.TopicToolStart, call) },
+		End:      func(_ context.Context, call *ToolCall) { emit(protocol.TopicToolEnd, call) },
+		Error:    func(_ context.Context, call *ToolCall) { emit(protocol.TopicToolError, call) },
+		Canceled: func(_ context.Context, call *ToolCall) { emit(protocol.TopicToolCanceled, call) },
+		After:    func(_ context.Context, call *ToolCall) { emit(protocol.TopicToolAfter, call) },
 	}
 }

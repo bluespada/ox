@@ -9,8 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	eventkeys "github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldEncodeResponsesRequestWhenConversationHasToolCall(t *testing.T) {
@@ -37,25 +36,25 @@ func TestShouldEncodeResponsesRequestWhenConversationHasToolCall(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := New(transport.ClientConfig{
+	client := New(protocol.ClientConfig{
 		BaseURL:    server.URL.withPath("/api").String(),
 		APIKey:     "sk-test",
 		Headers:    map[string]string{"X-Custom": "custom-value"},
 		HTTPClient: server.HTTPClient,
 	})
-	req := &transport.Request{
-		Model:  transport.Model{ID: "gpt-5", Reasoning: true, MaxOutput: 1000},
+	req := &protocol.Request{
+		Model:  protocol.Model{ID: "gpt-5", Reasoning: true, MaxOutput: 1000},
 		System: "system prompt",
-		Messages: []transport.Message{
-			{Role: transport.RoleUser, Text: "hi"},
+		Messages: []protocol.Message{
+			{Role: protocol.RoleUser, Text: "hi"},
 			{
-				Role:      transport.RoleAssistant,
+				Role:      protocol.RoleAssistant,
 				Text:      "calling",
-				ToolCalls: []transport.ToolCall{{ID: "call_1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1"}`)}},
+				ToolCalls: []protocol.ToolCall{{ID: "call_1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1"}`)}},
 			},
-			{Role: transport.RoleTool, ToolCallID: "call_1", ToolName: "codemode", Text: "ok"},
+			{Role: protocol.RoleTool, ToolCallID: "call_1", ToolName: "codemode", Text: "ok"},
 		},
-		Tools: []transport.Tool{{
+		Tools: []protocol.ToolDefinition{{
 			Name:        "codemode",
 			Description: "run js",
 			Parameters:  json.RawMessage(`{"type":"object","properties":{"code":{"type":"string"}}}`),
@@ -113,9 +112,9 @@ data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","st
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
@@ -124,14 +123,14 @@ data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","st
 	if len(events) != 3 {
 		t.Fatalf("events = %d, want 3: %+v", len(events), events)
 	}
-	if events[0].Type != eventkeys.EventTextDelta || events[0].Delta != "Hello" {
+	if events[0].Type != protocol.EventTextDelta || events[0].Delta != "Hello" {
 		t.Errorf("event 0 = %+v, want text delta Hello", events[0])
 	}
-	if events[1].Type != eventkeys.EventTextDelta || events[1].Delta != " world" {
+	if events[1].Type != protocol.EventTextDelta || events[1].Delta != " world" {
 		t.Errorf("event 1 = %+v, want text delta ' world'", events[1])
 	}
 	done := events[2]
-	if done.Type != eventkeys.EventDone || done.Message == nil {
+	if done.Type != protocol.EventDone || done.Message == nil {
 		t.Fatalf("event 2 = %+v, want done with message", done)
 	}
 	if done.Message.ID != "resp_1" || done.Message.Model != "gpt-5" {
@@ -140,10 +139,10 @@ data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5","st
 	if done.Message.Text != "Hello world" {
 		t.Errorf("Text = %q, want Hello world", done.Message.Text)
 	}
-	if done.Message.StopReason != transport.StopReasonStop {
+	if done.Message.StopReason != protocol.StopReasonStop {
 		t.Errorf("StopReason = %q, want stop", done.Message.StopReason)
 	}
-	wantUsage := transport.Usage{Input: 10, Output: 3, CacheRead: 2, TotalTokens: 15}
+	wantUsage := protocol.Usage{Input: 10, Output: 3, CacheRead: 2, TotalTokens: 15}
 	if !reflect.DeepEqual(done.Message.Usage, wantUsage) {
 		t.Errorf("Usage = %+v, want %+v", done.Message.Usage, wantUsage)
 	}
@@ -177,9 +176,9 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5", Reasoning: true},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5", Reasoning: true},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 		Effort:   "high",
 	})
 	if err != nil {
@@ -189,16 +188,16 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
 	if len(events) != 4 {
 		t.Fatalf("events = %d, want 4: %+v", len(events), events)
 	}
-	if events[0].Type != eventkeys.EventReasoningDelta || events[0].Delta != "Reason" {
+	if events[0].Type != protocol.EventReasoningDelta || events[0].Delta != "Reason" {
 		t.Errorf("event 0 = %+v, want reasoning delta Reason", events[0])
 	}
-	if events[1].Type != eventkeys.EventReasoningDelta || events[1].Delta != "ing" {
+	if events[1].Type != protocol.EventReasoningDelta || events[1].Delta != "ing" {
 		t.Errorf("event 1 = %+v, want reasoning delta ing", events[1])
 	}
-	if events[2].Type != eventkeys.EventTextDelta || events[2].Delta != "Answer" {
+	if events[2].Type != protocol.EventTextDelta || events[2].Delta != "Answer" {
 		t.Errorf("event 2 = %+v, want text delta Answer", events[2])
 	}
-	if events[3].Type != eventkeys.EventDone || events[3].Message == nil {
+	if events[3].Type != protocol.EventDone || events[3].Message == nil {
 		t.Fatalf("event 3 = %+v, want done with message", events[3])
 	}
 	if events[3].Message.Reasoning != "Reasoning" {
@@ -231,9 +230,9 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
@@ -243,7 +242,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
 		t.Fatalf("events = %d, want 2: %+v", len(events), events)
 	}
 	call := events[0]
-	if call.Type != eventkeys.EventToolCall || call.ToolCall == nil {
+	if call.Type != protocol.EventToolCall || call.ToolCall == nil {
 		t.Fatalf("event 0 = %+v, want tool call", call)
 	}
 	if call.ToolCall.ID != "call_1" || call.ToolCall.Name != "codemode" {
@@ -256,10 +255,10 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
 		t.Errorf("ArgumentsError = %q, want empty", call.ToolCall.ArgumentsError)
 	}
 	done := events[1]
-	if done.Type != eventkeys.EventDone || done.Message == nil {
+	if done.Type != protocol.EventDone || done.Message == nil {
 		t.Fatalf("event 1 = %+v, want done with message", done)
 	}
-	if done.Message.StopReason != transport.StopReasonToolUse {
+	if done.Message.StopReason != protocol.StopReasonToolUse {
 		t.Errorf("StopReason = %q, want toolUse", done.Message.StopReason)
 	}
 	if len(done.Message.ToolCalls) != 1 {
@@ -283,24 +282,24 @@ data: {"type":"response.completed","response":{"id":"resp_2","status":"completed
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 2 || events[0].Type != eventkeys.EventToolCall || events[0].ToolCall == nil {
+	if len(events) != 2 || events[0].Type != protocol.EventToolCall || events[0].ToolCall == nil {
 		t.Fatalf("events = %+v, want tool call then done", events)
 	}
 	if string(events[0].ToolCall.Arguments) != `{"code":"2"}` {
 		t.Errorf("Arguments = %s, want {\"code\":\"2\"}", events[0].ToolCall.Arguments)
 	}
-	if events[1].Type != eventkeys.EventDone || events[1].Message == nil {
+	if events[1].Type != protocol.EventDone || events[1].Message == nil {
 		t.Fatalf("event 1 = %+v, want done", events[1])
 	}
-	if events[1].Message.StopReason != transport.StopReasonToolUse {
+	if events[1].Message.StopReason != protocol.StopReasonToolUse {
 		t.Errorf("StopReason = %q, want toolUse", events[1].Message.StopReason)
 	}
 }
@@ -312,9 +311,9 @@ data: {"type":"response.incomplete","response":{"id":"resp_1","status":"incomple
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
@@ -323,10 +322,10 @@ data: {"type":"response.incomplete","response":{"id":"resp_1","status":"incomple
 	if len(events) != 1 {
 		t.Fatalf("events = %d, want 1: %+v", len(events), events)
 	}
-	if events[0].Type != eventkeys.EventDone || events[0].Message == nil {
+	if events[0].Type != protocol.EventDone || events[0].Message == nil {
 		t.Fatalf("event 0 = %+v, want done with message", events[0])
 	}
-	if events[0].Message.StopReason != transport.StopReasonLength {
+	if events[0].Message.StopReason != protocol.StopReasonLength {
 		t.Errorf("StopReason = %q, want length", events[0].Message.StopReason)
 	}
 }
@@ -338,9 +337,9 @@ data: {"type":"response.incomplete","response":{"id":"resp_1","status":"incomple
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
@@ -349,13 +348,13 @@ data: {"type":"response.incomplete","response":{"id":"resp_1","status":"incomple
 	if len(events) != 1 {
 		t.Fatalf("events = %d, want 1: %+v", len(events), events)
 	}
-	if events[0].Type != eventkeys.EventError {
+	if events[0].Type != protocol.EventError {
 		t.Fatalf("event type = %q, want error", events[0].Type)
 	}
 	if events[0].Error != "response incomplete: content_filter" {
 		t.Errorf("Error = %q, want response incomplete: content_filter", events[0].Error)
 	}
-	if events[0].Message == nil || events[0].Message.StopReason != transport.StopReasonError {
+	if events[0].Message == nil || events[0].Message.StopReason != protocol.StopReasonError {
 		t.Errorf("Message = %+v, want stop reason error", events[0].Message)
 	}
 }
@@ -367,15 +366,15 @@ data: {"type":"error","code":"server_error","message":"boom"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 1 || events[0].Type != eventkeys.EventError {
+	if len(events) != 1 || events[0].Type != protocol.EventError {
 		t.Fatalf("events = %+v, want one error event", events)
 	}
 	if events[0].Error != "server_error: boom" {
@@ -390,15 +389,15 @@ data: {"type":"response.failed","response":{"id":"resp_1","status":"failed","err
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 1 || events[0].Type != eventkeys.EventError {
+	if len(events) != 1 || events[0].Type != protocol.EventError {
 		t.Fatalf("events = %+v, want one error event", events)
 	}
 	if events[0].Error != "overloaded: try later" {
@@ -413,11 +412,11 @@ func TestShouldReturnAPIErrorWhenResponsesServerRejectsRequest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	_, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
-	var apiErr *transport.APIError
+	var apiErr *protocol.APIError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("error = %v, want *transport.APIError", err)
 	}
@@ -436,42 +435,42 @@ data: {"type":"response.output_text.delta","output_index":0,"delta":"partial"}
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
 	}
 	defer func() { _ = stream.Close() }()
 	ev, err := stream.Next()
-	if err != nil || ev.Type != eventkeys.EventTextDelta {
+	if err != nil || ev.Type != protocol.EventTextDelta {
 		t.Fatalf("first Next = %+v, %v, want text delta", ev, err)
 	}
 	_, err = stream.Next()
-	if !errors.Is(err, transport.ErrStreamIncomplete) {
+	if !errors.Is(err, protocol.ErrStreamIncomplete) {
 		t.Errorf("second Next error = %v, want ErrStreamIncomplete", err)
 	}
 }
 
 func TestShouldReturnMissingAPIKeyWhenResponsesClientHasNoAuth(t *testing.T) {
-	client := New(transport.ClientConfig{BaseURL: "http://example.invalid"})
-	_, err := client.StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	client := New(protocol.ClientConfig{BaseURL: "http://example.invalid"})
+	_, err := client.StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
-	if !errors.Is(err, transport.ErrMissingAPIKey) {
+	if !errors.Is(err, protocol.ErrMissingAPIKey) {
 		t.Errorf("error = %v, want ErrMissingAPIKey", err)
 	}
 }
 
 func TestShouldReturnMissingBaseURLWhenResponsesBaseURLIsEmpty(t *testing.T) {
-	client := New(transport.ClientConfig{APIKey: "sk-test"})
-	_, err := client.StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	client := New(protocol.ClientConfig{APIKey: "sk-test"})
+	_, err := client.StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
-	if !errors.Is(err, transport.ErrMissingBaseURL) {
+	if !errors.Is(err, protocol.ErrMissingBaseURL) {
 		t.Errorf("error = %v, want ErrMissingBaseURL", err)
 	}
 }
@@ -486,9 +485,9 @@ data: {"type":"response.completed","response":{"id":"resp_6","model":"gpt-5","st
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
@@ -496,7 +495,7 @@ data: {"type":"response.completed","response":{"id":"resp_6","model":"gpt-5","st
 	events := collectEvents(t, stream)
 	done := events[len(events)-1]
 	reasoning := 4
-	wantUsage := transport.Usage{Input: 12, Output: 9, CacheRead: 5, CacheWrite: 3, Reasoning: &reasoning, TotalTokens: 29}
+	wantUsage := protocol.Usage{Input: 12, Output: 9, CacheRead: 5, CacheWrite: 3, Reasoning: &reasoning, TotalTokens: 29}
 	if done.Message == nil || !reflect.DeepEqual(done.Message.Usage, wantUsage) {
 		t.Errorf("Usage = %+v, want %+v", done.Message.Usage, wantUsage)
 	}
@@ -509,14 +508,14 @@ func TestShouldAllowHeaderAuthWhenResponsesAPIKeyIsEmpty(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := New(transport.ClientConfig{
+	client := New(protocol.ClientConfig{
 		BaseURL:    server.URL.String(),
 		Headers:    map[string]string{"Authorization": "Bearer header-token"},
 		HTTPClient: server.HTTPClient,
 	})
-	stream, err := client.StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "gpt-5"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := client.StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "gpt-5"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)

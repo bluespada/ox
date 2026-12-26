@@ -7,17 +7,16 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldStopAfterResponseWhenToolUseHasNoToolCalls(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonToolUse}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonToolUse}),
 	}}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{Tools: []Tool{&fakeTool{definition: transport.Tool{Name: "codemode"}}}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", Options{Tools: []ModelTool{&fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}}}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -30,17 +29,17 @@ func TestShouldStopAfterResponseWhenToolUseHasNoToolCalls(t *testing.T) {
 }
 
 func TestShouldRunConsecutiveToolRoundsWhenModelCallsToolsTwice(t *testing.T) {
-	first := transport.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"one"}`)}
-	second := transport.ToolCall{ID: "c2", Name: "codemode", Arguments: json.RawMessage(`{"code":"2","status":"two"}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "codemode"}, results: []string{"ok", "ok"}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{first}})},
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{second}})},
-		{doneMessage(&transport.AssistantMessage{Text: "final", StopReason: transport.StopReasonStop})},
+	first := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"one"}`)}
+	second := protocol.ToolCall{ID: "c2", Name: "codemode", Arguments: json.RawMessage(`{"code":"2","status":"two"}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}, results: []string{"ok", "ok"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{first}})},
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{second}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "final", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -53,12 +52,12 @@ func TestShouldRunConsecutiveToolRoundsWhenModelCallsToolsTwice(t *testing.T) {
 	if !reflect.DeepEqual(tool.arguments, []string{`{"code":"1","status":"one"}`, `{"code":"2","status":"two"}`}) {
 		t.Errorf("tool arguments = %#v, want [{\"code\":\"1\",\"status\":\"one\"} {\"code\":\"2\",\"status\":\"two\"}]", tool.arguments)
 	}
-	want := []transport.Message{
-		{Role: transport.RoleUser, Text: "hi"},
-		{Role: transport.RoleAssistant, ToolCalls: []transport.ToolCall{first}},
-		{Role: transport.RoleTool, ToolCallID: "c1", ToolName: "codemode", Text: "ok"},
-		{Role: transport.RoleAssistant, ToolCalls: []transport.ToolCall{second}},
-		{Role: transport.RoleTool, ToolCallID: "c2", ToolName: "codemode", Text: "ok"},
+	want := []protocol.Message{
+		{Role: protocol.RoleUser, Text: "hi"},
+		{Role: protocol.RoleAssistant, ToolCalls: []protocol.ToolCall{first}},
+		{Role: protocol.RoleTool, ToolCallID: "c1", ToolName: "codemode", Text: "ok"},
+		{Role: protocol.RoleAssistant, ToolCalls: []protocol.ToolCall{second}},
+		{Role: protocol.RoleTool, ToolCallID: "c2", ToolName: "codemode", Text: "ok"},
 	}
 	got := script.requests[2].Messages
 	if len(got) != len(want) {
@@ -72,17 +71,17 @@ func TestShouldRunConsecutiveToolRoundsWhenModelCallsToolsTwice(t *testing.T) {
 }
 
 func TestShouldReturnCallbackErrorBeforeRunningToolWhenStartEventFails(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{}`)}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage(`{}`)}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	stopErr := errors.New("stop")
 
-	steps, err := New("", Options{Tools: []Tool{tool}}).Run(context.Background(), script.stream, base, func(ev transport.Event) error {
-		if ev.Type == events.EventToolCallStart {
+	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
+		if ev.Type == protocol.EventToolCallStart {
 			return stopErr
 		}
 		return nil

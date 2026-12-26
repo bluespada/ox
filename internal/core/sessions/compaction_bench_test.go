@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func benchmarkTranscript(b *testing.B, count int) *Store {
@@ -17,11 +17,11 @@ func benchmarkTranscript(b *testing.B, count int) *Store {
 	b.Cleanup(func() { _ = store.Close() })
 	text := strings.Repeat("a", 4000)
 	for i := range count {
-		role := transport.RoleUser
+		role := protocol.RoleUser
 		if i%2 == 1 {
-			role = transport.RoleAssistant
+			role = protocol.RoleAssistant
 		}
-		message := transport.Message{Role: role, Text: text}
+		message := protocol.Message{Role: role, Text: text}
 		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
 			b.Fatal(err)
 		}

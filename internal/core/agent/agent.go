@@ -8,33 +8,32 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/runtime"
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 // ErrCanceled reports a turn stopped by Agent.Cancel.
 var ErrCanceled = errors.New("agent: canceled")
 
 // StreamFunc opens a provider stream for one request.
-type StreamFunc func(ctx context.Context, req *transport.Request) (transport.Stream, error)
+type StreamFunc func(ctx context.Context, req *protocol.Request) (protocol.Stream, error)
 
 // EventFunc observes provider events as they stream.
-type EventFunc func(ev transport.Event) error
+type EventFunc func(ev protocol.Event) error
 
 // Step is one completed message with its assistant metadata.
 type Step struct {
-	Message    transport.Message
+	Message    protocol.Message
 	Model      string
-	StopReason transport.StopReason
+	StopReason protocol.StopReason
 	Error      string
-	Usage      *transport.Usage
+	Usage      *protocol.Usage
 }
 
 // Agent runs provider streams and tool calls for one conversation.
 type Agent struct {
 	id             ID
-	tools          []Tool
+	tools          []ModelTool
 	onStep         func(Step) error
 	maxOutputChars int
 	steering       *Queue
@@ -64,7 +63,7 @@ func New(id ID, opts Options) *Agent {
 	}
 	return &Agent{
 		id:             id,
-		tools:          append([]Tool(nil), opts.Tools...),
+		tools:          append([]ModelTool(nil), opts.Tools...),
 		onStep:         opts.OnStep,
 		maxOutputChars: maxOutputChars,
 		steering:       opts.Steering,
@@ -99,10 +98,10 @@ func (a *Agent) Cancel() {
 //
 // Run returns the completed steps after the user input, and no steps when the
 // turn fails so the session stays unchanged.
-func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Request, onEvent EventFunc) ([]Step, error) {
+func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *protocol.Request, onEvent EventFunc) ([]Step, error) {
 	request := *base
 	request.Tools = a.toolDefinitions()
-	messages := append([]transport.Message(nil), base.Messages...)
+	messages := append([]protocol.Message(nil), base.Messages...)
 	var steps []Step
 	pending := a.drainSteering()
 
@@ -136,8 +135,8 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 		if model == "" {
 			model = request.Model.ID
 		}
-		assistant := transport.Message{
-			Role:               transport.RoleAssistant,
+		assistant := protocol.Message{
+			Role:               protocol.RoleAssistant,
 			Text:               response.Text,
 			Reasoning:          response.Reasoning,
 			ReasoningSignature: response.ReasoningSignature,
@@ -162,14 +161,14 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 		for i := range response.ToolCalls {
 			call := response.ToolCalls[i]
 			if onEvent != nil {
-				if err := onEvent(transport.Event{Type: events.EventToolCallStart, ToolCall: &call}); err != nil {
+				if err := onEvent(protocol.Event{Type: protocol.EventToolCallStart, ToolCall: &call}); err != nil {
 					return nil, err
 				}
 			}
 			started := time.Now()
 			message, err := a.callTool(turnCtx, call)
-			end := transport.Event{
-				Type:       events.EventToolCallEnd,
+			end := protocol.Event{
+				Type:       protocol.EventToolCallEnd,
 				ToolCall:   &call,
 				Result:     message.Text,
 				DurationMs: time.Since(started).Milliseconds(),
@@ -179,7 +178,7 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 				end.Error = message.Text
 			}
 			if err != nil && canceled(turnCtx, err) {
-				end.Type = events.EventToolCallCanceled
+				end.Type = protocol.EventToolCallCanceled
 			}
 			if onEvent != nil {
 				if err := onEvent(end); err != nil {
@@ -220,7 +219,7 @@ func (a *Agent) turnError(ctx context.Context, err error) error {
 }
 
 // drainSteering removes the steering due now and returns them as user messages.
-func (a *Agent) drainSteering() []transport.Message {
+func (a *Agent) drainSteering() []protocol.Message {
 	if a.steering == nil {
 		return nil
 	}
@@ -228,20 +227,20 @@ func (a *Agent) drainSteering() []transport.Message {
 }
 
 // drainFollowUp removes the follow-up due now and returns them as user messages.
-func (a *Agent) drainFollowUp() []transport.Message {
+func (a *Agent) drainFollowUp() []protocol.Message {
 	if a.followUp == nil {
 		return nil
 	}
 	return a.delivered("followup", a.followUp.Drain())
 }
 
-func (a *Agent) delivered(mode string, texts []string) []transport.Message {
+func (a *Agent) delivered(mode string, texts []string) []protocol.Message {
 	if len(texts) == 0 {
 		return nil
 	}
-	out := make([]transport.Message, 0, len(texts))
+	out := make([]protocol.Message, 0, len(texts))
 	for _, text := range texts {
-		out = append(out, transport.Message{Role: transport.RoleUser, Text: text})
+		out = append(out, protocol.Message{Role: protocol.RoleUser, Text: text})
 		if a.onDelivered != nil {
 			a.onDelivered(mode, text)
 		}
@@ -249,21 +248,21 @@ func (a *Agent) delivered(mode string, texts []string) []transport.Message {
 	return out
 }
 
-func (a *Agent) toolDefinitions() []transport.Tool {
+func (a *Agent) toolDefinitions() []protocol.ToolDefinition {
 	if len(a.tools) == 0 {
 		return nil
 	}
-	defs := make([]transport.Tool, 0, len(a.tools))
+	defs := make([]protocol.ToolDefinition, 0, len(a.tools))
 	for _, tool := range a.tools {
 		defs = append(defs, tool.Definition())
 	}
 	return defs
 }
 
-func (a *Agent) callTool(ctx context.Context, call transport.ToolCall) (transport.Message, error) {
+func (a *Agent) callTool(ctx context.Context, call protocol.ToolCall) (protocol.Message, error) {
 	result, err := a.dispatch(ctx, call)
-	message := transport.Message{
-		Role:       transport.RoleTool,
+	message := protocol.Message{
+		Role:       protocol.RoleTool,
 		ToolCallID: call.ID,
 		ToolName:   call.Name,
 		Text:       result,
@@ -280,7 +279,7 @@ func canceled(ctx context.Context, err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil
 }
 
-func (a *Agent) dispatch(ctx context.Context, call transport.ToolCall) (string, error) {
+func (a *Agent) dispatch(ctx context.Context, call protocol.ToolCall) (string, error) {
 	for _, tool := range a.tools {
 		if tool.Definition().Name == call.Name {
 			return tool.Call(ctx, call.Arguments)
@@ -290,13 +289,13 @@ func (a *Agent) dispatch(ctx context.Context, call transport.ToolCall) (string, 
 }
 
 // complete streams one provider request and returns the final assistant message.
-func complete(ctx context.Context, stream StreamFunc, request *transport.Request, onEvent EventFunc) (*transport.AssistantMessage, error) {
+func complete(ctx context.Context, stream StreamFunc, request *protocol.Request, onEvent EventFunc) (*protocol.AssistantMessage, error) {
 	s, err := stream(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = s.Close() }()
-	var response *transport.AssistantMessage
+	var response *protocol.AssistantMessage
 	for {
 		ev, nextErr := s.Next()
 		if errors.Is(nextErr, io.EOF) {
@@ -311,11 +310,11 @@ func complete(ctx context.Context, stream StreamFunc, request *transport.Request
 			}
 		}
 		switch ev.Type {
-		case events.EventDone:
+		case protocol.EventDone:
 			if ev.Message != nil {
 				response = ev.Message
 			}
-		case events.EventError:
+		case protocol.EventError:
 			if ev.Error != "" {
 				return nil, errors.New(ev.Error)
 			}
@@ -325,13 +324,13 @@ func complete(ctx context.Context, stream StreamFunc, request *transport.Request
 		}
 	}
 	if response == nil {
-		return nil, transport.ErrStreamIncomplete
+		return nil, protocol.ErrStreamIncomplete
 	}
-	if response.StopReason == transport.StopReasonError {
+	if response.StopReason == protocol.StopReasonError {
 		if response.Error != "" {
 			return nil, errors.New(response.Error)
 		}
-		return nil, transport.ErrStreamIncomplete
+		return nil, protocol.ErrStreamIncomplete
 	}
 	return response, nil
 }

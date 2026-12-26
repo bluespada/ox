@@ -20,8 +20,7 @@ import (
 	"sync"
 	"time"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 )
 
@@ -108,82 +107,82 @@ type Manager struct {
 
 // New returns the shell, shell_output, and shell_kill tools for cwd using
 // shellPath.
-func New(cwd, shellPath string) []tools.Tool {
+func New(cwd, shellPath string) []tools.Function {
 	manager := &Manager{
 		cwd:       cwd,
 		shellPath: shellPath,
 		runs:      map[string]*run{},
 	}
-	return []tools.Tool{
-		&shellTool{manager: manager},
-		&outputTool{manager: manager},
-		&killTool{manager: manager},
+	return []tools.Function{
+		&shellFunction{manager: manager},
+		&outputFunction{manager: manager},
+		&killFunction{manager: manager},
 	}
 }
 
-type shellTool struct {
+type shellFunction struct {
 	manager *Manager
 }
 
-type outputTool struct {
+type outputFunction struct {
 	manager *Manager
 }
 
-type killTool struct {
+type killFunction struct {
 	manager *Manager
 }
 
 // Definition returns the shell tool schema.
-func (t *shellTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *shellFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        Name,
 		Description: "Execute a shell command in the working directory and return an object with stdout, stderr, exitCode, and running. Set background to start it without waiting; then check it with shell_output and stop it with shell_kill.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("command", "Shell command to execute.", schemaruntime.String()),
-			schemaruntime.Optional("timeout", "Timeout in seconds. Omit for no timeout.", schemaruntime.Integer()),
-			schemaruntime.Optional("background", "Start the command in the background and return an id for shell_output.", schemaruntime.Boolean()),
+		Parameters: []protocol.Property{
+			protocol.Required("command", "Shell command to execute.", protocol.String()),
+			protocol.Optional("timeout", "Timeout in seconds. Omit for no timeout.", protocol.Integer()),
+			protocol.Optional("background", "Start the command in the background and return an id for shell_output.", protocol.Boolean()),
 		},
 		Returns: resultValue(),
 	}
 }
 
 // Definition returns the shell_output tool schema.
-func (t *outputTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *outputFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        OutputName,
 		Description: "Check a background shell command started by shell without blocking. Returns the output accumulated so far and whether it is still running.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("id", "Id returned by shell when the command was started in the background.", schemaruntime.String()),
+		Parameters: []protocol.Property{
+			protocol.Required("id", "Id returned by shell when the command was started in the background.", protocol.String()),
 		},
 		Returns: resultValue(),
 	}
 }
 
 // Definition returns the shell_kill tool schema.
-func (t *killTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *killFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        KillName,
 		Description: "Stop a background shell command started by shell and return its final output and exit code.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("id", "Id returned by shell when the command was started in the background.", schemaruntime.String()),
+		Parameters: []protocol.Property{
+			protocol.Required("id", "Id returned by shell when the command was started in the background.", protocol.String()),
 		},
 		Returns: resultValue(),
 	}
 }
 
-func resultValue() schemaruntime.Value {
-	return schemaruntime.Object(
-		schemaruntime.Optional("id", "Background run id.", schemaruntime.String()),
-		schemaruntime.Required("stdout", "Standard output.", schemaruntime.String()),
-		schemaruntime.Required("stderr", "Standard error.", schemaruntime.String()),
-		schemaruntime.Optional("exitCode", "Exit code once the command has exited.", schemaruntime.Integer()),
-		schemaruntime.Required("running", "Whether the command is still running.", schemaruntime.Boolean()),
-		schemaruntime.Optional("timedOut", "Whether the command hit its timeout.", schemaruntime.Boolean()),
+func resultValue() protocol.Value {
+	return protocol.Object(
+		protocol.Optional("id", "Background run id.", protocol.String()),
+		protocol.Required("stdout", "Standard output.", protocol.String()),
+		protocol.Required("stderr", "Standard error.", protocol.String()),
+		protocol.Optional("exitCode", "Exit code once the command has exited.", protocol.Integer()),
+		protocol.Required("running", "Whether the command is still running.", protocol.Boolean()),
+		protocol.Optional("timedOut", "Whether the command hit its timeout.", protocol.Boolean()),
 	)
 }
 
 // Call runs the shell command.
-func (t *shellTool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *shellFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -209,7 +208,7 @@ func (t *shellTool) Call(ctx context.Context, raw json.RawMessage) (any, error) 
 
 // Call reports the current output and state of a background shell command
 // without waiting.
-func (t *outputTool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *outputFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -229,7 +228,7 @@ func (t *outputTool) Call(ctx context.Context, raw json.RawMessage) (any, error)
 
 // Call stops a background shell command and returns its final output and
 // state.
-func (t *killTool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *killFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

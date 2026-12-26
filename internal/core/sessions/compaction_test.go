@@ -7,14 +7,14 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
-func compactionMessage(role transport.Role, text string) transport.Message {
-	return transport.Message{Role: role, Text: text}
+func compactionMessage(role protocol.Role, text string) protocol.Message {
+	return protocol.Message{Role: role, Text: text}
 }
 
-func storeWithMessages(t *testing.T, messages ...transport.Message) *Store {
+func storeWithMessages(t *testing.T, messages ...protocol.Message) *Store {
 	t.Helper()
 	store, err := CreateStore(t.TempDir(), "/work/proj", testOptions())
 	if err != nil {
@@ -34,13 +34,13 @@ func longText(n int) string { return strings.Repeat("a", n) }
 
 type fixedSummarizer struct {
 	text    string
-	usage   *transport.Usage
+	usage   *protocol.Usage
 	err     error
 	systems []string
 	prompts []string
 }
 
-func (s *fixedSummarizer) Summarize(_ context.Context, system, prompt string) (string, *transport.Usage, error) {
+func (s *fixedSummarizer) Summarize(_ context.Context, system, prompt string) (string, *protocol.Usage, error) {
 	s.systems = append(s.systems, system)
 	s.prompts = append(s.prompts, prompt)
 	return s.text, s.usage, s.err
@@ -56,8 +56,8 @@ func TestShouldCompactNothingWhenSessionIsEmpty(t *testing.T) {
 
 func TestShouldCompactNothingWhenSessionWasJustCompacted(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(400)),
-		compactionMessage(transport.RoleAssistant, longText(400)),
+		compactionMessage(protocol.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleAssistant, longText(400)),
 	)
 	if _, err := store.Compact(context.Background(), 1, &fixedSummarizer{text: "summary"}); err != nil {
 		t.Fatalf("first Compact() error = %v", err)
@@ -69,10 +69,10 @@ func TestShouldCompactNothingWhenSessionWasJustCompacted(t *testing.T) {
 
 func TestShouldKeepRecentMessagesWhenCutPointReached(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(400)),
-		compactionMessage(transport.RoleAssistant, longText(400)),
-		compactionMessage(transport.RoleUser, longText(400)),
-		compactionMessage(transport.RoleAssistant, longText(400)),
+		compactionMessage(protocol.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleAssistant, longText(400)),
+		compactionMessage(protocol.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleAssistant, longText(400)),
 	)
 	prep, err := store.PrepareCompaction(100)
 	if err != nil {
@@ -87,15 +87,15 @@ func TestShouldKeepRecentMessagesWhenCutPointReached(t *testing.T) {
 }
 
 func TestShouldNeverCutAtAToolResult(t *testing.T) {
-	call := transport.Message{
-		Role:      transport.RoleAssistant,
-		ToolCalls: []transport.ToolCall{{ID: "1", Name: "shell", Arguments: []byte(`{"command":"ls"}`)}},
+	call := protocol.Message{
+		Role:      protocol.RoleAssistant,
+		ToolCalls: []protocol.ToolCall{{ID: "1", Name: "shell", Arguments: []byte(`{"command":"ls"}`)}},
 	}
-	result := transport.Message{Role: transport.RoleTool, ToolCallID: "1", ToolName: "shell", Text: longText(2000)}
+	result := protocol.Message{Role: protocol.RoleTool, ToolCallID: "1", ToolName: "shell", Text: longText(2000)}
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(2000)),
-		compactionMessage(transport.RoleAssistant, longText(2000)),
-		compactionMessage(transport.RoleUser, "latest"),
+		compactionMessage(protocol.RoleUser, longText(2000)),
+		compactionMessage(protocol.RoleAssistant, longText(2000)),
+		compactionMessage(protocol.RoleUser, "latest"),
 		call,
 		result,
 	)
@@ -106,7 +106,7 @@ func TestShouldNeverCutAtAToolResult(t *testing.T) {
 	kept := store.Transcript()
 	toolIndex := -1
 	for i, message := range kept {
-		if message.Role == transport.RoleTool {
+		if message.Role == protocol.RoleTool {
 			toolIndex = i
 			break
 		}
@@ -114,7 +114,7 @@ func TestShouldNeverCutAtAToolResult(t *testing.T) {
 	if toolIndex < 0 {
 		t.Fatalf("kept transcript = %+v, want the tool result kept after a valid cut", kept)
 	}
-	if kept[toolIndex-1].Role != transport.RoleAssistant || len(kept[toolIndex-1].ToolCalls) == 0 {
+	if kept[toolIndex-1].Role != protocol.RoleAssistant || len(kept[toolIndex-1].ToolCalls) == 0 {
 		t.Fatalf("kept messages = %+v, want the tool call immediately before its result", kept)
 	}
 	if prep.FirstKeptEntry == 0 {
@@ -124,17 +124,17 @@ func TestShouldNeverCutAtAToolResult(t *testing.T) {
 
 func TestShouldSummarizeWithPreviousSummaryWhenOneExists(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(400)),
-		compactionMessage(transport.RoleAssistant, longText(400)),
+		compactionMessage(protocol.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleAssistant, longText(400)),
 	)
 	summarizer := &fixedSummarizer{text: "## Goal\nfirst"}
 	if _, err := store.Compact(context.Background(), 100, summarizer); err != nil {
 		t.Fatalf("first Compact() error = %v", err)
 	}
-	if _, err := store.AppendMessage(&transport.Message{Role: transport.RoleUser, Text: "next"}, MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(&protocol.Message{Role: protocol.RoleUser, Text: "next"}, MessageMeta{}); err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}
-	if _, err := store.AppendMessage(&transport.Message{Role: transport.RoleAssistant, Text: longText(800)}, MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(&protocol.Message{Role: protocol.RoleAssistant, Text: longText(800)}, MessageMeta{}); err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}
 	prep, err := store.PrepareCompaction(100)
@@ -155,10 +155,10 @@ func TestShouldSummarizeWithPreviousSummaryWhenOneExists(t *testing.T) {
 
 func TestShouldDropSupersededMessagesFromTranscriptAfterCompaction(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, "old question"),
-		compactionMessage(transport.RoleAssistant, "old answer"),
-		compactionMessage(transport.RoleUser, "new question"),
-		compactionMessage(transport.RoleAssistant, "new answer"),
+		compactionMessage(protocol.RoleUser, "old question"),
+		compactionMessage(protocol.RoleAssistant, "old answer"),
+		compactionMessage(protocol.RoleUser, "new question"),
+		compactionMessage(protocol.RoleAssistant, "new answer"),
 	)
 	if _, err := store.Compact(context.Background(), 4, &fixedSummarizer{text: "## Goal\nkeep the tests green"}); err != nil {
 		t.Fatalf("Compact() error = %v", err)
@@ -177,8 +177,8 @@ func TestShouldDropSupersededMessagesFromTranscriptAfterCompaction(t *testing.T)
 
 func TestShouldWriteNothingWhenSummarizerFails(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(400)),
-		compactionMessage(transport.RoleAssistant, longText(400)),
+		compactionMessage(protocol.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleAssistant, longText(400)),
 	)
 	before := store.Entries()
 	_, err := store.Compact(context.Background(), 100, &fixedSummarizer{err: errors.New("provider down")})
@@ -192,19 +192,19 @@ func TestShouldWriteNothingWhenSummarizerFails(t *testing.T) {
 }
 
 func TestShouldAppendFileListsToSummaryWhenFilesWereTouched(t *testing.T) {
-	call := transport.Message{
-		Role: transport.RoleAssistant,
-		ToolCalls: []transport.ToolCall{
+	call := protocol.Message{
+		Role: protocol.RoleAssistant,
+		ToolCalls: []protocol.ToolCall{
 			{ID: "1", Name: "read", Arguments: []byte(`{"path":"a.go"}`)},
 			{ID: "2", Name: "edit", Arguments: []byte(`{"path":"b.go"}`)},
 			{ID: "3", Name: "read", Arguments: []byte(`{"path":"b.go"}`)},
 		},
 	}
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleUser, longText(400)),
 		call,
-		compactionMessage(transport.RoleAssistant, "I edited b"),
-		compactionMessage(transport.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleAssistant, "I edited b"),
+		compactionMessage(protocol.RoleUser, longText(400)),
 	)
 	result, err := store.Compact(context.Background(), 100, &fixedSummarizer{text: "## Goal"})
 	if err != nil {
@@ -225,15 +225,15 @@ func TestShouldAppendFileListsToSummaryWhenFilesWereTouched(t *testing.T) {
 }
 
 func TestShouldCountKeptTranscriptRowsNotModelMessagesWhenToolEntriesKept(t *testing.T) {
-	call := transport.Message{
-		Role:      transport.RoleAssistant,
-		ToolCalls: []transport.ToolCall{{ID: "1", Name: "shell", Arguments: []byte(`{}`)}},
+	call := protocol.Message{
+		Role:      protocol.RoleAssistant,
+		ToolCalls: []protocol.ToolCall{{ID: "1", Name: "shell", Arguments: []byte(`{}`)}},
 	}
-	result := transport.Message{Role: transport.RoleTool, ToolCallID: "1", ToolName: "shell", Text: "out"}
+	result := protocol.Message{Role: protocol.RoleTool, ToolCallID: "1", ToolName: "shell", Text: "out"}
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(4000)),
-		compactionMessage(transport.RoleAssistant, longText(4000)),
-		compactionMessage(transport.RoleUser, "turn"),
+		compactionMessage(protocol.RoleUser, longText(4000)),
+		compactionMessage(protocol.RoleAssistant, longText(4000)),
+		compactionMessage(protocol.RoleUser, "turn"),
 		call,
 		result,
 	)
@@ -270,13 +270,13 @@ func replayRows(saved []Entry) []string {
 			continue
 		}
 		switch entry.Message.Role {
-		case transport.RoleUser:
+		case protocol.RoleUser:
 			rows = append(rows, entry.Message.Text)
-		case transport.RoleAssistant:
+		case protocol.RoleAssistant:
 			if entry.Message.Text != "" {
 				rows = append(rows, entry.Message.Text)
 			}
-		case transport.RoleTool:
+		case protocol.RoleTool:
 			rows = append(rows, entry.Message.Text)
 		}
 	}
@@ -285,9 +285,9 @@ func replayRows(saved []Entry) []string {
 
 func TestShouldReportTokenCountsAroundCompaction(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(4000)),
-		compactionMessage(transport.RoleAssistant, longText(4000)),
-		compactionMessage(transport.RoleUser, "tail"),
+		compactionMessage(protocol.RoleUser, longText(4000)),
+		compactionMessage(protocol.RoleAssistant, longText(4000)),
+		compactionMessage(protocol.RoleUser, "tail"),
 	)
 	result, err := store.Compact(context.Background(), 100, &fixedSummarizer{text: "summary"})
 	if err != nil {
@@ -303,12 +303,12 @@ func TestShouldReportTokenCountsAroundCompaction(t *testing.T) {
 
 func TestShouldSplitTurnWhenCutFallsInsideATurn(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(200)),
-		compactionMessage(transport.RoleAssistant, longText(200)),
-		compactionMessage(transport.RoleUser, "big turn"),
-		compactionMessage(transport.RoleAssistant, longText(4000)),
-		compactionMessage(transport.RoleAssistant, longText(4000)),
-		compactionMessage(transport.RoleAssistant, "still same turn"),
+		compactionMessage(protocol.RoleUser, longText(200)),
+		compactionMessage(protocol.RoleAssistant, longText(200)),
+		compactionMessage(protocol.RoleUser, "big turn"),
+		compactionMessage(protocol.RoleAssistant, longText(4000)),
+		compactionMessage(protocol.RoleAssistant, longText(4000)),
+		compactionMessage(protocol.RoleAssistant, "still same turn"),
 	)
 	prep, err := store.PrepareCompaction(1)
 	if err != nil {
@@ -334,13 +334,13 @@ func TestShouldSplitTurnWhenCutFallsInsideATurn(t *testing.T) {
 
 func TestShouldTruncateLongToolResultsInSummaryPrompt(t *testing.T) {
 	long := longText(3000)
-	call := transport.Message{Role: transport.RoleAssistant, ToolCalls: []transport.ToolCall{{ID: "1", Name: "shell", Arguments: []byte(`{}`)}}}
+	call := protocol.Message{Role: protocol.RoleAssistant, ToolCalls: []protocol.ToolCall{{ID: "1", Name: "shell", Arguments: []byte(`{}`)}}}
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, "run"),
+		compactionMessage(protocol.RoleUser, "run"),
 		call,
-		transport.Message{Role: transport.RoleTool, ToolCallID: "1", ToolName: "shell", Text: long},
-		compactionMessage(transport.RoleAssistant, "done"),
-		compactionMessage(transport.RoleUser, "next"),
+		protocol.Message{Role: protocol.RoleTool, ToolCallID: "1", ToolName: "shell", Text: long},
+		compactionMessage(protocol.RoleAssistant, "done"),
+		compactionMessage(protocol.RoleUser, "next"),
 	)
 	prep, err := store.PrepareCompaction(1)
 	if err != nil {

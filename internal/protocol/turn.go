@@ -2,6 +2,31 @@ package protocol
 
 import "encoding/json"
 
+// TurnEvent is one ordered event published while a turn runs. Topic names
+// the event kind and Seq orders the turn's events.
+type TurnEvent struct {
+	// Agent is the ID of the agent that produced the event.
+	Agent      string          `json:"agent,omitempty"`
+	Seq        uint64          `json:"seq"`
+	Topic      Topic           `json:"topic"`
+	Text       string          `json:"text,omitempty"`
+	Name       string          `json:"name,omitempty"`
+	Arguments  json.RawMessage `json:"arguments,omitempty"`
+	Result     string          `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Canceled   bool            `json:"canceled,omitempty"`
+	DurationMs int64           `json:"durationMs,omitempty"`
+	Message    string          `json:"message,omitempty"`
+}
+
+// TaskSignalPayload is the payload delivered to a task memo.
+type TaskSignalPayload struct {
+	Name    string          `json:"name"`
+	Version int             `json:"version"`
+	Key     string          `json:"key"`
+	Value   json.RawMessage `json:"value"`
+}
+
 // TurnPayload is the payload of turn and text events.
 type TurnPayload struct {
 	Seq        uint64 `json:"seq,omitempty"`

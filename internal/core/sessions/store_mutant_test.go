@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestStorageFaults(t *testing.T) {
@@ -101,7 +101,7 @@ func TestStorageFaults(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = store.Close() })
-		message := transport.Message{Role: transport.RoleTool, Text: "out"}
+		message := protocol.Message{Role: protocol.RoleTool, Text: "out"}
 		if _, err := store.StageMessage(&message, MessageMeta{}); err == nil {
 			t.Fatal("StageMessage() error = nil, want validation error")
 		}

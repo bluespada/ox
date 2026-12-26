@@ -7,8 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	eventkeys "github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldReplayMultipleThinkingBlocksInOrder(t *testing.T) {
@@ -17,11 +16,11 @@ func TestShouldReplayMultipleThinkingBlocksInOrder(t *testing.T) {
 		gotBody, _ = io.ReadAll(r.Body)
 	}))
 	defer server.Close()
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
-		Model: transport.Model{ID: "claude-x", Reasoning: true, MaxOutput: 8000},
-		Messages: []transport.Message{
-			{Role: transport.RoleUser, Text: "hi"},
-			{Role: transport.RoleAssistant, ReasoningBlocks: []transport.ReasoningBlock{
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &protocol.Request{
+		Model: protocol.Model{ID: "claude-x", Reasoning: true, MaxOutput: 8000},
+		Messages: []protocol.Message{
+			{Role: protocol.RoleUser, Text: "hi"},
+			{Role: protocol.RoleAssistant, ReasoningBlocks: []protocol.ReasoningBlock{
 				{Text: "first", Signature: "sig1"},
 				{Redacted: true, Data: "opaque"},
 				{Text: "last", Signature: "sig2"},
@@ -62,11 +61,11 @@ func TestShouldOmitThinkingReplayWhenEffortIsOff(t *testing.T) {
 		gotBody, _ = io.ReadAll(r.Body)
 	}))
 	defer server.Close()
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
-		Model: transport.Model{ID: "claude-x", Reasoning: true},
-		Messages: []transport.Message{
-			{Role: transport.RoleUser, Text: "hi"},
-			{Role: transport.RoleAssistant, ReasoningBlocks: []transport.ReasoningBlock{{Text: "first", Signature: "sig1"}}, Text: "done"},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &protocol.Request{
+		Model: protocol.Model{ID: "claude-x", Reasoning: true},
+		Messages: []protocol.Message{
+			{Role: protocol.RoleUser, Text: "hi"},
+			{Role: protocol.RoleAssistant, ReasoningBlocks: []protocol.ReasoningBlock{{Text: "first", Signature: "sig1"}}, Text: "done"},
 		},
 		Effort: "off",
 	})
@@ -94,9 +93,9 @@ func TestShouldSendOutputConfigEffortForAnthropic(t *testing.T) {
 		server := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotBody, _ = io.ReadAll(r.Body)
 		}))
-		stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
-			Model:    transport.Model{ID: "claude-x", Reasoning: true},
-			Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+		stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &protocol.Request{
+			Model:    protocol.Model{ID: "claude-x", Reasoning: true},
+			Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 			Effort:   level,
 		})
 		if err != nil {
@@ -126,9 +125,9 @@ func TestShouldSendOutputConfigEffortForAnthropic(t *testing.T) {
 func TestShouldKeepLegacyThinkingFieldsWhenStreamSendsOneBlock(t *testing.T) {
 	server := sseServer(t, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"claude-x\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hmm\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
 	defer server.Close()
-	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "claude-x", Reasoning: true},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "claude-x", Reasoning: true},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 		Effort:   "high",
 	})
 	if err != nil {
@@ -142,5 +141,5 @@ func TestShouldKeepLegacyThinkingFieldsWhenStreamSendsOneBlock(t *testing.T) {
 	if len(done.Message.ReasoningBlocks) != 1 || done.Message.ReasoningBlocks[0].Text != "Hmm" || done.Message.ReasoningBlocks[0].Signature != "sig-1" {
 		t.Errorf("ReasoningBlocks = %+v, want one Hmm/sig-1", done.Message.ReasoningBlocks)
 	}
-	_ = eventkeys.EventDone
+	_ = protocol.EventDone
 }

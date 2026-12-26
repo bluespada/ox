@@ -3,11 +3,12 @@ package runtime
 import (
 	"strings"
 
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/tools"
 )
 
-// ValidateTool checks the tool name, parameters, return type, and examples.
-func ValidateTool(tool schematools.Tool) error {
+// ValidateFunction checks the function name, parameters, return type, and
+// examples.
+func ValidateFunction(tool tools.FunctionDefinition) error {
 	if tool.Name == "" {
 		return newError(ErrInvalidTool, msgNameRequired)
 	}
@@ -43,10 +44,10 @@ func ValidateTool(tool schematools.Tool) error {
 	return nil
 }
 
-// ToolSignature renders the tool as a TypeScript-like call signature with an
-// async return type, for example
+// FunctionSignature renders the function as a TypeScript-like call signature
+// with an async return type, for example
 // "search(query: string, limit?: number): Promise<Array<string>>".
-func ToolSignature(tool schematools.Tool) string {
+func FunctionSignature(tool tools.FunctionDefinition) string {
 	parameters := make([]string, 0, len(tool.Parameters))
 	for _, parameter := range tool.Parameters {
 		optional := ""
@@ -58,11 +59,11 @@ func ToolSignature(tool schematools.Tool) string {
 	return tool.Name + "(" + strings.Join(parameters, ", ") + "): Promise<" + TypeScript(tool.Returns) + ">"
 }
 
-// ToolDeclaration renders the description as a doc comment followed by the
-// call signature. It returns the signature alone when the tool has no
+// FunctionDeclaration renders the description as a doc comment followed by
+// the call signature. It returns the signature alone when the function has no
 // description.
-func ToolDeclaration(tool schematools.Tool) string {
-	signature := ToolSignature(tool)
+func FunctionDeclaration(tool tools.FunctionDefinition) string {
+	signature := FunctionSignature(tool)
 	if tool.Description == "" {
 		return signature
 	}

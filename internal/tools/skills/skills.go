@@ -11,8 +11,7 @@ import (
 	"os"
 
 	skillcore "github.com/bluespada/ox/internal/core/skills"
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 )
 
@@ -39,52 +38,52 @@ type readArguments struct {
 }
 
 // New returns the skills_search and skills_read tools backed by registry.
-func New(registry *skillcore.Registry) []tools.Tool {
-	return []tools.Tool{
-		&searchTool{registry: registry},
-		&readTool{registry: registry},
+func New(registry *skillcore.Registry) []tools.Function {
+	return []tools.Function{
+		&searchFunction{registry: registry},
+		&readFunction{registry: registry},
 	}
 }
 
-type searchTool struct {
+type searchFunction struct {
 	registry *skillcore.Registry
 }
 
-type readTool struct {
+type readFunction struct {
 	registry *skillcore.Registry
 }
 
 // Definition returns the skills_search tool schema.
-func (t *searchTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *searchFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        SearchName,
 		Description: "Search available skills by keyword and return matching names, descriptions, and paths. Use skills_read to load a matching skill.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("query", "What kind of task you need instructions for.", schemaruntime.String()),
-			schemaruntime.Optional("limit", "Maximum number of results (default 5).", schemaruntime.Integer()),
+		Parameters: []protocol.Property{
+			protocol.Required("query", "What kind of task you need instructions for.", protocol.String()),
+			protocol.Optional("limit", "Maximum number of results (default 5).", protocol.Integer()),
 		},
-		Returns: schemaruntime.Array(schemaruntime.Object(
-			schemaruntime.Required("name", "Skill name.", schemaruntime.String()),
-			schemaruntime.Optional("description", "Skill description.", schemaruntime.String()),
-			schemaruntime.Required("path", "Path to the skill file.", schemaruntime.String()),
+		Returns: protocol.Array(protocol.Object(
+			protocol.Required("name", "Skill name.", protocol.String()),
+			protocol.Optional("description", "Skill description.", protocol.String()),
+			protocol.Required("path", "Path to the skill file.", protocol.String()),
 		)),
 	}
 }
 
 // Definition returns the skills_read tool schema.
-func (t *readTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *readFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        ReadName,
 		Description: "Read the full content of a skill by name.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("name", "Skill name returned by skills_search.", schemaruntime.String()),
+		Parameters: []protocol.Property{
+			protocol.Required("name", "Skill name returned by skills_search.", protocol.String()),
 		},
-		Returns: schemaruntime.String(),
+		Returns: protocol.String(),
 	}
 }
 
 // Call searches the skill registry.
-func (t *searchTool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *searchFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -115,7 +114,7 @@ func (t *searchTool) Call(ctx context.Context, raw json.RawMessage) (any, error)
 }
 
 // Call reads one skill file by name.
-func (t *readTool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *readFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

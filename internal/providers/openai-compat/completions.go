@@ -7,14 +7,12 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/packages/respjson"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/shared"
-
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 type completionsCall struct {
@@ -26,16 +24,16 @@ type completionsCall struct {
 type completionsStream struct {
 	ctx       context.Context
 	stream    *ssestream.Stream[openai.ChatCompletionChunk]
-	msg       transport.AssistantMessage
+	msg       protocol.AssistantMessage
 	text      strings.Builder
 	reasoning strings.Builder
 	calls     map[int64]*completionsCall
-	pending   []transport.Event
+	pending   []protocol.StreamEvent
 	done      bool
 	sawFinish bool
 }
 
-func (c *Client) StreamCompletions(ctx context.Context, req *transport.Request) (transport.Stream, error) {
+func (c *Client) StreamCompletions(ctx context.Context, req *protocol.Request) (protocol.Stream, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -51,12 +49,12 @@ func (c *Client) StreamCompletions(ctx context.Context, req *transport.Request) 
 	return &completionsStream{
 		ctx:    ctx,
 		stream: stream,
-		msg:    transport.AssistantMessage{Model: req.Model.ID},
+		msg:    protocol.AssistantMessage{Model: req.Model.ID},
 		calls:  map[int64]*completionsCall{},
 	}, nil
 }
 
-func buildCompletionsParams(req *transport.Request) (openai.ChatCompletionNewParams, error) {
+func buildCompletionsParams(req *protocol.Request) (openai.ChatCompletionNewParams, error) {
 	enabled, err := reasoningEnabled(req.Effort)
 	if err != nil {
 		return openai.ChatCompletionNewParams{}, err
@@ -83,7 +81,7 @@ func buildCompletionsParams(req *transport.Request) (openai.ChatCompletionNewPar
 
 // completionsUserMessage builds one user message, using content parts when the
 // message carries images and a plain string otherwise.
-func completionsUserMessage(msg *transport.Message) (openai.ChatCompletionMessageParamUnion, bool) {
+func completionsUserMessage(msg *protocol.Message) (openai.ChatCompletionMessageParamUnion, bool) {
 	urls := userImageURLs(msg)
 	if len(urls) == 0 {
 		if msg.Text == "" {
@@ -101,7 +99,7 @@ func completionsUserMessage(msg *transport.Message) (openai.ChatCompletionMessag
 	return openai.UserMessage(parts), true
 }
 
-func completionsMessages(req *transport.Request) []openai.ChatCompletionMessageParamUnion {
+func completionsMessages(req *protocol.Request) []openai.ChatCompletionMessageParamUnion {
 	msgs := make([]openai.ChatCompletionMessageParamUnion, 0, len(req.Messages)+1)
 	if req.System != "" {
 		msgs = append(msgs, openai.SystemMessage(req.System))
@@ -109,11 +107,11 @@ func completionsMessages(req *transport.Request) []openai.ChatCompletionMessageP
 	for i := range req.Messages {
 		msg := &req.Messages[i]
 		switch msg.Role {
-		case transport.RoleUser:
+		case protocol.RoleUser:
 			if m, ok := completionsUserMessage(msg); ok {
 				msgs = append(msgs, m)
 			}
-		case transport.RoleAssistant:
+		case protocol.RoleAssistant:
 			calls := make([]openai.ChatCompletionMessageToolCallUnionParam, 0, len(msg.ToolCalls))
 			for _, call := range msg.ToolCalls {
 				calls = append(calls, openai.ChatCompletionMessageToolCallUnionParam{
@@ -136,7 +134,7 @@ func completionsMessages(req *transport.Request) []openai.ChatCompletionMessageP
 				}
 			}
 			msgs = append(msgs, openai.ChatCompletionMessageParamUnion{OfAssistant: &assistant})
-		case transport.RoleTool:
+		case protocol.RoleTool:
 			content := msg.Text
 			if content == "" {
 				content = noToolOutput
@@ -147,7 +145,7 @@ func completionsMessages(req *transport.Request) []openai.ChatCompletionMessageP
 	return msgs
 }
 
-func completionsTools(tools []transport.Tool) []openai.ChatCompletionToolUnionParam {
+func completionsTools(tools []protocol.ToolDefinition) []openai.ChatCompletionToolUnionParam {
 	out := make([]openai.ChatCompletionToolUnionParam, 0, len(tools))
 	for _, tool := range tools {
 		function := shared.FunctionDefinitionParam{
@@ -162,7 +160,7 @@ func completionsTools(tools []transport.Tool) []openai.ChatCompletionToolUnionPa
 	return out
 }
 
-func (s *completionsStream) Next() (transport.Event, error) {
+func (s *completionsStream) Next() (protocol.StreamEvent, error) {
 	for {
 		if len(s.pending) > 0 {
 			ev := s.pending[0]
@@ -170,20 +168,20 @@ func (s *completionsStream) Next() (transport.Event, error) {
 			return ev, nil
 		}
 		if s.done {
-			return transport.Event{}, io.EOF
+			return protocol.StreamEvent{}, io.EOF
 		}
 		if !s.stream.Next() {
 			if s.ctx.Err() != nil {
-				return transport.Event{}, s.ctx.Err()
+				return protocol.StreamEvent{}, s.ctx.Err()
 			}
 			if err := s.stream.Err(); err != nil {
-				return transport.Event{}, mapOpenAIError(err)
+				return protocol.StreamEvent{}, mapOpenAIError(err)
 			}
 			if s.sawFinish {
 				s.finalize()
 				continue
 			}
-			return transport.Event{}, transport.ErrStreamIncomplete
+			return protocol.StreamEvent{}, protocol.ErrStreamIncomplete
 		}
 		current := s.stream.Current()
 		s.handle(&current)
@@ -198,10 +196,10 @@ func (s *completionsStream) Close() error {
 func (s *completionsStream) handle(chunk *openai.ChatCompletionChunk) {
 	if field, ok := chunk.JSON.ExtraFields["error"]; ok {
 		message := providerErrorMessage(field.Raw())
-		s.msg.StopReason = transport.StopReasonError
+		s.msg.StopReason = protocol.StopReasonError
 		s.msg.Error = message
 		msg := s.snapshot()
-		s.pending = append(s.pending, transport.Event{Type: events.EventError, Error: message, Message: &msg})
+		s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventError, Error: message, Message: &msg})
 		s.done = true
 		return
 	}
@@ -220,7 +218,7 @@ func (s *completionsStream) handle(chunk *openai.ChatCompletionChunk) {
 		if choice.FinishReason != "" {
 			s.sawFinish = true
 			s.msg.StopReason = mapCompletionsFinishReason(choice.FinishReason)
-			if s.msg.StopReason == transport.StopReasonError {
+			if s.msg.StopReason == protocol.StopReasonError {
 				s.msg.Error = "Provider finish_reason: " + choice.FinishReason
 			}
 		}
@@ -230,11 +228,11 @@ func (s *completionsStream) handle(chunk *openai.ChatCompletionChunk) {
 func (s *completionsStream) applyDelta(delta *openai.ChatCompletionChunkChoiceDelta) {
 	if reasoning := extraReasoning(delta); reasoning != "" {
 		s.reasoning.WriteString(reasoning)
-		s.pending = append(s.pending, transport.Event{Type: events.EventReasoningDelta, Delta: reasoning})
+		s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventReasoningDelta, Delta: reasoning})
 	}
 	if delta.Content != "" {
 		s.text.WriteString(delta.Content)
-		s.pending = append(s.pending, transport.Event{Type: events.EventTextDelta, Delta: delta.Content})
+		s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventTextDelta, Delta: delta.Content})
 	}
 	for i := range delta.ToolCalls {
 		deltaCall := &delta.ToolCalls[i]
@@ -295,7 +293,7 @@ func (s *completionsStream) applyUsage(usage *openai.CompletionUsage) {
 	write := int(usage.PromptTokensDetails.CacheWriteTokens)
 	input := max(0, int(usage.PromptTokens)-cached-write)
 	output := int(usage.CompletionTokens)
-	s.msg.Usage = transport.Usage{
+	s.msg.Usage = protocol.Usage{
 		Input:       input,
 		Output:      output,
 		CacheRead:   cached,
@@ -348,42 +346,42 @@ func (s *completionsStream) finalize() {
 		call := s.calls[index]
 		delete(s.calls, index)
 		args, argsErr := toolArguments([]byte(call.args.String()))
-		tc := transport.ToolCall{ID: call.id, Name: call.name, Arguments: args, ArgumentsError: argsErr}
+		tc := protocol.ToolCall{ID: call.id, Name: call.name, Arguments: args, ArgumentsError: argsErr}
 		s.msg.ToolCalls = append(s.msg.ToolCalls, tc)
 		ev := tc
-		s.pending = append(s.pending, transport.Event{Type: events.EventToolCall, ToolCall: &ev})
+		s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventToolCall, ToolCall: &ev})
 	}
 	if s.msg.StopReason == "" {
 		if len(s.msg.ToolCalls) > 0 {
-			s.msg.StopReason = transport.StopReasonToolUse
+			s.msg.StopReason = protocol.StopReasonToolUse
 		} else {
-			s.msg.StopReason = transport.StopReasonStop
+			s.msg.StopReason = protocol.StopReasonStop
 		}
 	}
 	msg := s.snapshot()
-	if msg.StopReason == transport.StopReasonError {
-		s.pending = append(s.pending, transport.Event{Type: events.EventError, Error: msg.Error, Message: &msg})
+	if msg.StopReason == protocol.StopReasonError {
+		s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventError, Error: msg.Error, Message: &msg})
 	} else {
-		s.pending = append(s.pending, transport.Event{Type: events.EventDone, Message: &msg})
+		s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventDone, Message: &msg})
 	}
 	s.done = true
 }
 
-func (s *completionsStream) snapshot() transport.AssistantMessage {
+func (s *completionsStream) snapshot() protocol.AssistantMessage {
 	s.msg.Text = s.text.String()
 	s.msg.Reasoning = s.reasoning.String()
 	return s.msg
 }
 
-func mapCompletionsFinishReason(reason string) transport.StopReason {
+func mapCompletionsFinishReason(reason string) protocol.StopReason {
 	switch reason {
 	case "stop", "end":
-		return transport.StopReasonStop
+		return protocol.StopReasonStop
 	case "length":
-		return transport.StopReasonLength
+		return protocol.StopReasonLength
 	case "function_call", "tool_calls":
-		return transport.StopReasonToolUse
+		return protocol.StopReasonToolUse
 	default:
-		return transport.StopReasonError
+		return protocol.StopReasonError
 	}
 }

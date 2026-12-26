@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldSendUserImageAsAnthropicImageBlock(t *testing.T) {
-	blocks := userBlocks(&transport.Message{
-		Role:   transport.RoleUser,
+	blocks := userBlocks(&protocol.Message{
+		Role:   protocol.RoleUser,
 		Text:   "look",
-		Images: []transport.Image{{URL: "https://example.com/a.png"}},
+		Images: []protocol.Image{{URL: "https://example.com/a.png"}},
 	})
 	if len(blocks) != 2 {
 		t.Fatalf("blocks = %d, want text and image", len(blocks))

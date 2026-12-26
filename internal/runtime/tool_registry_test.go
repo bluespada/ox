@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tools"
 )
 
 func TestShouldRankToolByQueryWhenRegistrySearchCalled(t *testing.T) {
-	registry := NewToolRegistry()
+	registry := NewFunctionRegistry()
 	registry.Register(concatTool{})
 	registry.Register(fileReadTool{})
 
@@ -46,14 +46,14 @@ func TestShouldRejectEmptyQueryWhenToolsSearchCalled(t *testing.T) {
 
 type fileReadTool struct{}
 
-func (fileReadTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (fileReadTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        "file_read",
 		Description: "Read file contents from disk",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("path", "Path to the file to read.", schemaruntime.String()),
+		Parameters: []protocol.Property{
+			protocol.Required("path", "Path to the file to read.", protocol.String()),
 		},
-		Returns: schemaruntime.String(),
+		Returns: protocol.String(),
 	}
 }
 

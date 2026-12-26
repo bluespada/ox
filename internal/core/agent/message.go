@@ -1,6 +1,6 @@
 package agent
 
-import "github.com/bluespada/ox/internal/schema/transport"
+import "github.com/bluespada/ox/internal/protocol"
 
 // Message is one input to the agent state machine. Each concrete type is a
 // member of the closed union Apply understands.
@@ -39,7 +39,7 @@ type TurnEndMsg struct{ Err error }
 
 // UsageMsg records one response's usage.
 type UsageMsg struct {
-	Usage         *transport.Usage
+	Usage         *protocol.Usage
 	ContextWindow int
 }
 

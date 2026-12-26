@@ -6,13 +6,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
-
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 type responsesCall struct {
@@ -25,15 +23,15 @@ type responsesCall struct {
 type responsesStream struct {
 	ctx       context.Context
 	stream    *ssestream.Stream[responses.ResponseStreamEventUnion]
-	msg       transport.AssistantMessage
+	msg       protocol.AssistantMessage
 	texts     map[int]*strings.Builder
 	reasoning map[int]*strings.Builder
 	calls     map[int]*responsesCall
-	pending   []transport.Event
+	pending   []protocol.StreamEvent
 	done      bool
 }
 
-func (c *Client) StreamResponses(ctx context.Context, req *transport.Request) (transport.Stream, error) {
+func (c *Client) StreamResponses(ctx context.Context, req *protocol.Request) (protocol.Stream, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -49,14 +47,14 @@ func (c *Client) StreamResponses(ctx context.Context, req *transport.Request) (t
 	return &responsesStream{
 		ctx:       ctx,
 		stream:    stream,
-		msg:       transport.AssistantMessage{Model: req.Model.ID},
+		msg:       protocol.AssistantMessage{Model: req.Model.ID},
 		texts:     map[int]*strings.Builder{},
 		reasoning: map[int]*strings.Builder{},
 		calls:     map[int]*responsesCall{},
 	}, nil
 }
 
-func buildResponsesParams(req *transport.Request) (responses.ResponseNewParams, error) {
+func buildResponsesParams(req *protocol.Request) (responses.ResponseNewParams, error) {
 	enabled, err := reasoningEnabled(req.Effort)
 	if err != nil {
 		return responses.ResponseNewParams{}, err
@@ -89,7 +87,7 @@ func buildResponsesParams(req *transport.Request) (responses.ResponseNewParams, 
 
 // responsesUserMessage builds one user input item, using a content list when
 // the message carries images and a plain string otherwise.
-func responsesUserMessage(msg *transport.Message) (responses.ResponseInputItemUnionParam, bool) {
+func responsesUserMessage(msg *protocol.Message) (responses.ResponseInputItemUnionParam, bool) {
 	urls := userImageURLs(msg)
 	if len(urls) == 0 {
 		if msg.Text == "" {
@@ -109,16 +107,16 @@ func responsesUserMessage(msg *transport.Message) (responses.ResponseInputItemUn
 	return responses.ResponseInputItemParamOfMessage(content, responses.EasyInputMessageRoleUser), true
 }
 
-func responsesInput(req *transport.Request) []responses.ResponseInputItemUnionParam {
+func responsesInput(req *protocol.Request) []responses.ResponseInputItemUnionParam {
 	items := make([]responses.ResponseInputItemUnionParam, 0, len(req.Messages))
 	for i := range req.Messages {
 		msg := &req.Messages[i]
 		switch msg.Role {
-		case transport.RoleUser:
+		case protocol.RoleUser:
 			if item, ok := responsesUserMessage(msg); ok {
 				items = append(items, item)
 			}
-		case transport.RoleAssistant:
+		case protocol.RoleAssistant:
 			if msg.Text != "" {
 				items = append(items, responses.ResponseInputItemParamOfMessage(msg.Text, responses.EasyInputMessageRoleAssistant))
 			}
@@ -129,7 +127,7 @@ func responsesInput(req *transport.Request) []responses.ResponseInputItemUnionPa
 					call.Name,
 				))
 			}
-		case transport.RoleTool:
+		case protocol.RoleTool:
 			output := msg.Text
 			if output == "" {
 				output = noToolOutput
@@ -142,7 +140,7 @@ func responsesInput(req *transport.Request) []responses.ResponseInputItemUnionPa
 	return items
 }
 
-func responsesTools(tools []transport.Tool) []responses.ToolUnionParam {
+func responsesTools(tools []protocol.ToolDefinition) []responses.ToolUnionParam {
 	out := make([]responses.ToolUnionParam, 0, len(tools))
 	for _, tool := range tools {
 		item := responses.ToolParamOfFunction(tool.Name, parametersMap(tool.Parameters), false)
@@ -154,7 +152,7 @@ func responsesTools(tools []transport.Tool) []responses.ToolUnionParam {
 	return out
 }
 
-func (s *responsesStream) Next() (transport.Event, error) {
+func (s *responsesStream) Next() (protocol.StreamEvent, error) {
 	for {
 		if len(s.pending) > 0 {
 			ev := s.pending[0]
@@ -162,16 +160,16 @@ func (s *responsesStream) Next() (transport.Event, error) {
 			return ev, nil
 		}
 		if s.done {
-			return transport.Event{}, io.EOF
+			return protocol.StreamEvent{}, io.EOF
 		}
 		if !s.stream.Next() {
 			if s.ctx.Err() != nil {
-				return transport.Event{}, s.ctx.Err()
+				return protocol.StreamEvent{}, s.ctx.Err()
 			}
 			if err := s.stream.Err(); err != nil {
-				return transport.Event{}, mapOpenAIError(err)
+				return protocol.StreamEvent{}, mapOpenAIError(err)
 			}
-			return transport.Event{}, transport.ErrStreamIncomplete
+			return protocol.StreamEvent{}, protocol.ErrStreamIncomplete
 		}
 		current := s.stream.Current()
 		s.handle(&current)
@@ -254,7 +252,7 @@ func (s *responsesStream) appendText(index int, delta string) {
 		return
 	}
 	s.part(s.texts, index).WriteString(delta)
-	s.pending = append(s.pending, transport.Event{Type: events.EventTextDelta, Delta: delta})
+	s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventTextDelta, Delta: delta})
 }
 
 func (s *responsesStream) appendReasoning(index int, delta string) {
@@ -262,7 +260,7 @@ func (s *responsesStream) appendReasoning(index int, delta string) {
 		return
 	}
 	s.part(s.reasoning, index).WriteString(delta)
-	s.pending = append(s.pending, transport.Event{Type: events.EventReasoningDelta, Delta: delta})
+	s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventReasoningDelta, Delta: delta})
 }
 
 func (s *responsesStream) part(parts map[int]*strings.Builder, index int) *strings.Builder {
@@ -303,10 +301,10 @@ func (s *responsesStream) finishCallState(call *responsesCall) {
 		id = call.fallbackID
 	}
 	args, argsErr := toolArguments([]byte(call.args.String()))
-	tc := transport.ToolCall{ID: id, Name: call.name, Arguments: args, ArgumentsError: argsErr}
+	tc := protocol.ToolCall{ID: id, Name: call.name, Arguments: args, ArgumentsError: argsErr}
 	s.msg.ToolCalls = append(s.msg.ToolCalls, tc)
 	ev := tc
-	s.pending = append(s.pending, transport.Event{Type: events.EventToolCall, ToolCall: &ev})
+	s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventToolCall, ToolCall: &ev})
 }
 
 func (s *responsesStream) finishPendingCalls() {
@@ -333,8 +331,8 @@ func (s *responsesStream) handleTerminal(response *responses.Response) {
 	s.finishPendingCalls()
 	stop, errMsg := mapResponsesStatus(string(response.Status), response.IncompleteDetails.Reason)
 	s.msg.StopReason = stop
-	if stop == transport.StopReasonStop && len(s.msg.ToolCalls) > 0 {
-		s.msg.StopReason = transport.StopReasonToolUse
+	if stop == protocol.StopReasonStop && len(s.msg.ToolCalls) > 0 {
+		s.msg.StopReason = protocol.StopReasonToolUse
 	}
 	if errMsg != "" {
 		s.emitError(errMsg)
@@ -376,7 +374,7 @@ func (s *responsesStream) applyUsage(usage *responses.ResponseUsage) {
 	if total == 0 {
 		total = input + output + cached + write
 	}
-	s.msg.Usage = transport.Usage{
+	s.msg.Usage = protocol.Usage{
 		Input:       input,
 		Output:      output,
 		CacheRead:   cached,
@@ -389,16 +387,16 @@ func (s *responsesStream) applyUsage(usage *responses.ResponseUsage) {
 func (s *responsesStream) emitDone() {
 	s.finalizeMessage()
 	msg := s.msg
-	s.pending = append(s.pending, transport.Event{Type: events.EventDone, Message: &msg})
+	s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventDone, Message: &msg})
 	s.done = true
 }
 
 func (s *responsesStream) emitError(message string) {
 	s.finalizeMessage()
-	s.msg.StopReason = transport.StopReasonError
+	s.msg.StopReason = protocol.StopReasonError
 	s.msg.Error = message
 	msg := s.msg
-	s.pending = append(s.pending, transport.Event{Type: events.EventError, Error: message, Message: &msg})
+	s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventError, Error: message, Message: &msg})
 	s.done = true
 }
 
@@ -461,18 +459,18 @@ func joinReasoningContent(parts []responses.ResponseReasoningItemContent) string
 	return b.String()
 }
 
-func mapResponsesStatus(status, incompleteReason string) (stop transport.StopReason, message string) {
+func mapResponsesStatus(status, incompleteReason string) (stop protocol.StopReason, message string) {
 	if status == "incomplete" {
 		if incompleteReason == "max_output_tokens" {
-			return transport.StopReasonLength, ""
+			return protocol.StopReasonLength, ""
 		}
 		if incompleteReason != "" {
-			return transport.StopReasonError, "response incomplete: " + incompleteReason
+			return protocol.StopReasonError, "response incomplete: " + incompleteReason
 		}
-		return transport.StopReasonError, "response incomplete"
+		return protocol.StopReasonError, "response incomplete"
 	}
 	if status == "failed" || status == "cancelled" {
-		return transport.StopReasonError, "response " + status
+		return protocol.StopReasonError, "response " + status
 	}
-	return transport.StopReasonStop, ""
+	return protocol.StopReasonStop, ""
 }

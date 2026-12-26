@@ -4,8 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func newIdleState() State {
@@ -21,7 +20,7 @@ func TestShouldStartTurnWhenSubmitArrivesWhileIdleAndAllowed(t *testing.T) {
 		t.Errorf("Status = %v, want StatusBusy", s.Status)
 	}
 	want := []Action{
-		Emit{Name: events.EventInputSubmit, Event: QueueEvent{Text: "hello", Mode: ModeSteer}},
+		Emit{Name: protocol.TopicInputSubmit, Event: QueueEvent{Text: "hello", Mode: ModeSteer}},
 		Notify{Kind: NotifySubmitted, Text: "hello"},
 		StartTurn{Prompt: "hello"},
 	}
@@ -35,9 +34,9 @@ func TestShouldQueueSteerWhenSubmitArrivesWhileBusy(t *testing.T) {
 	actions := Apply(&s, SubmitMsg{Prompt: "second", Allowed: true})
 
 	want := []Action{
-		Emit{Name: events.EventInputSubmit, Event: QueueEvent{Text: "second", Mode: ModeSteer}},
+		Emit{Name: protocol.TopicInputSubmit, Event: QueueEvent{Text: "second", Mode: ModeSteer}},
 		Notify{Kind: NotifyEnqueued, Text: "second", Mode: ModeSteer},
-		Emit{Name: events.EventQueueEnqueued, Event: QueueEvent{Text: "second", Mode: ModeSteer}},
+		Emit{Name: protocol.TopicQueueEnqueued, Event: QueueEvent{Text: "second", Mode: ModeSteer}},
 	}
 	assertActions(t, actions, want)
 	if got := s.Queue.Len(); got != 1 {
@@ -72,7 +71,7 @@ func TestShouldDropQueuedMessageWhenQueueIsFull(t *testing.T) {
 
 	want := []Action{
 		Notify{Kind: NotifyNoted, Text: "queue is full"},
-		Emit{Name: events.EventQueueDropped, Event: QueueEvent{Text: "second", Mode: ModeSteer, Reason: "queue is full"}},
+		Emit{Name: protocol.TopicQueueDropped, Event: QueueEvent{Text: "second", Mode: ModeSteer, Reason: "queue is full"}},
 	}
 	assertActions(t, actions, want)
 	if got := s.Queue.Len(); got != 1 {
@@ -88,7 +87,7 @@ func TestShouldDropQueuedMessageWhenOversize(t *testing.T) {
 
 	want := []Action{
 		Notify{Kind: NotifyNoted, Text: "message is too large to queue"},
-		Emit{Name: events.EventQueueDropped, Event: QueueEvent{Text: "too long", Mode: ModeSteer, Reason: "message is too large to queue"}},
+		Emit{Name: protocol.TopicQueueDropped, Event: QueueEvent{Text: "too long", Mode: ModeSteer, Reason: "message is too large to queue"}},
 	}
 	assertActions(t, actions, want)
 	if got := s.Queue.Len(); got != 0 {
@@ -108,7 +107,7 @@ func TestShouldFlushQueueToDraftWhenCancelArrives(t *testing.T) {
 		StopTurn{},
 		DraftAppend{Text: "second\nthird"},
 		Notify{Kind: NotifyQueueCleared},
-		Emit{Name: events.EventQueueCleared},
+		Emit{Name: protocol.TopicQueueCleared},
 	}
 	assertActions(t, actions, want)
 	if got := s.Queue.Len(); got != 0 {
@@ -135,7 +134,7 @@ func TestShouldReturnQueueToDraftWhenTurnFails(t *testing.T) {
 	want := []Action{
 		DraftAppend{Text: "left over"},
 		Notify{Kind: NotifyQueueCleared},
-		Emit{Name: events.EventQueueCleared},
+		Emit{Name: protocol.TopicQueueCleared},
 	}
 	assertActions(t, actions, want)
 	if s.Status != StatusIdle {
@@ -167,7 +166,7 @@ func TestShouldStartNextTurnInEnqueueOrderWhenCleanTurnEnds(t *testing.T) {
 
 	want := []Action{
 		Notify{Kind: NotifyDelivered, Text: "a"},
-		Emit{Name: events.EventQueueDelivered, Event: QueueEvent{Text: "a", Mode: ModeFollowUp}},
+		Emit{Name: protocol.TopicQueueDelivered, Event: QueueEvent{Text: "a", Mode: ModeFollowUp}},
 		StartTurn{Prompt: "a"},
 	}
 	assertActions(t, actions, want)
@@ -214,7 +213,7 @@ func TestShouldForgetOrderedEntryWhenDeliveredArrives(t *testing.T) {
 
 	want := []Action{
 		Notify{Kind: NotifyDelivered, Text: "a"},
-		Emit{Name: events.EventQueueDelivered, Event: QueueEvent{Text: "a", Mode: ModeSteer}},
+		Emit{Name: protocol.TopicQueueDelivered, Event: QueueEvent{Text: "a", Mode: ModeSteer}},
 	}
 	assertActions(t, actions, want)
 	if got := s.Queue.Len(); got != 1 {
@@ -224,7 +223,7 @@ func TestShouldForgetOrderedEntryWhenDeliveredArrives(t *testing.T) {
 
 func TestShouldRecordUsageAndReportWhenUsageArrives(t *testing.T) {
 	s := newIdleState()
-	usage := &transport.Usage{Input: 10, Output: 5, TotalTokens: 15}
+	usage := &protocol.Usage{Input: 10, Output: 5, TotalTokens: 15}
 
 	actions := Apply(&s, UsageMsg{Usage: usage, ContextWindow: 1000})
 
@@ -340,7 +339,7 @@ func TestShouldAnswerCallerWhenFlushArrives(t *testing.T) {
 	}
 	want := []Action{
 		Notify{Kind: NotifyQueueCleared},
-		Emit{Name: events.EventQueueCleared},
+		Emit{Name: protocol.TopicQueueCleared},
 	}
 	assertActions(t, actions, want)
 }

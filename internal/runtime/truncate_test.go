@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tools"
 )
 
 func TestShouldKeepHeadAndNoticeWhenTruncatingHead(t *testing.T) {
@@ -76,8 +76,8 @@ func TestShouldTruncateTailOfStructFieldsWhenLimitingOutput(t *testing.T) {
 
 type longStringTool struct{}
 
-func (longStringTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "long_string", Returns: schemaruntime.String()}
+func (longStringTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "long_string", Returns: protocol.String()}
 }
 
 func (longStringTool) Call(context.Context, json.RawMessage) (any, error) {

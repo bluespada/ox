@@ -9,9 +9,7 @@ import (
 	"testing"
 
 	"github.com/bluespada/ox/internal/core/sessions"
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/events/payload"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 type recordingOutput struct {
@@ -36,17 +34,17 @@ func (o *recordingOutput) ToolCancel(name string) error {
 }
 func (o *recordingOutput) Writer() io.Writer { return o.writer }
 
-func turnRequest() *transport.Request {
-	return &transport.Request{Model: transport.Model{ID: "m"}}
+func turnRequest() *protocol.Request {
+	return &protocol.Request{Model: protocol.Model{ID: "m"}}
 }
 
 func TestShouldStampAgentAndSequenceOnPublishedEventsWhenTurnRuns(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventTextDelta, Delta: "hello"},
-		doneMessage(&transport.AssistantMessage{Text: "hello", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "hello"},
+		doneMessage(&protocol.AssistantMessage{Text: "hello", StopReason: protocol.StopReasonStop}),
 	}}}
-	var got []payload.TurnEvent
-	turn := Turn{AgentID: "agent-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev payload.TurnEvent) { got = append(got, ev) }}
+	var got []protocol.TurnEvent
+	turn := Turn{AgentID: "agent-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
 	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
@@ -62,13 +60,13 @@ func TestShouldStampAgentAndSequenceOnPublishedEventsWhenTurnRuns(t *testing.T) 
 			t.Errorf("event %d Seq = %d, want %d", i, ev.Seq, i+1)
 		}
 	}
-	if got[0].Type != events.EventTextDelta || got[0].Text != "hello" {
+	if got[0].Topic != protocol.EventTextDelta || got[0].Text != "hello" {
 		t.Errorf("event 0 = %+v, want text delta hello", got[0])
 	}
-	if got[1].Type != events.EventDone || got[1].Message != "hello" {
+	if got[1].Topic != protocol.EventDone || got[1].Message != "hello" {
 		t.Errorf("event 1 = %+v, want done hello", got[1])
 	}
-	if got[2].Type != events.EventTurnEnd || got[2].Error != "" {
+	if got[2].Topic != protocol.TopicTurnEnd || got[2].Error != "" {
 		t.Errorf("event 2 = %+v, want turn end without error", got[2])
 	}
 }
@@ -76,11 +74,11 @@ func TestShouldStampAgentAndSequenceOnPublishedEventsWhenTurnRuns(t *testing.T) 
 func TestShouldContinueSequenceWhenTurnGivenSeq(t *testing.T) {
 	seq := &Seq{}
 	seq.Next()
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{Text: "hello", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "hello", StopReason: protocol.StopReasonStop}),
 	}}}
-	var got []payload.TurnEvent
-	turn := Turn{Request: turnRequest(), Stream: script.stream, Seq: seq, Emit: func(ev payload.TurnEvent) { got = append(got, ev) }}
+	var got []protocol.TurnEvent
+	turn := Turn{Request: turnRequest(), Stream: script.stream, Seq: seq, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
 	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
@@ -91,46 +89,46 @@ func TestShouldContinueSequenceWhenTurnGivenSeq(t *testing.T) {
 }
 
 func TestShouldPublishReasoningEventWithoutTextWhenReasoningDeltaArrives(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{
+	script := &streamScript{events: [][]protocol.Event{
 		{
-			{Type: events.EventReasoningDelta, Delta: "think"},
-			{Type: events.EventTextDelta, Delta: "hello"},
-			doneMessage(&transport.AssistantMessage{Text: "hello", StopReason: transport.StopReasonStop}),
+			{Type: protocol.EventReasoningDelta, Delta: "think"},
+			{Type: protocol.EventTextDelta, Delta: "hello"},
+			doneMessage(&protocol.AssistantMessage{Text: "hello", StopReason: protocol.StopReasonStop}),
 		},
 	}}
-	var got []payload.TurnEvent
-	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev payload.TurnEvent) { got = append(got, ev) }}
+	var got []protocol.TurnEvent
+	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
 	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
-	if got[0].Type != events.EventReasoningDelta || got[0].Text != "" {
+	if got[0].Topic != protocol.EventReasoningDelta || got[0].Text != "" {
 		t.Fatalf("event 0 = %+v, want reasoning delta without text", got[0])
 	}
 }
 
 func TestShouldSkipEmptyReasoningDeltaWhenDeltaEmpty(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventReasoningDelta, Delta: ""},
-		doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventReasoningDelta, Delta: ""},
+		doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonStop}),
 	}}}
-	var got []payload.TurnEvent
-	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev payload.TurnEvent) { got = append(got, ev) }}
+	var got []protocol.TurnEvent
+	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
 	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	for _, ev := range got {
-		if ev.Type == events.EventReasoningDelta {
+		if ev.Topic == protocol.EventReasoningDelta {
 			t.Fatalf("published %+v, want no reasoning event for empty delta", ev)
 		}
 	}
 }
 
 func TestShouldPublishTextAndNewlineOnceWhenTextDeltaThenDone(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventTextDelta, Delta: "hi"},
-		doneMessage(&transport.AssistantMessage{Text: "hi", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "hi"},
+		doneMessage(&protocol.AssistantMessage{Text: "hi", StopReason: protocol.StopReasonStop}),
 	}}}
 	out := &recordingOutput{}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
@@ -147,8 +145,8 @@ func TestShouldPublishTextAndNewlineOnceWhenTextDeltaThenDone(t *testing.T) {
 }
 
 func TestShouldNotWriteNewlineWhenNoTextPrinted(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonStop}),
 	}}}
 	out := &recordingOutput{}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
@@ -162,19 +160,19 @@ func TestShouldNotWriteNewlineWhenNoTextPrinted(t *testing.T) {
 }
 
 func TestShouldPublishToolEventsAndLinesWhenToolRuns(t *testing.T) {
-	call := transport.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage("{}")}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage("{}")}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	var got []payload.TurnEvent
+	var got []protocol.TurnEvent
 	out := &recordingOutput{}
 	turn := Turn{
 		Request: turnRequest(),
 		Stream:  script.stream,
-		Borrow:  func(context.Context, io.Writer) (Tool, func(), error) { return tool, func() {}, nil },
-		Emit:    func(ev payload.TurnEvent) { got = append(got, ev) },
+		Borrow:  func(context.Context, io.Writer) (ModelTool, func(), error) { return tool, func() {}, nil },
+		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
 	if _, err := RunTurn(context.Background(), turn, out); err != nil {
@@ -183,10 +181,10 @@ func TestShouldPublishToolEventsAndLinesWhenToolRuns(t *testing.T) {
 	if len(got) != 5 {
 		t.Fatalf("published events = %d (%+v), want 5", len(got), got)
 	}
-	if got[1].Type != events.EventToolCallStart || got[1].Name != "calc" {
+	if got[1].Topic != protocol.EventToolCallStart || got[1].Name != "calc" {
 		t.Fatalf("event 1 = %+v, want tool call start calc", got[1])
 	}
-	if got[2].Type != events.EventToolCallEnd || got[2].Result != "42" {
+	if got[2].Topic != protocol.EventToolCallEnd || got[2].Result != "42" {
 		t.Fatalf("event 2 = %+v, want tool call end 42", got[2])
 	}
 	if len(out.lines) != 2 || out.lines[0] != "start:calc {}" || out.lines[1] != "end:calc 42 " {
@@ -196,44 +194,44 @@ func TestShouldPublishToolEventsAndLinesWhenToolRuns(t *testing.T) {
 
 func TestShouldPublishTurnEndWithErrorWhenStreamFails(t *testing.T) {
 	script := &streamScript{err: errors.New("boom")}
-	var got []payload.TurnEvent
-	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev payload.TurnEvent) { got = append(got, ev) }}
+	var got []protocol.TurnEvent
+	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
 	if _, err := RunTurn(context.Background(), turn, nil); err == nil {
 		t.Fatal("RunTurn() error = nil, want boom")
 	}
 	last := got[len(got)-1]
-	if last.Type != events.EventTurnEnd || last.Error != "boom" {
+	if last.Topic != protocol.TopicTurnEnd || last.Error != "boom" {
 		t.Fatalf("last event = %+v, want turn end boom", last)
 	}
 }
 
 func TestShouldPublishTurnCanceledWhenAgentCanceled(t *testing.T) {
-	var got []payload.TurnEvent
+	var got []protocol.TurnEvent
 	var built *Agent
 	turn := Turn{
 		Request: turnRequest(),
-		Stream: func(ctx context.Context, req *transport.Request) (transport.Stream, error) {
+		Stream: func(ctx context.Context, req *protocol.Request) (protocol.Stream, error) {
 			built.Cancel()
 			return nil, errors.New("stop")
 		},
 		Hooks: Hooks{OnAgent: func(a *Agent) { built = a }},
-		Emit:  func(ev payload.TurnEvent) { got = append(got, ev) },
+		Emit:  func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
 	if _, err := RunTurn(context.Background(), turn, nil); !errors.Is(err, ErrCanceled) {
 		t.Fatalf("RunTurn() error = %v, want ErrCanceled", err)
 	}
 	last := got[len(got)-1]
-	if last.Type != events.EventTurnCanceled || last.Error != "canceled" {
+	if last.Topic != protocol.TopicTurnCanceled || last.Error != "canceled" {
 		t.Fatalf("last event = %+v, want turn canceled", last)
 	}
 }
 
 func TestShouldAppendNewlineWhenPrintedTextThenStreamFails(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventTextDelta, Delta: "hi"},
-		{Type: events.EventError, Error: "boom"},
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "hi"},
+		{Type: protocol.EventError, Error: "boom"},
 	}}}
 	out := &recordingOutput{}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
@@ -247,22 +245,22 @@ func TestShouldAppendNewlineWhenPrintedTextThenStreamFails(t *testing.T) {
 }
 
 func TestShouldApplyCostAndReportUsageToHookWhenStepHasUsage(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{
 			Text:       "hello",
-			StopReason: transport.StopReasonStop,
-			Usage:      transport.Usage{Input: 10, Output: 5},
+			StopReason: protocol.StopReasonStop,
+			Usage:      protocol.Usage{Input: 10, Output: 5},
 		}),
 	}}}
-	cost := &transport.Cost{Total: 1.5}
-	var gotUsage *transport.Usage
+	cost := &protocol.Cost{Total: 1.5}
+	var gotUsage *protocol.Usage
 	var gotWindow int
 	turn := Turn{
 		Request:       turnRequest(),
 		Stream:        script.stream,
 		ContextWindow: 200000,
-		Cost:          func(*transport.Usage) *transport.Cost { return cost },
-		Hooks: Hooks{OnUsage: func(u *transport.Usage, window int) {
+		Cost:          func(*protocol.Usage) *protocol.Cost { return cost },
+		Hooks: Hooks{OnUsage: func(u *protocol.Usage, window int) {
 			gotUsage = u
 			gotWindow = window
 		}},
@@ -281,15 +279,15 @@ func TestShouldApplyCostAndReportUsageToHookWhenStepHasUsage(t *testing.T) {
 
 func TestShouldReturnBorrowErrorBeforeRunningWhenBorrowFails(t *testing.T) {
 	borrowErr := errors.New("no slot")
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonStop}),
 	}}}
-	var got []payload.TurnEvent
+	var got []protocol.TurnEvent
 	turn := Turn{
 		Request: turnRequest(),
 		Stream:  script.stream,
-		Borrow:  func(context.Context, io.Writer) (Tool, func(), error) { return nil, nil, borrowErr },
-		Emit:    func(ev payload.TurnEvent) { got = append(got, ev) },
+		Borrow:  func(context.Context, io.Writer) (ModelTool, func(), error) { return nil, nil, borrowErr },
+		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
 	if _, err := RunTurn(context.Background(), turn, nil); !errors.Is(err, borrowErr) {
@@ -309,7 +307,9 @@ func TestShouldReleaseBorrowedToolWhenTurnFails(t *testing.T) {
 	turn := Turn{
 		Request: turnRequest(),
 		Stream:  script.stream,
-		Borrow:  func(context.Context, io.Writer) (Tool, func(), error) { return &fakeTool{}, func() { released++ }, nil },
+		Borrow: func(context.Context, io.Writer) (ModelTool, func(), error) {
+			return &fakeTool{}, func() { released++ }, nil
+		},
 	}
 
 	if _, err := RunTurn(context.Background(), turn, nil); err == nil {
@@ -326,8 +326,8 @@ func TestShouldAppendUserAndStepsToStoreWhenStoreSet(t *testing.T) {
 		t.Fatalf("CreateStore error: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{Text: "hello", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "hello", StopReason: protocol.StopReasonStop}),
 	}}}
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Store: store, UserText: "hi"}
 
@@ -338,40 +338,40 @@ func TestShouldAppendUserAndStepsToStoreWhenStoreSet(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("entries = %d (%+v), want 2", len(entries), entries)
 	}
-	if entries[0].Message == nil || entries[0].Message.Role != transport.RoleUser || entries[0].Message.Text != "hi" {
+	if entries[0].Message == nil || entries[0].Message.Role != protocol.RoleUser || entries[0].Message.Text != "hi" {
 		t.Errorf("entry 0 = %+v, want user hi", entries[0])
 	}
-	if entries[1].Message == nil || entries[1].Message.Role != transport.RoleAssistant || entries[1].Message.Text != "hello" {
+	if entries[1].Message == nil || entries[1].Message.Role != protocol.RoleAssistant || entries[1].Message.Text != "hello" {
 		t.Errorf("entry 1 = %+v, want assistant hello", entries[1])
 	}
 }
 
 func TestShouldReturnStepErrorAndPublishTurnEndWhenOnStepFails(t *testing.T) {
 	stopErr := errors.New("stop")
-	script := &streamScript{events: [][]transport.Event{{
-		doneMessage(&transport.AssistantMessage{Text: "hello", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "hello", StopReason: protocol.StopReasonStop}),
 	}}}
-	var got []payload.TurnEvent
+	var got []protocol.TurnEvent
 	turn := Turn{
 		Request: turnRequest(),
 		Stream:  script.stream,
 		OnStep:  func(Step) error { return stopErr },
-		Emit:    func(ev payload.TurnEvent) { got = append(got, ev) },
+		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
 	if _, err := RunTurn(context.Background(), turn, nil); !errors.Is(err, stopErr) {
 		t.Fatalf("RunTurn() error = %v, want stop", err)
 	}
 	last := got[len(got)-1]
-	if last.Type != events.EventTurnEnd || last.Error != "stop" {
+	if last.Topic != protocol.TopicTurnEnd || last.Error != "stop" {
 		t.Fatalf("last event = %+v, want turn end stop", last)
 	}
 }
 
 func TestShouldUseDiscardOutputWhenOutputNil(t *testing.T) {
-	script := &streamScript{events: [][]transport.Event{{
-		{Type: events.EventTextDelta, Delta: "hello"},
-		doneMessage(&transport.AssistantMessage{Text: "hello", StopReason: transport.StopReasonStop}),
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "hello"},
+		doneMessage(&protocol.AssistantMessage{Text: "hello", StopReason: protocol.StopReasonStop}),
 	}}}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
 

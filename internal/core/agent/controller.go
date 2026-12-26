@@ -8,12 +8,12 @@ import (
 	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/core/state"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // EmitFunc publishes one controller event by name. event is a QueueEvent, so
 // the app maps it to its bus payload and fills the agent ID.
-type EmitFunc func(name string, event any)
+type EmitFunc func(topic protocol.Topic, event any)
 
 // Controller owns one agent's turn state machine. All state lives in the
 // actor it runs, and every transition is a message applied on the owner
@@ -249,7 +249,7 @@ func (c *Controller) startTurn(prompt string) {
 		OnDelivered: c.Delivered,
 		Seq:         c.seq,
 		OnAgent:     func(a *Agent) { c.current.Store(a) },
-		OnUsage: func(usage *transport.Usage, contextWindow int) {
+		OnUsage: func(usage *protocol.Usage, contextWindow int) {
 			c.send(UsageMsg{Usage: usage, ContextWindow: contextWindow})
 		},
 	}

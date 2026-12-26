@@ -1,4 +1,4 @@
-package runtime
+package protocol
 
 // Kind names one JavaScript value category. Kind values are open: register a
 // Spec for a new Kind in internal/runtime to make it usable in a Value.

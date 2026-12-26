@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/core/sessions"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 var (
@@ -49,7 +49,7 @@ type CompactionEvent struct {
 	Summary      string
 	DropRows     int
 	Error        string
-	Usage        *transport.Usage
+	Usage        *protocol.Usage
 	Aborted      bool
 }
 

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 type fixedRand struct{ bytes []byte }
@@ -36,12 +36,12 @@ func testOptions() StoreOptions {
 	}
 }
 
-func userMessage(text string) transport.Message {
-	return transport.Message{Role: transport.RoleUser, Text: text}
+func userMessage(text string) protocol.Message {
+	return protocol.Message{Role: protocol.RoleUser, Text: text}
 }
 
-func assistantMessage(text string) transport.Message {
-	return transport.Message{Role: transport.RoleAssistant, Text: text}
+func assistantMessage(text string) protocol.Message {
+	return protocol.Message{Role: protocol.RoleAssistant, Text: text}
 }
 
 func commitWrites(t *testing.T, storage Storage, writes ...StorageWrite) Seq {
@@ -72,9 +72,9 @@ func TestMemoryStorageConformance(t *testing.T) {
 	}
 
 	firstID, _ := storage.MintID(ctx)
-	first := EntryRecord{ID: EntryID(firstID), ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("one")}}
+	first := EntryRecord{ID: EntryID(firstID), ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{userMessage("one")}}
 	secondID, _ := storage.MintID(ctx)
-	second := EntryRecord{ID: EntryID(secondID), ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{assistantMessage("two")}}
+	second := EntryRecord{ID: EntryID(secondID), ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{assistantMessage("two")}}
 	commitWrites(t, storage, StorageWrite{Type: WriteEntry, Entry: &first}, StorageWrite{Type: WriteEntry, Entry: &second})
 
 	page, err := storage.ScanEntries(ctx, EntryQuery{ConversationID: RootConversationID, Order: Ascending}, 10, nil)
@@ -235,7 +235,7 @@ func TestStoreBasics(t *testing.T) {
 	if _, err := store.AppendMessage(ptrMessage(assistantMessage("two")), MessageMeta{Model: "m"}); err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}
-	want := []transport.Message{userMessage("one"), assistantMessage("two")}
+	want := []protocol.Message{userMessage("one"), assistantMessage("two")}
 	if got := store.Transcript(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Transcript() = %+v, want %+v", got, want)
 	}
@@ -277,7 +277,7 @@ func TestStoreBasics(t *testing.T) {
 	}
 }
 
-func ptrMessage(message transport.Message) *transport.Message { return &message }
+func ptrMessage(message protocol.Message) *protocol.Message { return &message }
 
 func TestStoreStageCommitDiscard(t *testing.T) {
 	root := t.TempDir()
@@ -325,7 +325,7 @@ func TestStoreRewindAndFork(t *testing.T) {
 	if err := store.Rewind(entries[1].ID); err != nil {
 		t.Fatalf("Rewind() error = %v", err)
 	}
-	want := []transport.Message{userMessage("one"), assistantMessage("two")}
+	want := []protocol.Message{userMessage("one"), assistantMessage("two")}
 	if got := store.Transcript(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("transcript after rewind = %+v, want %+v", got, want)
 	}
@@ -366,7 +366,7 @@ func TestJSONLRecovery(t *testing.T) {
 	root := ConversationRecord{ID: RootConversationID}
 	commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
 	id, _ := storage.MintID(context.Background())
-	entry := EntryRecord{ID: EntryID(id), ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("hi")}}
+	entry := EntryRecord{ID: EntryID(id), ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{userMessage("hi")}}
 	commitWrites(t, storage, StorageWrite{Type: WriteEntry, Entry: &entry})
 	if err := storage.Close(context.Background()); err != nil {
 		t.Fatal(err)
@@ -433,9 +433,9 @@ func TestJSONLMultipleBatchesAndSidecars(t *testing.T) {
 	doc.History = ""
 	doc.Fork = ""
 	firstID, _ := storage.MintID(context.Background())
-	first := EntryRecord{ID: EntryID(firstID), ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{userMessage("one")}}
+	first := EntryRecord{ID: EntryID(firstID), ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{userMessage("one")}}
 	secondID, _ := storage.MintID(context.Background())
-	second := EntryRecord{ID: EntryID(secondID), ConversationID: RootConversationID, Kind: "message", Model: []transport.Message{assistantMessage("two")}}
+	second := EntryRecord{ID: EntryID(secondID), ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{assistantMessage("two")}}
 	var seqs []Seq
 	_, err = storage.Commit(context.Background(), [][]StorageWrite{
 		{
@@ -505,7 +505,7 @@ func TestLegacyJSONCMigration(t *testing.T) {
 		t.Fatalf("OpenStore(legacy) error = %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	want := []transport.Message{userMessage("hi"), assistantMessage("hello")}
+	want := []protocol.Message{userMessage("hi"), assistantMessage("hello")}
 	if got := store.Transcript(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("migrated Transcript() = %+v, want %+v", got, want)
 	}
@@ -540,7 +540,7 @@ func TestSessionDocumentsTasksAndSubmissions(t *testing.T) {
 			return err
 		}
 		conversationID = RootConversationID
-		entry, err := tx.AppendEntry(conversationID, EntryDraft{Kind: "message", Model: []transport.Message{userMessage("hi")}})
+		entry, err := tx.AppendEntry(conversationID, EntryDraft{Kind: "message", Model: []protocol.Message{userMessage("hi")}})
 		if err != nil {
 			return err
 		}
@@ -660,7 +660,7 @@ func TestForkCopiesDocuments(t *testing.T) {
 		if _, err := tx.CreateRootConversation(); err != nil {
 			return err
 		}
-		entry, err := tx.AppendEntry(RootConversationID, EntryDraft{Kind: "message", Model: []transport.Message{userMessage("hi")}})
+		entry, err := tx.AppendEntry(RootConversationID, EntryDraft{Kind: "message", Model: []protocol.Message{userMessage("hi")}})
 		if err != nil {
 			return err
 		}
@@ -853,7 +853,7 @@ func TestSessionConcurrentCommits(t *testing.T) {
 	for i := 0; i < count; i++ {
 		go func(n int) {
 			errs <- session.Commit(ctx, func(tx *Tx) error {
-				_, err := tx.AppendEntry(RootConversationID, EntryDraft{Kind: "message", Model: []transport.Message{userMessage(fmt.Sprintf("%d", n))}})
+				_, err := tx.AppendEntry(RootConversationID, EntryDraft{Kind: "message", Model: []protocol.Message{userMessage(fmt.Sprintf("%d", n))}})
 				return err
 			})
 		}(i)

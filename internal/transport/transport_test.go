@@ -13,9 +13,9 @@ import (
 
 func TestShouldReplayEventsAfterFromSeqForMatchingScope(t *testing.T) {
 	hub := New()
-	hub.Publish(protocol.Event{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "first"})
-	hub.Publish(protocol.Event{Channel: protocol.ChannelAgent, AgentID: "a2", Topic: "other"})
-	hub.Publish(protocol.Event{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "second"})
+	hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "first"})
+	hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "a2", Topic: "other"})
+	hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "second"})
 
 	ch, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: "a1", FromSeq: 1})
 	defer cancel()
@@ -34,9 +34,9 @@ func TestShouldDropSlowSubscriberWithoutBlockingPublish(t *testing.T) {
 	_, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelTheme})
 	defer cancel()
 	for i := 0; i < SubscriberBuffer+10; i++ {
-		hub.Publish(protocol.Event{Channel: protocol.ChannelTheme, Revision: uint64(i + 1)})
+		hub.Publish(protocol.Envelope{Channel: protocol.ChannelTheme, Revision: uint64(i + 1)})
 	}
-	if got := hub.Publish(protocol.Event{Channel: protocol.ChannelTheme}); got != uint64(SubscriberBuffer+11) {
+	if got := hub.Publish(protocol.Envelope{Channel: protocol.ChannelTheme}); got != uint64(SubscriberBuffer+11) {
 		t.Fatalf("Publish seq = %d, want %d", got, SubscriberBuffer+11)
 	}
 }
@@ -63,7 +63,7 @@ func TestShouldStreamEventsOverMemoryConnection(t *testing.T) {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
 	defer sub.Cancel()
-	if _, err := client.Publish(ctx, protocol.Event{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "hello"}); err != nil {
+	if _, err := client.Publish(ctx, protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "hello"}); err != nil {
 		t.Fatalf("Publish() error = %v", err)
 	}
 	select {
@@ -92,7 +92,7 @@ func TestShouldStreamEventsOverIPCSocket(t *testing.T) {
 	}
 	client := NewClient(conn)
 	defer client.Close()
-	if _, err := client.Publish(ctx, protocol.Event{Channel: protocol.ChannelTheme, Topic: "theme.switched"}); err != nil {
+	if _, err := client.Publish(ctx, protocol.Envelope{Channel: protocol.ChannelTheme, Topic: "theme.switched"}); err != nil {
 		t.Fatalf("Publish() error = %v", err)
 	}
 	sub, err := client.Subscribe(ctx, protocol.SubscribeRequest{Channel: protocol.ChannelTheme, FromSeq: 0})

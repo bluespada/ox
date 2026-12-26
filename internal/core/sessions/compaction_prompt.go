@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // SummarizePrompt splits one summarization into the system prompt and the
@@ -37,11 +37,11 @@ func historyPrompt(prep *CompactionPreparation) (system, prompt string) {
 	return summarizationSystemPrompt, b.String()
 }
 
-func turnPrefixPromptFor(messages []transport.Message) string {
+func turnPrefixPromptFor(messages []protocol.Message) string {
 	return "# Conversation\n" + serializeConversation(messages) + "\n\n# Instructions\n" + turnPrefixPrompt
 }
 
-func combineUsage(a, b *transport.Usage) *transport.Usage {
+func combineUsage(a, b *protocol.Usage) *protocol.Usage {
 	if a == nil {
 		return b
 	}
@@ -57,16 +57,16 @@ func combineUsage(a, b *transport.Usage) *transport.Usage {
 	return &total
 }
 
-func serializeConversation(messages []transport.Message) string {
+func serializeConversation(messages []protocol.Message) string {
 	parts := make([]string, 0, len(messages))
 	for i := range messages {
 		message := &messages[i]
 		switch message.Role {
-		case transport.RoleUser:
+		case protocol.RoleUser:
 			if message.Text != "" {
 				parts = append(parts, "[User]: "+message.Text)
 			}
-		case transport.RoleAssistant:
+		case protocol.RoleAssistant:
 			if message.Text != "" {
 				parts = append(parts, "[Assistant]: "+message.Text)
 			}
@@ -77,7 +77,7 @@ func serializeConversation(messages []transport.Message) string {
 				}
 				parts = append(parts, "[Assistant tool calls]: "+strings.Join(calls, "; "))
 			}
-		case transport.RoleTool:
+		case protocol.RoleTool:
 			if message.Text != "" {
 				parts = append(parts, "[Tool result]: "+truncateToolResult(message.Text))
 			}
@@ -113,7 +113,7 @@ func itoa(value int) string {
 
 // extractFileOps records the file paths the session read and modified, so the
 // summary can point the next model at the files that matter.
-func extractFileOps(groups ...[]transport.Message) (readFiles, modifiedFiles []string) {
+func extractFileOps(groups ...[]protocol.Message) (readFiles, modifiedFiles []string) {
 	read := map[string]bool{}
 	modified := map[string]bool{}
 	for _, messages := range groups {

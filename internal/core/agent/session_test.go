@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/bluespada/ox/internal/core/sessions"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldCreateSessionOnFirstEnsureWhenNoneActive(t *testing.T) {
@@ -162,7 +162,7 @@ func createTestSession(t *testing.T, root, cwd string) string {
 	if err != nil {
 		t.Fatalf("CreateStore error: %v", err)
 	}
-	message := transport.Message{Role: transport.RoleUser, Text: "hello"}
+	message := protocol.Message{Role: protocol.RoleUser, Text: "hello"}
 	if _, err := store.AppendMessage(&message, sessions.MessageMeta{}); err != nil {
 		t.Fatalf("AppendMessage error: %v", err)
 	}

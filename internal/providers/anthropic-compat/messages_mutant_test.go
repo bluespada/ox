@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldTrimTrailingSlashBeforeStrippingV1WhenBuildingSDKBaseURL(t *testing.T) {
@@ -23,15 +23,15 @@ func TestShouldOverrideAPIKeyHeaderWhenConfiguredHeaderHasAPIKey(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := New(transport.ClientConfig{
+	client := New(protocol.ClientConfig{
 		BaseURL:    server.URL.String(),
 		APIKey:     "sk-ant",
 		Headers:    map[string]string{"X-Api-Key": "header-ant"},
 		HTTPClient: server.HTTPClient,
 	})
-	stream, err := client.StreamMessages(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "claude-x"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := client.StreamMessages(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "claude-x"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamMessages error: %v", err)
@@ -54,13 +54,13 @@ func TestShouldUseNoToolOutputWhenMessagesToolResultHasEmptyText(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := New(transport.ClientConfig{BaseURL: server.URL.String(), APIKey: "sk-ant", HTTPClient: server.HTTPClient})
-	req := &transport.Request{
-		Model: transport.Model{ID: "claude-x"},
-		Messages: []transport.Message{
-			{Role: transport.RoleUser, Text: "hi"},
-			{Role: transport.RoleAssistant, ToolCalls: []transport.ToolCall{{ID: "toolu_1", Name: "codemode", Arguments: json.RawMessage(`{}`)}}},
-			{Role: transport.RoleTool, ToolCallID: "toolu_1", ToolName: "codemode", Text: ""},
+	client := New(protocol.ClientConfig{BaseURL: server.URL.String(), APIKey: "sk-ant", HTTPClient: server.HTTPClient})
+	req := &protocol.Request{
+		Model: protocol.Model{ID: "claude-x"},
+		Messages: []protocol.Message{
+			{Role: protocol.RoleUser, Text: "hi"},
+			{Role: protocol.RoleAssistant, ToolCalls: []protocol.ToolCall{{ID: "toolu_1", Name: "codemode", Arguments: json.RawMessage(`{}`)}}},
+			{Role: protocol.RoleTool, ToolCallID: "toolu_1", ToolName: "codemode", Text: ""},
 		},
 	}
 	stream, err := client.StreamMessages(context.Background(), req)

@@ -9,10 +9,8 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/core/bus"
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/events/payload"
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tools"
 )
 
 func TestShouldRunHooksInOrderWhenToolSucceeds(t *testing.T) {
@@ -140,8 +138,8 @@ type blockingTool struct {
 	started chan struct{}
 }
 
-func (b *blockingTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "blocking", Returns: schemaruntime.String()}
+func (b *blockingTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "blocking", Returns: protocol.String()}
 }
 
 func (b *blockingTool) Call(ctx context.Context, _ json.RawMessage) (any, error) {
@@ -167,7 +165,7 @@ func TestShouldCancelRunningToolWhenBusEmitsCancelSignal(t *testing.T) {
 		done <- callErr
 	}()
 	<-tool.started
-	if err := eventBus.Emit(events.EventToolCancel, payload.ToolCancelPayload{}); err != nil {
+	if err := eventBus.Emit(string(protocol.TopicToolCancel), protocol.ToolCancelPayload{}); err != nil {
 		t.Fatalf("Emit() error = %v", err)
 	}
 	select {
@@ -186,8 +184,8 @@ func TestShouldEmitLifecycleEventsWhenBusConfigured(t *testing.T) {
 		t.Fatalf("bus.New() error = %v", err)
 	}
 	t.Cleanup(func() { _ = eventBus.Shutdown(context.Background()) })
-	starts := make(chan payload.ToolCallPayload, 4)
-	if err := eventBus.On(events.EventToolStart, func(_ context.Context, event payload.ToolCallPayload) {
+	starts := make(chan protocol.ToolPayload, 4)
+	if err := eventBus.On(string(protocol.TopicToolStart), func(_ context.Context, event protocol.ToolPayload) {
 		starts <- event
 	}); err != nil {
 		t.Fatalf("On() error = %v", err)

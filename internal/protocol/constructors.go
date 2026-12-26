@@ -1,4 +1,4 @@
-package runtime
+package protocol
 
 // Null returns the JavaScript null value type.
 func Null() Value { return Value{Kind: KindNull} }

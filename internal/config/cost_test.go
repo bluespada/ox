@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldDecodeModelCostRatesWhenPresent(t *testing.T) {
@@ -43,7 +43,7 @@ func TestShouldRejectNegativeModelCostWhenDecodingModels(t *testing.T) {
 }
 
 func TestShouldReturnNilCostWhenRatesOrUsageMissing(t *testing.T) {
-	usage := &transport.Usage{Input: 1}
+	usage := &protocol.Usage{Input: 1}
 	if got := CalculateCost(nil, usage); got != nil {
 		t.Errorf("CalculateCost(nil, usage) = %+v, want nil", got)
 	}
@@ -54,7 +54,7 @@ func TestShouldReturnNilCostWhenRatesOrUsageMissing(t *testing.T) {
 
 func TestShouldPriceEachTokenBucketWhenCalculateCostCalled(t *testing.T) {
 	rates := &ModelCost{Input: 3, Output: 15, CacheRead: 0.3, CacheWrite: 3.75}
-	usage := &transport.Usage{Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000, CacheWrite: 1_000_000}
+	usage := &protocol.Usage{Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000, CacheWrite: 1_000_000}
 
 	cost := CalculateCost(rates, usage)
 	if cost == nil {
@@ -83,7 +83,7 @@ func TestShouldPriceEachTokenBucketWhenCalculateCostCalled(t *testing.T) {
 func TestShouldChargeLongCacheWritesAtDoubleInputWhenCacheWrite1hSet(t *testing.T) {
 	rates := &ModelCost{Input: 2, CacheWrite: 5}
 	long := 1_000_000
-	usage := &transport.Usage{CacheWrite: 2_000_000, CacheWrite1h: &long}
+	usage := &protocol.Usage{CacheWrite: 2_000_000, CacheWrite1h: &long}
 
 	cost := CalculateCost(rates, usage)
 	if cost == nil {
@@ -97,7 +97,7 @@ func TestShouldChargeLongCacheWritesAtDoubleInputWhenCacheWrite1hSet(t *testing.
 func TestShouldClampLongCacheWritesWhenCacheWrite1hExceedsCacheWrite(t *testing.T) {
 	rates := &ModelCost{Input: 2, CacheWrite: 5}
 	long := 5_000_000
-	usage := &transport.Usage{CacheWrite: 1_000_000, CacheWrite1h: &long}
+	usage := &protocol.Usage{CacheWrite: 1_000_000, CacheWrite1h: &long}
 
 	cost := CalculateCost(rates, usage)
 	if cost == nil {
@@ -110,7 +110,7 @@ func TestShouldClampLongCacheWritesWhenCacheWrite1hExceedsCacheWrite(t *testing.
 
 func TestShouldTreatNonFiniteRateAsZeroWhenCalculatingCost(t *testing.T) {
 	rates := &ModelCost{Input: math.NaN(), Output: 1}
-	usage := &transport.Usage{Input: 1_000_000, Output: 1_000_000}
+	usage := &protocol.Usage{Input: 1_000_000, Output: 1_000_000}
 
 	cost := CalculateCost(rates, usage)
 	if cost == nil {

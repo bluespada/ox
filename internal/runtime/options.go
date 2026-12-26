@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/qjs"
 )
 
@@ -41,10 +42,10 @@ type Options struct {
 	Middleware *ToolMiddleware
 }
 
-// EventEmitter publishes one named event with its payload. The app supplies
-// one backed by its bus or listener.
+// EventEmitter publishes one event topic with its payload. The app supplies
+// one backed by its transport.
 type EventEmitter interface {
-	Emit(name string, event any)
+	Emit(topic protocol.Topic, event any)
 }
 
 // DefaultOptions returns bounded sandboxed runtime defaults.

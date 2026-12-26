@@ -1,8 +1,8 @@
 // Package tools defines the contract shared by concrete tools.
 //
-// A Tool pairs a [schematools.Tool] definition with one Call implementation.
-// The core runtime binds each tool as a codemode opcode and the app renders
-// its declaration into the system prompt. Concrete tools live in
+// A Function pairs a [FunctionDefinition] with one Call implementation.
+// The core runtime binds each function as a codemode opcode and the app
+// renders its declaration into the system prompt. Concrete tools live in
 // internal/tools/<name>, one package per tool.
 package tools
 
@@ -12,19 +12,17 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-
-	schematools "github.com/bluespada/ox/internal/schema/tools"
 )
 
 // ErrInvalidArguments reports tool arguments that do not decode or fail the
 // tool's own validation.
 var ErrInvalidArguments = errors.New("tools: invalid arguments")
 
-// Tool is one executable tool.
-type Tool interface {
-	// Definition describes the tool name, parameters, return type, and
+// Function is one runnable codemode function.
+type Function interface {
+	// Definition describes the function name, parameters, return type, and
 	// examples.
-	Definition() schematools.Tool
+	Definition() FunctionDefinition
 	// Call runs the tool with JSON object arguments keyed by parameter name.
 	// The result is a string or a Go struct or map converted to a JavaScript
 	// value by the opcode bridge.

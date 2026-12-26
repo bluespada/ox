@@ -13,10 +13,7 @@ import (
 
 	"github.com/bluespada/qjs"
 
-	"github.com/bluespada/ox/internal/schema/events/payload"
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 )
 
@@ -57,7 +54,7 @@ var ErrInvalidToolArguments = errors.New("runtime: invalid tool arguments")
 type CodemodeTool struct {
 	options    Options
 	out        io.Writer
-	registry   *ToolRegistry
+	registry   *FunctionRegistry
 	middleware *ToolMiddleware
 
 	run    chan struct{}
@@ -87,13 +84,13 @@ type vmState struct {
 // the first call and reused by later calls so globalThis state persists across
 // calls; Close releases it. When options carries a bus, the tool emits
 // lifecycle events and cancels the running codemode call on an
-// events.EventToolCancel signal.
-func NewCodemodeTool(options *Options, out io.Writer, list ...tools.Tool) *CodemodeTool {
-	registry := NewToolRegistry()
+// protocol.TopicToolCancel signal.
+func NewCodemodeTool(options *Options, out io.Writer, list ...tools.Function) *CodemodeTool {
+	registry := NewFunctionRegistry()
 	for _, tool := range list {
 		registry.Register(tool)
 	}
-	registry.Register(&toolsSearchTool{registry: registry})
+	registry.Register(&toolsSearchFunction{registry: registry})
 	middleware := NewToolMiddleware()
 	if options.Middleware != nil {
 		middleware.hooks = append(middleware.hooks, options.Middleware.hooks...)
@@ -105,7 +102,7 @@ func NewCodemodeTool(options *Options, out io.Writer, list ...tools.Tool) *Codem
 	codemode.run <- struct{}{}
 	if options.CancelSignals != nil {
 		if remove, err := options.CancelSignals(func(name string) {
-			codemode.cancelCurrent(payload.ToolCancelPayload{Name: name})
+			codemode.cancelCurrent(protocol.ToolCancelPayload{Name: name})
 		}); err == nil {
 			codemode.vm.Store(&vmState{unsub: remove})
 		}
@@ -146,7 +143,7 @@ func (t *CodemodeTool) setCurrentTool(name string) {
 // tool, which cancels any running call). Reading the state pointer is enough:
 // a signal racing clearCall sees a stale state whose cancel is already a
 // no-op after its context ended.
-func (t *CodemodeTool) cancelCurrent(signal payload.ToolCancelPayload) {
+func (t *CodemodeTool) cancelCurrent(signal protocol.ToolCancelPayload) {
 	state := t.state.Load()
 	if state == nil || state.cancel == nil {
 		return
@@ -247,8 +244,8 @@ func (t *CodemodeTool) dropRuntime(rt *Runtime, rtCancel context.CancelFunc) {
 }
 
 // Definition returns the codemode tool schema.
-func (t *CodemodeTool) Definition() transport.Tool {
-	return transport.Tool{
+func (t *CodemodeTool) Definition() protocol.ToolDefinition {
+	return protocol.ToolDefinition{
 		Name:        CodemodeName,
 		Description: CodemodeDescription,
 		Parameters:  json.RawMessage(codemodeParameters),
@@ -319,13 +316,12 @@ func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (str
 // function saved in the reused VM sees the current call's context.
 func (r *Runtime) bindTools(
 	callCtx func() context.Context,
-	registry *ToolRegistry,
-	middleware *ToolMiddleware,
+	registry *FunctionRegistry, middleware *ToolMiddleware,
 	onStart func(name string),
 ) error {
 	for _, tool := range registry.List() {
 		definition := tool.Definition()
-		if err := ValidateTool(definition); err != nil {
+		if err := ValidateFunction(definition); err != nil {
 			return err
 		}
 		if strings.Contains(definition.Name, ".") {
@@ -406,9 +402,9 @@ func opcodeResult(ctx *qjs.Context, result any) (*qjs.Value, error) {
 		return ctx.NewString(text), nil
 	}
 	switch proxy := result.(type) {
-	case schemaruntime.ProxyValue:
+	case protocol.ProxyValue:
 		return ctx.NewProxyValue(proxy.Value), nil
-	case *schemaruntime.ProxyValue:
+	case *protocol.ProxyValue:
 		if proxy == nil {
 			return ctx.NewUndefined(), nil
 		}
@@ -417,7 +413,7 @@ func opcodeResult(ctx *qjs.Context, result any) (*qjs.Value, error) {
 	return qjs.ToJsValue(ctx, result)
 }
 
-func opcodeArguments(definition schematools.Tool, jsArgs []*qjs.Value) (json.RawMessage, error) {
+func opcodeArguments(definition tools.FunctionDefinition, jsArgs []*qjs.Value) (json.RawMessage, error) {
 	names := make(map[string]struct{}, len(definition.Parameters))
 	for _, parameter := range definition.Parameters {
 		names[parameter.Name] = struct{}{}
@@ -462,9 +458,9 @@ func mergeNamedArguments(values, object map[string]any, names map[string]struct{
 	return matched
 }
 
-func acceptsObject(kind schemaruntime.Kind) bool {
+func acceptsObject(kind protocol.Kind) bool {
 	switch kind {
-	case schemaruntime.KindObject, schemaruntime.KindMap, schemaruntime.KindAny:
+	case protocol.KindObject, protocol.KindMap, protocol.KindAny:
 		return true
 	default:
 		return false

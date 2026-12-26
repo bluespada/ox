@@ -9,8 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 )
 
@@ -22,31 +21,31 @@ type arguments struct {
 	Content string `json:"content"`
 }
 
-// Tool is the write tool.
-type Tool struct {
+// WriteFunction is the write tool.
+type WriteFunction struct {
 	cwd string
 }
 
 // New returns the write tool for cwd.
-func New(cwd string) []tools.Tool {
-	return []tools.Tool{&Tool{cwd: cwd}}
+func New(cwd string) []tools.Function {
+	return []tools.Function{&WriteFunction{cwd: cwd}}
 }
 
 // Definition returns the write tool schema.
-func (t *Tool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (t *WriteFunction) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        Name,
 		Description: "Write content to a file. Creates the file if it does not exist, overwrites it if it does, and creates parent directories.",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("path", "Path to the file to write (relative or absolute).", schemaruntime.String()),
-			schemaruntime.Required("content", "Content to write to the file.", schemaruntime.String()),
+		Parameters: []protocol.Property{
+			protocol.Required("path", "Path to the file to write (relative or absolute).", protocol.String()),
+			protocol.Required("content", "Content to write to the file.", protocol.String()),
 		},
-		Returns: schemaruntime.String(),
+		Returns: protocol.String(),
 	}
 }
 
 // Call writes content to the file.
-func (t *Tool) Call(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *WriteFunction) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

@@ -1,4 +1,4 @@
-package transport
+package protocol
 
 import (
 	"encoding/json"
@@ -78,7 +78,7 @@ type ToolCall struct {
 	ArgumentsError string          `json:"argumentsError,omitempty"`
 }
 
-type Tool struct {
+type ToolDefinition struct {
 	Name        string
 	Description string
 	Parameters  json.RawMessage
@@ -94,7 +94,7 @@ type Request struct {
 	Model       Model
 	System      string
 	Messages    []Message
-	Tools       []Tool
+	Tools       []ToolDefinition
 	Effort      string
 	Temperature *float64
 }
@@ -145,7 +145,9 @@ type AssistantMessage struct {
 	Error              string
 }
 
-type Event struct {
+// StreamEvent is one provider stream chunk: a text delta, a tool call, a
+// done or error signal.
+type StreamEvent struct {
 	Type       string
 	Delta      string
 	ToolCall   *ToolCall
@@ -155,9 +157,13 @@ type Event struct {
 	DurationMs int64
 }
 
+// Event is the stream chunk alias kept for providers that named the stream
+// event type before it moved here.
+type Event = StreamEvent
+
 // Stream yields events until a done or error event, then io.EOF.
 type Stream interface {
-	Next() (Event, error)
+	Next() (StreamEvent, error)
 	Close() error
 }
 

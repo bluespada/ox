@@ -6,9 +6,7 @@ import (
 	"io"
 
 	"github.com/bluespada/ox/internal/core/sessions"
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/events/payload"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // TurnOutput is where a turn reports its visible output. The line-mode
@@ -88,16 +86,16 @@ type Turn struct {
 	// Seq numbers the turn's events; nil starts a fresh sequence.
 	Seq *Seq
 	// Request carries the model, system prompt, history, and user input.
-	Request *transport.Request
+	Request *protocol.Request
 	// Stream opens the provider stream for each request.
 	Stream StreamFunc
 	// Borrow leases the codemode tool for the turn and returns its release.
 	// Nil runs without tools.
-	Borrow func(ctx context.Context, out io.Writer) (Tool, func(), error)
+	Borrow func(ctx context.Context, out io.Writer) (ModelTool, func(), error)
 	// OnStep runs after one response completes, before the next request.
 	OnStep func(Step) error
 	// Emit publishes one stamped turn event; nil drops events.
-	Emit func(payload.TurnEvent)
+	Emit func(protocol.TurnEvent)
 	// Hooks connect the turn to steering, follow-up, and the controller.
 	Hooks Hooks
 	// Store persists the user message and each completed step; nil keeps the
@@ -108,7 +106,7 @@ type Turn struct {
 	// ContextWindow is the model's context window, handed to Hooks.OnUsage.
 	ContextWindow int
 	// Cost prices one response at the model's rates; nil leaves cost unset.
-	Cost func(usage *transport.Usage) *transport.Cost
+	Cost func(usage *protocol.Usage) *protocol.Cost
 }
 
 // RunTurn runs one turn: it publishes the turn's events, runs the agent until
@@ -122,7 +120,7 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 	if seq == nil {
 		seq = &Seq{}
 	}
-	publish := func(ev payload.TurnEvent) {
+	publish := func(ev protocol.TurnEvent) {
 		if t.Emit == nil {
 			return
 		}
@@ -131,25 +129,25 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 		t.Emit(ev)
 	}
 	printed := false
-	onEvent := func(ev transport.Event) error {
+	onEvent := func(ev protocol.Event) error {
 		switch ev.Type {
-		case events.EventReasoningDelta:
+		case protocol.EventReasoningDelta:
 			if ev.Delta == "" {
 				return nil
 			}
-			publish(payload.TurnEvent{Type: events.EventReasoningDelta})
+			publish(protocol.TurnEvent{Topic: protocol.EventReasoningDelta})
 			return nil
-		case events.EventTextDelta:
+		case protocol.EventTextDelta:
 			if ev.Delta == "" {
 				return nil
 			}
-			publish(payload.TurnEvent{Type: events.EventTextDelta, Text: ev.Delta})
+			publish(protocol.TurnEvent{Topic: protocol.EventTextDelta, Text: ev.Delta})
 			if err := out.Text(ev.Delta); err != nil {
 				return err
 			}
 			printed = true
-		case events.EventDone, events.EventError:
-			done := payload.TurnEvent{Type: ev.Type, Error: ev.Error}
+		case protocol.EventDone, protocol.EventError:
+			done := protocol.TurnEvent{Topic: protocol.Topic(ev.Type), Error: ev.Error}
 			if ev.Message != nil {
 				done.Message = ev.Message.Text
 			}
@@ -159,29 +157,29 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			}
 			printed = false
 			return out.Newline()
-		case events.EventToolCallStart:
+		case protocol.EventToolCallStart:
 			if ev.ToolCall == nil {
 				return nil
 			}
-			publish(payload.TurnEvent{Type: events.EventToolCallStart, Name: ev.ToolCall.Name, Arguments: ev.ToolCall.Arguments})
+			publish(protocol.TurnEvent{Topic: protocol.EventToolCallStart, Name: ev.ToolCall.Name, Arguments: ev.ToolCall.Arguments})
 			return out.ToolStart(ev.ToolCall.Name, string(ev.ToolCall.Arguments))
-		case events.EventToolCallEnd:
+		case protocol.EventToolCallEnd:
 			if ev.ToolCall == nil {
 				return nil
 			}
-			publish(payload.TurnEvent{Type: events.EventToolCallEnd, Name: ev.ToolCall.Name, Result: ev.Result, Error: ev.Error, DurationMs: ev.DurationMs})
+			publish(protocol.TurnEvent{Topic: protocol.EventToolCallEnd, Name: ev.ToolCall.Name, Result: ev.Result, Error: ev.Error, DurationMs: ev.DurationMs})
 			return out.ToolEnd(ev.ToolCall.Name, ev.Result, ev.Error)
-		case events.EventToolCallCanceled:
+		case protocol.EventToolCallCanceled:
 			if ev.ToolCall == nil {
 				return nil
 			}
-			publish(payload.TurnEvent{Type: events.EventToolCallCanceled, Name: ev.ToolCall.Name, Canceled: true, DurationMs: ev.DurationMs})
+			publish(protocol.TurnEvent{Topic: protocol.EventToolCallCanceled, Name: ev.ToolCall.Name, Canceled: true, DurationMs: ev.DurationMs})
 			return out.ToolCancel(ev.ToolCall.Name)
 		}
 		return nil
 	}
 	if t.Store != nil {
-		user := transport.Message{Role: transport.RoleUser, Text: t.UserText}
+		user := protocol.Message{Role: protocol.RoleUser, Text: t.UserText}
 		if _, err := t.Store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
 			return nil, err
 		}
@@ -212,7 +210,7 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 		_, err := t.Store.AppendMessage(&step.Message, meta)
 		return err
 	}
-	var tools []Tool
+	var tools []ModelTool
 	release := func() {}
 	if t.Borrow != nil {
 		tool, releaseTool, err := t.Borrow(ctx, out.Writer())
@@ -220,7 +218,7 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			return nil, err
 		}
 		release = releaseTool
-		tools = []Tool{tool}
+		tools = []ModelTool{tool}
 	}
 	defer release()
 	built := New(t.AgentID, Options{
@@ -236,15 +234,15 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 	steps, err := built.Run(ctx, t.Stream, t.Request, onEvent)
 	if err != nil {
 		if errors.Is(err, ErrCanceled) {
-			publish(payload.TurnEvent{Type: events.EventTurnCanceled, Error: "canceled"})
+			publish(protocol.TurnEvent{Topic: protocol.TopicTurnCanceled, Error: "canceled"})
 		} else {
-			publish(payload.TurnEvent{Type: events.EventTurnEnd, Error: err.Error()})
+			publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, Error: err.Error()})
 		}
 		if printed {
 			_ = out.Newline()
 		}
 		return nil, err
 	}
-	publish(payload.TurnEvent{Type: events.EventTurnEnd})
+	publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd})
 	return steps, nil
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/bluespada/ox/internal/tools"
 )
 
-func callShell(t *testing.T, tool tools.Tool, raw string) (Result, error) {
+func callShell(t *testing.T, tool tools.Function, raw string) (Result, error) {
 	t.Helper()
 	result, err := tool.Call(context.Background(), json.RawMessage(raw))
 	if err != nil {
@@ -86,9 +86,9 @@ func TestShouldMarkTimedOutWhenCommandExceedsTimeout(t *testing.T) {
 
 func TestShouldReturnRunningStatusWithoutBlockingWhenShellOutputCalled(t *testing.T) {
 	list := New(t.TempDir(), "/bin/sh")
-	shellTool, outputTool, killTool := list[0], list[1], list[2]
+	shellFunction, outputFunction, killFunction := list[0], list[1], list[2]
 
-	started, err := callShell(t, shellTool, `{"command":"sleep 5","background":true}`)
+	started, err := callShell(t, shellFunction, `{"command":"sleep 5","background":true}`)
 	if err != nil {
 		t.Fatalf("shell Call() error = %v", err)
 	}
@@ -99,7 +99,7 @@ func TestShouldReturnRunningStatusWithoutBlockingWhenShellOutputCalled(t *testin
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
 	}
-	got, err := outputTool.Call(context.Background(), raw)
+	got, err := outputFunction.Call(context.Background(), raw)
 	if err != nil {
 		t.Fatalf("shell_output Call() error = %v", err)
 	}
@@ -107,20 +107,20 @@ func TestShouldReturnRunningStatusWithoutBlockingWhenShellOutputCalled(t *testin
 	if !result.Running || result.ExitCode != nil {
 		t.Fatalf("shell_output = %+v, want running without exit code", result)
 	}
-	if _, err := killTool.Call(context.Background(), raw); err != nil {
+	if _, err := killFunction.Call(context.Background(), raw); err != nil {
 		t.Fatalf("shell_kill Call() error = %v", err)
 	}
 }
 
 func TestShouldReturnAccumulatedOutputWhenBackgroundCommandExits(t *testing.T) {
 	list := New(t.TempDir(), "/bin/sh")
-	shellTool, outputTool := list[0], list[1]
+	shellFunction, outputFunction := list[0], list[1]
 
-	started, err := callShell(t, shellTool, `{"command":"printf ready","background":true}`)
+	started, err := callShell(t, shellFunction, `{"command":"printf ready","background":true}`)
 	if err != nil {
 		t.Fatalf("shell Call() error = %v", err)
 	}
-	got := waitForExit(t, outputTool, started.ID)
+	got := waitForExit(t, outputFunction, started.ID)
 	if got.Stdout != "ready" || got.Running {
 		t.Fatalf("shell_output = %+v, want stdout ready and not running", got)
 	}
@@ -131,9 +131,9 @@ func TestShouldReturnAccumulatedOutputWhenBackgroundCommandExits(t *testing.T) {
 
 func TestShouldStopBackgroundCommandWhenShellKillCalled(t *testing.T) {
 	list := New(t.TempDir(), "/bin/sh")
-	shellTool, killTool := list[0], list[2]
+	shellFunction, killFunction := list[0], list[2]
 
-	started, err := callShell(t, shellTool, `{"command":"sleep 5","background":true}`)
+	started, err := callShell(t, shellFunction, `{"command":"sleep 5","background":true}`)
 	if err != nil {
 		t.Fatalf("shell Call() error = %v", err)
 	}
@@ -141,7 +141,7 @@ func TestShouldStopBackgroundCommandWhenShellKillCalled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
 	}
-	result, err := killTool.Call(context.Background(), raw)
+	result, err := killFunction.Call(context.Background(), raw)
 	if err != nil {
 		t.Fatalf("shell_kill Call() error = %v", err)
 	}
@@ -171,7 +171,7 @@ func TestShouldRejectUnknownIDWhenShellKillCalled(t *testing.T) {
 	}
 }
 
-func waitForExit(t *testing.T, tool tools.Tool, id string) Result {
+func waitForExit(t *testing.T, tool tools.Function, id string) Result {
 	t.Helper()
 	raw, err := json.Marshal(map[string]string{"id": id})
 	if err != nil {

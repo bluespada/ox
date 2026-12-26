@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 type observedCall struct {
@@ -28,13 +27,13 @@ func (o *recordingObserver) add(kind, text, mode string) {
 	o.calls = append(o.calls, observedCall{kind: kind, text: text, mode: mode})
 }
 
-func (o *recordingObserver) Submitted(prompt string)         { o.add("submitted", prompt, "") }
-func (o *recordingObserver) Enqueued(text, mode string)      { o.add("enqueued", text, mode) }
-func (o *recordingObserver) Delivered(text string)           { o.add("delivered", text, "") }
-func (o *recordingObserver) Noted(text string)               { o.add("noted", text, "") }
-func (o *recordingObserver) QueueCleared()                   { o.add("queue-cleared", "", "") }
-func (o *recordingObserver) DraftAppend(text string)         { o.add("draft-append", text, "") }
-func (o *recordingObserver) Usage(_ *transport.Usage, _ int) { o.add("usage", "", "") }
+func (o *recordingObserver) Submitted(prompt string)        { o.add("submitted", prompt, "") }
+func (o *recordingObserver) Enqueued(text, mode string)     { o.add("enqueued", text, mode) }
+func (o *recordingObserver) Delivered(text string)          { o.add("delivered", text, "") }
+func (o *recordingObserver) Noted(text string)              { o.add("noted", text, "") }
+func (o *recordingObserver) QueueCleared()                  { o.add("queue-cleared", "", "") }
+func (o *recordingObserver) DraftAppend(text string)        { o.add("draft-append", text, "") }
+func (o *recordingObserver) Usage(_ *protocol.Usage, _ int) { o.add("usage", "", "") }
 
 func (o *recordingObserver) find(kind string) []observedCall {
 	o.mu.Lock()
@@ -49,7 +48,7 @@ func (o *recordingObserver) find(kind string) []observedCall {
 }
 
 type recordedEvent struct {
-	name string
+	name protocol.Topic
 	ev   QueueEvent
 }
 
@@ -64,7 +63,7 @@ func (l *eventLog) all() []recordedEvent {
 	return append([]recordedEvent(nil), l.evs...)
 }
 
-func (l *eventLog) emit(name string, event any) {
+func (l *eventLog) emit(name protocol.Topic, event any) {
 	l.mu.Lock()
 	l.evs = append(l.evs, recordedEvent{name: name, ev: event.(QueueEvent)})
 	l.mu.Unlock()
@@ -154,7 +153,7 @@ func TestShouldQueueSteerWhenSubmittedWhileBusy(t *testing.T) {
 	if got := obs.find("enqueued"); len(got) != 1 || got[0].text != "second" || got[0].mode != ModeSteer {
 		t.Fatalf("enqueued calls = %+v, want one for second/steer", got)
 	}
-	if all := evs.all(); len(all) < 1 || all[0].name != events.EventInputSubmit {
+	if all := evs.all(); len(all) < 1 || all[0].name != protocol.TopicInputSubmit {
 		t.Fatalf("first event = %+v, want input_submit", all)
 	}
 	close(release)
@@ -260,11 +259,11 @@ func TestShouldCancelCurrentAgentWhenCancelCalled(t *testing.T) {
 	c.setTurn(func(ctx context.Context, _ string, hooks Hooks) error {
 		a := New("a", Options{})
 		hooks.OnAgent(a)
-		stream := func(sctx context.Context, _ *transport.Request) (transport.Stream, error) {
+		stream := func(sctx context.Context, _ *protocol.Request) (protocol.Stream, error) {
 			started <- struct{}{}
 			return &cancelableStream{ctx: sctx}, nil
 		}
-		_, err := a.Run(ctx, stream, &transport.Request{}, nil)
+		_, err := a.Run(ctx, stream, &protocol.Request{}, nil)
 		return err
 	})
 	c.Submit("first")
@@ -380,9 +379,9 @@ func TestShouldStopOwnerGoroutineWhenClosed(t *testing.T) {
 // cancelableStream blocks in Next until its context ends.
 type cancelableStream struct{ ctx context.Context }
 
-func (s *cancelableStream) Next() (transport.Event, error) {
+func (s *cancelableStream) Next() (protocol.Event, error) {
 	<-s.ctx.Done()
-	return transport.Event{}, s.ctx.Err()
+	return protocol.Event{}, s.ctx.Err()
 }
 
 func (s *cancelableStream) Close() error { return nil }

@@ -1,6 +1,6 @@
 package agent
 
-import "github.com/bluespada/ox/internal/schema/transport"
+import "github.com/bluespada/ox/internal/protocol"
 
 // Status is the phase one agent is in.
 type Status uint8
@@ -38,7 +38,7 @@ type State struct {
 	Effort      string
 	Entries     []Entry
 	Queue       *OrderedQueue
-	Usage       transport.Usage
+	Usage       protocol.Usage
 	ContextUsed int
 	Compaction  CompactionState
 }

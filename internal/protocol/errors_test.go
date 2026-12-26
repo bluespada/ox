@@ -10,7 +10,7 @@ func TestShouldFormatProtocolErrorWithCode(t *testing.T) {
 }
 
 func TestShouldRoundTripCWDPayload(t *testing.T) {
-	ev := Event{Channel: ChannelSessions, Topic: TopicCWDChanged}.Marshal(CWDPayload{CWD: "/tmp/a", Revision: 3})
+	ev := Envelope{Channel: ChannelSessions, Topic: TopicCWDChanged}.Marshal(CWDPayload{CWD: "/tmp/a", Revision: 3})
 	var got CWDPayload
 	if err := ev.Decode(&got); err != nil {
 		t.Fatalf("Decode() error = %v", err)

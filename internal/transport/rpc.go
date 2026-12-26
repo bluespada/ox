@@ -7,8 +7,8 @@ import (
 	"github.com/containerd/ttrpc"
 
 	"github.com/bluespada/ox/internal/network"
-	"github.com/bluespada/ox/internal/protocol"
 	pb "github.com/bluespada/ox/internal/protobuf/v1"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // Service implements the ttrpc Events service over a Hub.
@@ -18,7 +18,7 @@ type Service struct {
 
 // Publish implements pb.EventsService.
 func (s *Service) Publish(_ context.Context, ev *pb.Event) (*pb.PublishResponse, error) {
-	return &pb.PublishResponse{Seq: s.Hub.Publish(protocol.EventFromProto(ev))}, nil
+	return &pb.PublishResponse{Seq: s.Hub.Publish(protocol.EnvelopeFromProto(ev))}, nil
 }
 
 // Subscribe implements pb.EventsService: it streams matching events until the
@@ -97,7 +97,7 @@ func NewClient(conn net.Conn) *Client {
 }
 
 // Publish sends one event and returns its assigned sequence.
-func (c *Client) Publish(ctx context.Context, ev protocol.Event) (uint64, error) {
+func (c *Client) Publish(ctx context.Context, ev protocol.Envelope) (uint64, error) {
 	resp, err := c.events.Publish(ctx, ev.Proto())
 	if err != nil {
 		return 0, err
@@ -107,7 +107,7 @@ func (c *Client) Publish(ctx context.Context, ev protocol.Event) (uint64, error)
 
 // Subscription is one live event stream.
 type Subscription struct {
-	C      <-chan protocol.Event
+	C      <-chan protocol.Envelope
 	Cancel func()
 }
 
@@ -120,7 +120,7 @@ func (c *Client) Subscribe(ctx context.Context, req protocol.SubscribeRequest) (
 		cancel()
 		return nil, err
 	}
-	out := make(chan protocol.Event, SubscriberBuffer)
+	out := make(chan protocol.Envelope, SubscriberBuffer)
 	go func() {
 		defer close(out)
 		for {
@@ -129,7 +129,7 @@ func (c *Client) Subscribe(ctx context.Context, req protocol.SubscribeRequest) (
 				return
 			}
 			select {
-			case out <- protocol.EventFromProto(ev):
+			case out <- protocol.EnvelopeFromProto(ev):
 			case <-ctx.Done():
 				return
 			}

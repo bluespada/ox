@@ -7,10 +7,9 @@ import (
 	"io"
 	"strings"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
-
-	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 const noToolOutput = "(no tool output)"
@@ -22,7 +21,7 @@ type Client struct {
 	sdk     openai.Client
 }
 
-func New(cfg transport.ClientConfig) *Client {
+func New(cfg protocol.ClientConfig) *Client {
 	c := &Client{
 		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
 		apiKey:  cfg.APIKey,
@@ -51,10 +50,10 @@ func New(cfg transport.ClientConfig) *Client {
 
 func (c *Client) validate() error {
 	if c.baseURL == "" {
-		return transport.ErrMissingBaseURL
+		return protocol.ErrMissingBaseURL
 	}
 	if c.apiKey == "" && !hasHeader(c.headers, "authorization") && !hasHeader(c.headers, "cf-aig-authorization") {
-		return transport.ErrMissingAPIKey
+		return protocol.ErrMissingAPIKey
 	}
 	return nil
 }
@@ -98,7 +97,7 @@ func toolArguments(raw []byte) (args json.RawMessage, errText string) {
 }
 
 func reasoningEnabled(effort string) (bool, error) {
-	return transport.EffortEnabled(effort)
+	return protocol.EffortEnabled(effort)
 }
 
 func errorMessage(code, message string) string {
@@ -120,7 +119,7 @@ func mapOpenAIError(err error) error {
 	}
 	var apiErr *openai.Error
 	if errors.As(err, &apiErr) {
-		return &transport.APIError{StatusCode: apiErr.StatusCode, Body: openAIErrorBody(apiErr)}
+		return &protocol.APIError{StatusCode: apiErr.StatusCode, Body: openAIErrorBody(apiErr)}
 	}
 	return err
 }

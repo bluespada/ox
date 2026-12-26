@@ -4,13 +4,13 @@ import (
 	"context"
 	"sync/atomic"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // Emitter publishes agent lifecycle events by name. event carries a payload
 // type defined in this package; the app maps it to the bus payload.
 type Emitter interface {
-	Emit(name string, event any)
+	Emit(topic protocol.Topic, event any)
 }
 
 // QueueEvent is the payload for queue lifecycle events: the text, its mode
@@ -32,7 +32,7 @@ type Observer interface {
 	QueueCleared()
 	// DraftAppend appends text to the composer draft with a newline join.
 	DraftAppend(text string)
-	Usage(usage *transport.Usage, contextWindow int)
+	Usage(usage *protocol.Usage, contextWindow int)
 }
 
 // Hooks connect one turn to the steering and follow-up queues and to the
@@ -44,7 +44,7 @@ type Hooks struct {
 	OnAgent     func(*Agent)
 	// OnUsage receives each response's usage with the selected model's
 	// context window, so the status line can show the context and spend.
-	OnUsage func(usage *transport.Usage, contextWindow int)
+	OnUsage func(usage *protocol.Usage, contextWindow int)
 	// Seq numbers the turn's events so a listener subscribed to several
 	// event names can restore the order the turn produced them in.
 	Seq *Seq

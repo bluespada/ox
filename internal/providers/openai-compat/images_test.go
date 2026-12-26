@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldGenerateImagesFromOpenAIResponse(t *testing.T) {
@@ -18,12 +18,12 @@ func TestShouldGenerateImagesFromOpenAIResponse(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"created":1,"data":[{"b64_json":"AAAA","revised_prompt":"a cat"}],"output_format":"jpeg"}`))
 	}))
-	client := New(transport.ClientConfig{
+	client := New(protocol.ClientConfig{
 		BaseURL:    server.URL.String(),
 		APIKey:     "k",
 		HTTPClient: server.HTTPClient,
 	})
-	res, err := client.GenerateImages(context.Background(), transport.ImageRequest{Prompt: "a cat", Model: "gpt-image-1", N: 1})
+	res, err := client.GenerateImages(context.Background(), protocol.ImageRequest{Prompt: "a cat", Model: "gpt-image-1", N: 1})
 	if err != nil {
 		t.Fatalf("GenerateImages() error = %v", err)
 	}
@@ -37,10 +37,10 @@ func TestShouldGenerateImagesFromOpenAIResponse(t *testing.T) {
 }
 
 func TestShouldSendUserTextAndImageAsCompletionsParts(t *testing.T) {
-	msg := &transport.Message{
-		Role:   transport.RoleUser,
+	msg := &protocol.Message{
+		Role:   protocol.RoleUser,
 		Text:   "look",
-		Images: []transport.Image{{URL: "https://example.com/a.png"}},
+		Images: []protocol.Image{{URL: "https://example.com/a.png"}},
 	}
 	got, ok := completionsUserMessage(msg)
 	if !ok {
@@ -57,9 +57,9 @@ func TestShouldSendUserTextAndImageAsCompletionsParts(t *testing.T) {
 }
 
 func TestShouldSendUserImageAsResponsesInputImage(t *testing.T) {
-	msg := &transport.Message{
-		Role:   transport.RoleUser,
-		Images: []transport.Image{{Data: "AAAA", MediaType: "image/png"}},
+	msg := &protocol.Message{
+		Role:   protocol.RoleUser,
+		Images: []protocol.Image{{Data: "AAAA", MediaType: "image/png"}},
 	}
 	got, ok := responsesUserMessage(msg)
 	if !ok {

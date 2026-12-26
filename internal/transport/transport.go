@@ -27,12 +27,12 @@ type subscribeRequest struct {
 }
 
 type subscriptionReply struct {
-	ch     chan protocol.Event
+	ch     chan protocol.Envelope
 	cancel func()
 }
 
 type publishRequest struct {
-	ev    protocol.Event
+	ev    protocol.Envelope
 	reply chan uint64
 }
 
@@ -43,14 +43,14 @@ type cancelRequest struct {
 
 type channelState struct {
 	seq  uint64
-	ring []protocol.Event
+	ring []protocol.Envelope
 	subs map[int]*subscriber
 	next int
 }
 
 type subscriber struct {
 	req protocol.SubscribeRequest
-	ch  chan protocol.Event
+	ch  chan protocol.Envelope
 }
 
 // New returns an empty hub and starts its owner goroutine.
@@ -78,7 +78,7 @@ func (h *Hub) run() {
 		select {
 		case r := <-h.subscribe:
 			s := state(r.req.Channel)
-			sub := &subscriber{req: r.req, ch: make(chan protocol.Event, SubscriberBuffer)}
+			sub := &subscriber{req: r.req, ch: make(chan protocol.Envelope, SubscriberBuffer)}
 			id := s.next
 			s.next++
 			s.subs[id] = sub
@@ -125,7 +125,7 @@ func (h *Hub) run() {
 }
 
 // Subscribe registers a subscriber for req and returns its queue plus a cancel.
-func (h *Hub) Subscribe(req protocol.SubscribeRequest) (<-chan protocol.Event, func()) {
+func (h *Hub) Subscribe(req protocol.SubscribeRequest) (<-chan protocol.Envelope, func()) {
 	reply := make(chan subscriptionReply, 1)
 	h.subscribe <- subscribeRequest{req: req, reply: reply}
 	r := <-reply
@@ -135,13 +135,13 @@ func (h *Hub) Subscribe(req protocol.SubscribeRequest) (<-chan protocol.Event, f
 // Publish assigns the next sequence on the event's channel, records and fans
 // out the event, and returns its sequence. A slow subscriber drops the event
 // instead of blocking the publisher.
-func (h *Hub) Publish(ev protocol.Event) uint64 {
+func (h *Hub) Publish(ev protocol.Envelope) uint64 {
 	reply := make(chan uint64, 1)
 	h.publish <- publishRequest{ev: ev, reply: reply}
 	return <-reply
 }
 
-func matches(req protocol.SubscribeRequest, ev protocol.Event) bool {
+func matches(req protocol.SubscribeRequest, ev protocol.Envelope) bool {
 	if req.AgentID != "" && ev.AgentID != req.AgentID {
 		return false
 	}

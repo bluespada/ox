@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"sort"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/events/payload"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // Tx is one atomic Session commit callback.
@@ -601,7 +600,7 @@ func (t *Tx) Signal(taskID TaskID, name string, version int, key string, value j
 	if current.State.Status == TaskTerminal || current.State.Status == TaskCompleting || current.AbortRequested {
 		return "closed", nil
 	}
-	memoKey := events.EventTaskSignal + "." + name + "/" + key
+	memoKey := string(protocol.TopicTaskSignal) + "." + name + "/" + key
 	if current.Memos != nil {
 		if _, exists := current.Memos[memoKey]; exists {
 			return "duplicate", nil
@@ -611,7 +610,7 @@ func (t *Tx) Signal(taskID TaskID, name string, version int, key string, value j
 		current.Memos = map[string]json.RawMessage{}
 	}
 	valueCopy := cloneRaw(value)
-	memo, err := json.Marshal(payload.TaskSignalPayload{
+	memo, err := json.Marshal(protocol.TaskSignalPayload{
 		Name:    name,
 		Version: version,
 		Key:     key,

@@ -8,19 +8,19 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/bluespada/ox/internal/protocol"
 	anthropiccompat "github.com/bluespada/ox/internal/providers/anthropic-compat"
 	openaicompat "github.com/bluespada/ox/internal/providers/openai-compat"
-	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 // StreamFunc opens a provider stream for one request.
-type StreamFunc = func(ctx context.Context, req *transport.Request) (transport.Stream, error)
+type StreamFunc = func(ctx context.Context, req *protocol.Request) (protocol.Stream, error)
 
 // Factory builds a stream function from one provider's client config, so a
 // registry entry names a client without importing it.
-type Factory func(cfg transport.ClientConfig) StreamFunc
+type Factory func(cfg protocol.ClientConfig) StreamFunc
 
-type table map[transport.WireAPI]Factory
+type table map[protocol.WireAPI]Factory
 
 // Registry resolves a wire API to its stream function. Register publishes a
 // new table with one atomic CAS; Resolve only loads the published table.
@@ -44,19 +44,19 @@ func Default() *Registry { return defaultRegistry }
 
 func newDefaultRegistry() *Registry {
 	r := NewRegistry()
-	mustRegister(r, transport.OpenAIResponses, func(cfg transport.ClientConfig) StreamFunc {
+	mustRegister(r, protocol.OpenAIResponses, func(cfg protocol.ClientConfig) StreamFunc {
 		return openaicompat.New(cfg).StreamResponses
 	})
-	mustRegister(r, transport.OpenAICompletions, func(cfg transport.ClientConfig) StreamFunc {
+	mustRegister(r, protocol.OpenAICompletions, func(cfg protocol.ClientConfig) StreamFunc {
 		return openaicompat.New(cfg).StreamCompletions
 	})
-	mustRegister(r, transport.AnthropicMessages, func(cfg transport.ClientConfig) StreamFunc {
+	mustRegister(r, protocol.AnthropicMessages, func(cfg protocol.ClientConfig) StreamFunc {
 		return anthropiccompat.New(cfg).StreamMessages
 	})
 	return r
 }
 
-func mustRegister(r *Registry, wireAPI transport.WireAPI, factory Factory) {
+func mustRegister(r *Registry, wireAPI protocol.WireAPI, factory Factory) {
 	if err := r.Register(wireAPI, factory); err != nil {
 		panic(err)
 	}
@@ -75,7 +75,7 @@ func (r *Registry) load() table {
 
 // Register adds or replaces the client for wireAPI. It is safe for concurrent
 // use and publishes through one atomic CAS, retrying if another caller won.
-func (r *Registry) Register(wireAPI transport.WireAPI, factory Factory) error {
+func (r *Registry) Register(wireAPI protocol.WireAPI, factory Factory) error {
 	if r == nil {
 		return ErrNilRegistry
 	}
@@ -101,7 +101,7 @@ func (r *Registry) Register(wireAPI transport.WireAPI, factory Factory) error {
 
 // Resolve returns the stream function registered for wireAPI, built from cfg.
 // It returns ErrUnknownWireAPI when no client is registered for the wire API.
-func (r *Registry) Resolve(wireAPI transport.WireAPI, cfg transport.ClientConfig) (StreamFunc, error) {
+func (r *Registry) Resolve(wireAPI protocol.WireAPI, cfg protocol.ClientConfig) (StreamFunc, error) {
 	factory := r.load()[wireAPI]
 	if factory == nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownWireAPI, wireAPI)

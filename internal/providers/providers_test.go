@@ -5,20 +5,20 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldReturnStreamFuncWhenWireAPIRegistered(t *testing.T) {
 	r := NewRegistry()
 	called := 0
-	if err := r.Register(transport.OpenAICompletions, func(transport.ClientConfig) StreamFunc {
+	if err := r.Register(protocol.OpenAICompletions, func(protocol.ClientConfig) StreamFunc {
 		called++
-		return func(context.Context, *transport.Request) (transport.Stream, error) { return nil, nil }
+		return func(context.Context, *protocol.Request) (protocol.Stream, error) { return nil, nil }
 	}); err != nil {
 		t.Fatalf("Register error: %v", err)
 	}
 
-	stream, err := r.Resolve(transport.OpenAICompletions, transport.ClientConfig{})
+	stream, err := r.Resolve(protocol.OpenAICompletions, protocol.ClientConfig{})
 	if err != nil {
 		t.Fatalf("Resolve error: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestShouldReturnStreamFuncWhenWireAPIRegistered(t *testing.T) {
 func TestShouldReturnUnknownWireAPIErrorWhenWireAPIUnregistered(t *testing.T) {
 	r := NewRegistry()
 
-	if _, err := r.Resolve(transport.AnthropicMessages, transport.ClientConfig{}); !errors.Is(err, ErrUnknownWireAPI) {
+	if _, err := r.Resolve(protocol.AnthropicMessages, protocol.ClientConfig{}); !errors.Is(err, ErrUnknownWireAPI) {
 		t.Errorf("Resolve error = %v, want ErrUnknownWireAPI", err)
 	}
 }
@@ -41,7 +41,7 @@ func TestShouldReturnUnknownWireAPIErrorWhenWireAPIUnregistered(t *testing.T) {
 func TestShouldRejectEmptyWireAPIWhenRegistering(t *testing.T) {
 	r := NewRegistry()
 
-	err := r.Register("", func(transport.ClientConfig) StreamFunc { return nil })
+	err := r.Register("", func(protocol.ClientConfig) StreamFunc { return nil })
 	if !errors.Is(err, ErrInvalidWireAPI) {
 		t.Errorf("Register error = %v, want ErrInvalidWireAPI", err)
 	}
@@ -50,7 +50,7 @@ func TestShouldRejectEmptyWireAPIWhenRegistering(t *testing.T) {
 func TestShouldRejectNilFactoryWhenRegistering(t *testing.T) {
 	r := NewRegistry()
 
-	if err := r.Register(transport.OpenAIResponses, nil); !errors.Is(err, ErrNilFactory) {
+	if err := r.Register(protocol.OpenAIResponses, nil); !errors.Is(err, ErrNilFactory) {
 		t.Errorf("Register error = %v, want ErrNilFactory", err)
 	}
 }
@@ -58,19 +58,19 @@ func TestShouldRejectNilFactoryWhenRegistering(t *testing.T) {
 func TestShouldRejectRegisterOnNilRegistry(t *testing.T) {
 	var r *Registry
 
-	err := r.Register(transport.OpenAIResponses, func(transport.ClientConfig) StreamFunc { return nil })
+	err := r.Register(protocol.OpenAIResponses, func(protocol.ClientConfig) StreamFunc { return nil })
 	if !errors.Is(err, ErrNilRegistry) {
 		t.Errorf("Register error = %v, want ErrNilRegistry", err)
 	}
 }
 
 func TestShouldResolveEveryBundledWireAPIWhenDefaultRegistryUsed(t *testing.T) {
-	for _, wireAPI := range []transport.WireAPI{
-		transport.OpenAIResponses,
-		transport.OpenAICompletions,
-		transport.AnthropicMessages,
+	for _, wireAPI := range []protocol.WireAPI{
+		protocol.OpenAIResponses,
+		protocol.OpenAICompletions,
+		protocol.AnthropicMessages,
 	} {
-		stream, err := Default().Resolve(wireAPI, transport.ClientConfig{})
+		stream, err := Default().Resolve(wireAPI, protocol.ClientConfig{})
 		if err != nil {
 			t.Errorf("Resolve(%q) error = %v", wireAPI, err)
 			continue
@@ -83,17 +83,17 @@ func TestShouldResolveEveryBundledWireAPIWhenDefaultRegistryUsed(t *testing.T) {
 
 func TestShouldReplaceFactoryWhenSameWireAPIRegisteredTwice(t *testing.T) {
 	r := NewRegistry()
-	if err := r.Register(transport.OpenAIResponses, func(transport.ClientConfig) StreamFunc { return nil }); err != nil {
+	if err := r.Register(protocol.OpenAIResponses, func(protocol.ClientConfig) StreamFunc { return nil }); err != nil {
 		t.Fatalf("first Register error: %v", err)
 	}
-	second := func(transport.ClientConfig) StreamFunc {
-		return func(context.Context, *transport.Request) (transport.Stream, error) { return nil, nil }
+	second := func(protocol.ClientConfig) StreamFunc {
+		return func(context.Context, *protocol.Request) (protocol.Stream, error) { return nil, nil }
 	}
 
-	if err := r.Register(transport.OpenAIResponses, second); err != nil {
+	if err := r.Register(protocol.OpenAIResponses, second); err != nil {
 		t.Fatalf("second Register error: %v", err)
 	}
-	stream, err := r.Resolve(transport.OpenAIResponses, transport.ClientConfig{})
+	stream, err := r.Resolve(protocol.OpenAIResponses, protocol.ClientConfig{})
 	if err != nil {
 		t.Fatalf("Resolve error: %v", err)
 	}
@@ -104,13 +104,13 @@ func TestShouldReplaceFactoryWhenSameWireAPIRegisteredTwice(t *testing.T) {
 
 func TestShouldKeepOtherWireAPIsWhenRegisteringAnother(t *testing.T) {
 	r := NewRegistry()
-	if err := r.Register(transport.OpenAIResponses, func(transport.ClientConfig) StreamFunc {
-		return func(context.Context, *transport.Request) (transport.Stream, error) { return nil, nil }
+	if err := r.Register(protocol.OpenAIResponses, func(protocol.ClientConfig) StreamFunc {
+		return func(context.Context, *protocol.Request) (protocol.Stream, error) { return nil, nil }
 	}); err != nil {
 		t.Fatalf("Register error: %v", err)
 	}
 
-	if _, err := r.Resolve(transport.AnthropicMessages, transport.ClientConfig{}); !errors.Is(err, ErrUnknownWireAPI) {
+	if _, err := r.Resolve(protocol.AnthropicMessages, protocol.ClientConfig{}); !errors.Is(err, ErrUnknownWireAPI) {
 		t.Errorf("Resolve unknown = %v, want ErrUnknownWireAPI", err)
 	}
 }

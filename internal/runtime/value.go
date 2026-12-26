@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // maxValueDepth bounds recursive validation so a malformed tree cannot
@@ -13,16 +13,16 @@ import (
 const maxValueDepth = 64
 
 // ValidateValue checks the value against the default kind registry.
-func ValidateValue(value schemaruntime.Value) error {
+func ValidateValue(value protocol.Value) error {
 	return defaultRegistry.ValidateValue(value)
 }
 
 // ValidateValue checks the value against a specific kind registry.
-func (r *Registry) ValidateValue(value schemaruntime.Value) error {
+func (r *Registry) ValidateValue(value protocol.Value) error {
 	return r.validateValue(value, 0)
 }
 
-func (r *Registry) validateValue(value schemaruntime.Value, depth int) error {
+func (r *Registry) validateValue(value protocol.Value, depth int) error {
 	if depth > maxValueDepth {
 		return newError(ErrInvalidValue, msgDepthExceeded, maxValueDepth)
 	}
@@ -46,7 +46,7 @@ func (r *Registry) validateValue(value schemaruntime.Value, depth int) error {
 		return nil
 	}
 	switch value.Kind {
-	case schemaruntime.KindArray:
+	case protocol.KindArray:
 		if value.Items == nil {
 			return newError(ErrInvalidValue, msgItemsRequired)
 		}
@@ -57,7 +57,7 @@ func (r *Registry) validateValue(value schemaruntime.Value, depth int) error {
 			return newError(ErrInvalidValue, msgUnexpectedValues, value.Kind)
 		}
 		return r.validateValue(*value.Items, depth+1)
-	case schemaruntime.KindObject:
+	case protocol.KindObject:
 		if value.Items != nil {
 			return newError(ErrInvalidValue, msgUnexpectedItems, value.Kind)
 		}
@@ -78,7 +78,7 @@ func (r *Registry) validateValue(value schemaruntime.Value, depth int) error {
 			}
 		}
 		return nil
-	case schemaruntime.KindMap:
+	case protocol.KindMap:
 		if value.Values == nil {
 			return newError(ErrInvalidValue, msgValuesRequired)
 		}
@@ -97,13 +97,13 @@ func (r *Registry) validateValue(value schemaruntime.Value, depth int) error {
 
 // TypeScript renders the value as a TypeScript type using the default kind
 // registry. Unknown kinds render as unknown.
-func TypeScript(value schemaruntime.Value) string {
+func TypeScript(value protocol.Value) string {
 	return TypeScriptWith(defaultRegistry, value)
 }
 
 // TypeScriptWith renders the value as a TypeScript type using a specific kind
 // registry.
-func TypeScriptWith(registry *Registry, value schemaruntime.Value) string {
+func TypeScriptWith(registry *Registry, value protocol.Value) string {
 	if len(value.Enum) > 0 {
 		parts := make([]string, 0, len(value.Enum))
 		for _, item := range value.Enum {
@@ -118,13 +118,13 @@ func TypeScriptWith(registry *Registry, value schemaruntime.Value) string {
 		}
 	}
 	switch value.Kind {
-	case schemaruntime.KindArray:
+	case protocol.KindArray:
 		item := "unknown"
 		if value.Items != nil {
 			item = TypeScriptWith(registry, *value.Items)
 		}
 		return "Array<" + item + ">"
-	case schemaruntime.KindObject:
+	case protocol.KindObject:
 		if len(value.Properties) == 0 {
 			return "{}"
 		}
@@ -144,7 +144,7 @@ func TypeScriptWith(registry *Registry, value schemaruntime.Value) string {
 			parts = append(parts, name+optional+": "+TypeScriptWith(registry, property.Value))
 		}
 		return "{ " + strings.Join(parts, "; ") + " }"
-	case schemaruntime.KindMap:
+	case protocol.KindMap:
 		values := "unknown"
 		if value.Values != nil {
 			values = TypeScriptWith(registry, *value.Values)

@@ -1,22 +1,23 @@
 package tools
 
-import "github.com/bluespada/ox/internal/schema/runtime"
+import "github.com/bluespada/ox/internal/protocol"
 
-// Tool is one callable function exposed to an agent.
+// FunctionDefinition is one callable function exposed to an agent inside the
+// codemode VM.
 //
 // Name is the callable identifier: either one identifier such as "search" or a
 // dotted namespace such as "fs.read". Parameters are ordered as they appear
 // in declarations. Returns is the type of the resolved value; use the null
-// value kind for a tool with no result.
-type Tool struct {
+// value kind for a function with no result.
+type FunctionDefinition struct {
 	// Name is the callable identifier shown to the model.
 	Name string `json:"name"`
 	// Description explains what the tool does for the model.
 	Description string `json:"description,omitempty"`
 	// Parameters are the named arguments in declaration order.
-	Parameters []runtime.Property `json:"parameters,omitempty"`
+	Parameters []protocol.Property `json:"parameters,omitempty"`
 	// Returns is the result type.
-	Returns runtime.Value `json:"returns"`
+	Returns protocol.Value `json:"returns"`
 	// Examples are agent-facing usage examples.
 	Examples []Example `json:"examples,omitempty"`
 }

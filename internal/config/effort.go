@@ -1,14 +1,14 @@
 package config
 
-import "github.com/bluespada/ox/internal/schema/transport"
+import "github.com/bluespada/ox/internal/protocol"
 
 // EffortLevels are the reasoning effort values the providers accept, lowest
 // first. "off" turns reasoning off; the rest map onto each provider's own
 // budget or effort knob.
-var EffortLevels = transport.EffortLevels
+var EffortLevels = protocol.EffortLevels
 
 // ValidEffort reports whether level is one of EffortLevels.
-func ValidEffort(level string) bool { return transport.ValidEffort(level) }
+func ValidEffort(level string) bool { return protocol.ValidEffort(level) }
 
 // ModelEfforts returns the levels model offers. A model with none configured
 // offers every accepted level.

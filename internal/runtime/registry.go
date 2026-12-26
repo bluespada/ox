@@ -3,7 +3,7 @@ package runtime
 import (
 	"sync/atomic"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // Registry maps schema kinds to their Specs. A Registry is safe for concurrent
@@ -13,18 +13,18 @@ import (
 // no lock, and Register copies it and swaps in the new map. A concurrent
 // reader sees either the old or the new map whole, never a torn one.
 type Registry struct {
-	specs atomic.Pointer[map[schemaruntime.Kind]schemaruntime.Spec]
+	specs atomic.Pointer[map[protocol.Kind]protocol.Spec]
 }
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
 	r := &Registry{}
-	empty := map[schemaruntime.Kind]schemaruntime.Spec{}
+	empty := map[protocol.Kind]protocol.Spec{}
 	r.specs.Store(&empty)
 	return r
 }
 
-func (r *Registry) load() map[schemaruntime.Kind]schemaruntime.Spec {
+func (r *Registry) load() map[protocol.Kind]protocol.Spec {
 	if m := r.specs.Load(); m != nil {
 		return *m
 	}
@@ -41,21 +41,21 @@ var defaultRegistry = newDefaultRegistry()
 
 func newDefaultRegistry() *Registry {
 	r := NewRegistry()
-	for _, spec := range []schemaruntime.Spec{
-		{Kind: schemaruntime.KindNull, TypeScript: "null", Scalar: true},
-		{Kind: schemaruntime.KindBoolean, TypeScript: "boolean", Scalar: true},
-		{Kind: schemaruntime.KindNumber, TypeScript: "number", Scalar: true},
-		{Kind: schemaruntime.KindInteger, TypeScript: "number", Scalar: true},
-		{Kind: schemaruntime.KindString, TypeScript: "string", Scalar: true},
-		{Kind: schemaruntime.KindArray, TypeScript: "Array"},
-		{Kind: schemaruntime.KindObject, TypeScript: "object"},
-		{Kind: schemaruntime.KindMap, TypeScript: "Record"},
-		{Kind: schemaruntime.KindAny, TypeScript: "unknown", Scalar: true},
-		{Kind: schemaruntime.KindDate, TypeScript: "Date", Scalar: true},
-		{Kind: schemaruntime.KindBytes, TypeScript: "ArrayBuffer", Scalar: true},
-		{Kind: schemaruntime.KindBigInt, TypeScript: "bigint", Scalar: true},
-		{Kind: schemaruntime.KindFunction, TypeScript: "Function", Scalar: true},
-		{Kind: schemaruntime.KindProxy, TypeScript: "unknown", Scalar: true},
+	for _, spec := range []protocol.Spec{
+		{Kind: protocol.KindNull, TypeScript: "null", Scalar: true},
+		{Kind: protocol.KindBoolean, TypeScript: "boolean", Scalar: true},
+		{Kind: protocol.KindNumber, TypeScript: "number", Scalar: true},
+		{Kind: protocol.KindInteger, TypeScript: "number", Scalar: true},
+		{Kind: protocol.KindString, TypeScript: "string", Scalar: true},
+		{Kind: protocol.KindArray, TypeScript: "Array"},
+		{Kind: protocol.KindObject, TypeScript: "object"},
+		{Kind: protocol.KindMap, TypeScript: "Record"},
+		{Kind: protocol.KindAny, TypeScript: "unknown", Scalar: true},
+		{Kind: protocol.KindDate, TypeScript: "Date", Scalar: true},
+		{Kind: protocol.KindBytes, TypeScript: "ArrayBuffer", Scalar: true},
+		{Kind: protocol.KindBigInt, TypeScript: "bigint", Scalar: true},
+		{Kind: protocol.KindFunction, TypeScript: "Function", Scalar: true},
+		{Kind: protocol.KindProxy, TypeScript: "unknown", Scalar: true},
 	} {
 		if err := r.Register(spec); err != nil {
 			panic(err)
@@ -67,7 +67,7 @@ func newDefaultRegistry() *Registry {
 // Register adds or replaces the spec for spec.Kind. It copies the current
 // map and swaps the new one in, so a reader holding the old map is never
 // written under.
-func (r *Registry) Register(spec schemaruntime.Spec) error {
+func (r *Registry) Register(spec protocol.Spec) error {
 	if spec.Kind == "" {
 		return newError(ErrInvalidSpec, msgSpecKindRequired)
 	}
@@ -75,7 +75,7 @@ func (r *Registry) Register(spec schemaruntime.Spec) error {
 		return newError(ErrInvalidSpec, msgSpecTypeScript, spec.Kind)
 	}
 	old := r.load()
-	next := make(map[schemaruntime.Kind]schemaruntime.Spec, len(old)+1)
+	next := make(map[protocol.Kind]protocol.Spec, len(old)+1)
 	for k, v := range old {
 		next[k] = v
 	}
@@ -85,15 +85,15 @@ func (r *Registry) Register(spec schemaruntime.Spec) error {
 }
 
 // Lookup returns the spec registered for kind.
-func (r *Registry) Lookup(kind schemaruntime.Kind) (schemaruntime.Spec, bool) {
+func (r *Registry) Lookup(kind protocol.Kind) (protocol.Spec, bool) {
 	spec, ok := r.load()[kind]
 	return spec, ok
 }
 
 // Kinds returns every registered spec. Map iteration order is unspecified;
 // callers that need stable output should sort the result.
-func (r *Registry) Kinds() []schemaruntime.Spec {
-	specs := make([]schemaruntime.Spec, 0, len(r.load()))
+func (r *Registry) Kinds() []protocol.Spec {
+	specs := make([]protocol.Spec, 0, len(r.load()))
 	for _, spec := range r.load() {
 		specs = append(specs, spec)
 	}
@@ -101,6 +101,6 @@ func (r *Registry) Kinds() []schemaruntime.Spec {
 }
 
 // RegisterKind adds a kind to the default registry.
-func RegisterKind(spec schemaruntime.Spec) error {
+func RegisterKind(spec protocol.Spec) error {
 	return defaultRegistry.Register(spec)
 }

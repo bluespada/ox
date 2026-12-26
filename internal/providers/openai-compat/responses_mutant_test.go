@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldSumResponsesTotalTokensWhenProviderTotalIsZero(t *testing.T) {
@@ -16,9 +16,9 @@ data: {"type":"response.completed","response":{"id":"resp_m","model":"m","status
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "m"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "m"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
@@ -28,7 +28,7 @@ data: {"type":"response.completed","response":{"id":"resp_m","model":"m","status
 	if done.Message == nil {
 		t.Fatalf("done message = nil, events = %+v", events)
 	}
-	want := transport.Usage{Input: 5, Output: 2, CacheRead: 2, CacheWrite: 1, TotalTokens: 10}
+	want := protocol.Usage{Input: 5, Output: 2, CacheRead: 2, CacheWrite: 1, TotalTokens: 10}
 	if !reflect.DeepEqual(done.Message.Usage, want) {
 		t.Errorf("Usage = %+v, want %+v", done.Message.Usage, want)
 	}
@@ -41,15 +41,15 @@ func TestShouldPreferConfiguredAuthorizationHeaderWhenAPIKeyAlsoSet(t *testing.T
 	}))
 	defer server.Close()
 
-	client := New(transport.ClientConfig{
+	client := New(protocol.ClientConfig{
 		BaseURL:    server.URL.String(),
 		APIKey:     "sk-key",
 		Headers:    map[string]string{"Authorization": "Bearer header-token"},
 		HTTPClient: server.HTTPClient,
 	})
-	stream, err := client.StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "m"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := client.StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "m"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)
@@ -67,9 +67,9 @@ data: {"type":"response.completed","response":{"id":"resp_z","model":"m","status
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "m"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamResponses(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "m"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamResponses error: %v", err)

@@ -13,7 +13,7 @@ import (
 
 	"github.com/tailscale/hujson"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/util/resolve"
 )
 
@@ -54,11 +54,11 @@ func (o StoreOptions) rand() io.Reader {
 }
 
 type messageData struct {
-	Timestamp  string               `json:"timestamp,omitempty"`
-	Model      string               `json:"model,omitempty"`
-	StopReason transport.StopReason `json:"stopReason,omitempty"`
-	Error      string               `json:"error,omitempty"`
-	Usage      *transport.Usage     `json:"usage,omitempty"`
+	Timestamp  string              `json:"timestamp,omitempty"`
+	Model      string              `json:"model,omitempty"`
+	StopReason protocol.StopReason `json:"stopReason,omitempty"`
+	Error      string              `json:"error,omitempty"`
+	Usage      *protocol.Usage     `json:"usage,omitempty"`
 }
 
 var sessionMetaDefinition = &DocDefinition{
@@ -91,7 +91,7 @@ type Store struct {
 }
 
 type pendingMessage struct {
-	message transport.Message
+	message protocol.Message
 	meta    MessageMeta
 }
 
@@ -406,7 +406,7 @@ func (s *Store) Close() error {
 }
 
 // AppendMessage commits one message entry immediately.
-func (s *Store) AppendMessage(message *transport.Message, meta MessageMeta) (Entry, error) {
+func (s *Store) AppendMessage(message *protocol.Message, meta MessageMeta) (Entry, error) {
 	entry, err := s.appendMessage(message, meta)
 	if err != nil {
 		return Entry{}, err
@@ -414,7 +414,7 @@ func (s *Store) AppendMessage(message *transport.Message, meta MessageMeta) (Ent
 	return entryProjection(entry), nil
 }
 
-func (s *Store) appendMessage(message *transport.Message, meta MessageMeta) (EntryRecord, error) {
+func (s *Store) appendMessage(message *protocol.Message, meta MessageMeta) (EntryRecord, error) {
 	if message == nil {
 		return EntryRecord{}, newError(msgMessageRequired)
 	}
@@ -430,7 +430,7 @@ func (s *Store) appendMessage(message *transport.Message, meta MessageMeta) (Ent
 	err = s.session.Commit(context.Background(), func(tx *Tx) error {
 		appended, err := tx.AppendEntry(s.conversationID, EntryDraft{
 			Kind:  "message",
-			Model: []transport.Message{*normalized},
+			Model: []protocol.Message{*normalized},
 			Data:  data,
 		})
 		if err != nil {
@@ -447,7 +447,7 @@ func (s *Store) appendMessage(message *transport.Message, meta MessageMeta) (Ent
 
 // StageMessage buffers one message for the next CommitTurn. Nothing is written
 // until CommitTurn, so a crash or DiscardTurn leaves the session unchanged.
-func (s *Store) StageMessage(message *transport.Message, meta MessageMeta) (Entry, error) {
+func (s *Store) StageMessage(message *protocol.Message, meta MessageMeta) (Entry, error) {
 	if message == nil {
 		return Entry{}, newError(msgMessageRequired)
 	}
@@ -459,7 +459,7 @@ func (s *Store) StageMessage(message *transport.Message, meta MessageMeta) (Entr
 		return Entry{}, err
 	}
 	s.pending = append(s.pending, pendingMessage{message: *normalized, meta: meta})
-	copied := cloneMessages([]transport.Message{*normalized})[0]
+	copied := cloneMessages([]protocol.Message{*normalized})[0]
 	return Entry{
 		Type:       KindMessage,
 		Message:    &copied,
@@ -484,7 +484,7 @@ func (s *Store) CommitTurn() error {
 			}
 			if _, err := tx.AppendEntry(s.conversationID, EntryDraft{
 				Kind:  "message",
-				Model: []transport.Message{message},
+				Model: []protocol.Message{message},
 				Data:  s.encodeMessageData(pending[i].meta),
 			}); err != nil {
 				return err
@@ -518,7 +518,7 @@ func (s *Store) Entries() []Entry {
 }
 
 // Transcript returns the model messages of the active context.
-func (s *Store) Transcript() []transport.Message {
+func (s *Store) Transcript() []protocol.Message {
 	messages, err := s.contextMessages()
 	if err != nil {
 		return nil
@@ -546,7 +546,7 @@ func (s *Store) visibleEntries() ([]EntryRecord, error) {
 	return values, nil
 }
 
-func (s *Store) contextMessages() ([]transport.Message, error) {
+func (s *Store) contextMessages() ([]protocol.Message, error) {
 	marker, err := s.storage.FindLatestHeadMarker(context.Background(), s.conversationID, nil)
 	if err != nil {
 		return nil, err
@@ -587,7 +587,7 @@ func (s *Store) contextMessages() ([]transport.Message, error) {
 			edits[edit.Target] = edit
 		}
 	}
-	var messages []transport.Message
+	var messages []protocol.Message
 	for _, entry := range entries {
 		if edit, ok := edits[entry.ID]; ok {
 			switch edit.Action {
@@ -821,13 +821,13 @@ func List(root string) ([]Summary, error) {
 		entries, _ := store.visibleEntries()
 		summary.Entries = len(entries)
 		for i := len(entries) - 1; i >= 0; i-- {
-			if len(entries[i].Model) > 0 && entries[i].Model[0].Role == transport.RoleUser {
+			if len(entries[i].Model) > 0 && entries[i].Model[0].Role == protocol.RoleUser {
 				summary.Preview = entries[i].Model[0].Text
 				break
 			}
 		}
 		for _, record := range entries {
-			if len(record.Model) > 0 && record.Model[0].Role == transport.RoleUser {
+			if len(record.Model) > 0 && record.Model[0].Role == protocol.RoleUser {
 				summary.Turns++
 			}
 		}
@@ -909,7 +909,7 @@ func OpenStoreReadOnly(dir, sessionID string) (*Store, error) {
 }
 
 func entryProjection(record EntryRecord) Entry {
-	var message *transport.Message
+	var message *protocol.Message
 	if len(record.Model) > 0 {
 		copied := cloneMessages(record.Model[:1])[0]
 		message = &copied
@@ -958,7 +958,7 @@ func encodeMessageDataAt(meta MessageMeta, now time.Time) json.RawMessage {
 	return encoded
 }
 
-func cloneUsagePointer(usage *transport.Usage) *transport.Usage {
+func cloneUsagePointer(usage *protocol.Usage) *protocol.Usage {
 	if usage == nil {
 		return nil
 	}
@@ -978,10 +978,10 @@ func cloneUsagePointer(usage *transport.Usage) *transport.Usage {
 	return &copied
 }
 
-func normalizeMessage(message *transport.Message) (*transport.Message, error) {
+func normalizeMessage(message *protocol.Message) (*protocol.Message, error) {
 	copied := *message
 	if len(message.ToolCalls) > 0 {
-		copied.ToolCalls = make([]transport.ToolCall, len(message.ToolCalls))
+		copied.ToolCalls = make([]protocol.ToolCall, len(message.ToolCalls))
 		for i := range message.ToolCalls {
 			call := message.ToolCalls[i]
 			if len(call.Arguments) > 0 {
@@ -1000,10 +1000,10 @@ func normalizeMessage(message *transport.Message) (*transport.Message, error) {
 	return &copied, nil
 }
 
-func validateTransportMessage(message *transport.Message) error {
+func validateTransportMessage(message *protocol.Message) error {
 	switch message.Role {
-	case transport.RoleUser, transport.RoleAssistant:
-	case transport.RoleTool:
+	case protocol.RoleUser, protocol.RoleAssistant:
+	case protocol.RoleTool:
 		if message.ToolCallID == "" || message.ToolName == "" {
 			return newError(msgToolEntryMissing, ErrCorrupt)
 		}
@@ -1030,22 +1030,22 @@ type legacyImport struct {
 	CWD           string `json:"cwd"`
 	ParentSession string `json:"parentSession,omitempty"`
 	Entries       []struct {
-		ID         string               `json:"id"`
-		Type       string               `json:"type"`
-		Message    *transport.Message   `json:"message"`
-		Model      string               `json:"model"`
-		StopReason transport.StopReason `json:"stopReason"`
-		Error      string               `json:"error"`
-		Usage      *transport.Usage     `json:"usage"`
+		ID         string              `json:"id"`
+		Type       string              `json:"type"`
+		Message    *protocol.Message   `json:"message"`
+		Model      string              `json:"model"`
+		StopReason protocol.StopReason `json:"stopReason"`
+		Error      string              `json:"error"`
+		Usage      *protocol.Usage     `json:"usage"`
 	} `json:"entries"`
 	Snapshots []struct {
-		ID         string               `json:"id"`
-		Type       string               `json:"type"`
-		Message    *transport.Message   `json:"message"`
-		Model      string               `json:"model"`
-		StopReason transport.StopReason `json:"stopReason"`
-		Error      string               `json:"error"`
-		Usage      *transport.Usage     `json:"usage"`
+		ID         string              `json:"id"`
+		Type       string              `json:"type"`
+		Message    *protocol.Message   `json:"message"`
+		Model      string              `json:"model"`
+		StopReason protocol.StopReason `json:"stopReason"`
+		Error      string              `json:"error"`
+		Usage      *protocol.Usage     `json:"usage"`
 	} `json:"snapshots"`
 }
 
@@ -1087,19 +1087,19 @@ func migrateLegacySession(root, legacyPath string, opts StoreOptions) (string, e
 	}
 	session := NewSession(storage, SessionOptions{Now: opts.clock})
 	allEntries := make([]struct {
-		Message    *transport.Message
+		Message    *protocol.Message
 		Model      string
-		StopReason transport.StopReason
+		StopReason protocol.StopReason
 		Error      string
-		Usage      *transport.Usage
+		Usage      *protocol.Usage
 	}, 0, len(document.Entries)+len(document.Snapshots))
 	for _, entry := range document.Entries {
 		allEntries = append(allEntries, struct {
-			Message    *transport.Message
+			Message    *protocol.Message
 			Model      string
-			StopReason transport.StopReason
+			StopReason protocol.StopReason
 			Error      string
-			Usage      *transport.Usage
+			Usage      *protocol.Usage
 		}{entry.Message, entry.Model, entry.StopReason, entry.Error, entry.Usage})
 	}
 	for _, entry := range document.Snapshots {
@@ -1110,11 +1110,11 @@ func migrateLegacySession(root, legacyPath string, opts StoreOptions) (string, e
 			break
 		}
 		allEntries = append(allEntries, struct {
-			Message    *transport.Message
+			Message    *protocol.Message
 			Model      string
-			StopReason transport.StopReason
+			StopReason protocol.StopReason
 			Error      string
-			Usage      *transport.Usage
+			Usage      *protocol.Usage
 		}{entry.Message, entry.Model, entry.StopReason, entry.Error, entry.Usage})
 	}
 	err = session.Commit(context.Background(), func(tx *Tx) error {
@@ -1131,7 +1131,7 @@ func migrateLegacySession(root, legacyPath string, opts StoreOptions) (string, e
 			}
 			if _, err := tx.AppendEntry(RootConversationID, EntryDraft{
 				Kind:  "message",
-				Model: []transport.Message{message},
+				Model: []protocol.Message{message},
 				Data: encodeMessageDataAt(MessageMeta{
 					Model:      entry.Model,
 					StopReason: entry.StopReason,

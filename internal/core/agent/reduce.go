@@ -4,8 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // Action is what the caller must do after Apply, on the owner goroutine.
@@ -17,9 +16,9 @@ type StartTurn struct{ Prompt string }
 // StopTurn stops the running turn.
 type StopTurn struct{}
 
-// Emit publishes a queue lifecycle event by name.
+// Emit publishes a queue lifecycle event.
 type Emit struct {
-	Name  string
+	Name  protocol.Topic
 	Event QueueEvent
 }
 
@@ -47,7 +46,7 @@ type DraftAppend struct{ Text string }
 
 // ObserveUsage reports a response's usage and context window.
 type ObserveUsage struct {
-	Usage         *transport.Usage
+	Usage         *protocol.Usage
 	ContextWindow int
 }
 
@@ -77,7 +76,7 @@ func Apply(s *State, msg Message) []Action {
 		s.Queue.Delivered(m.Text)
 		return []Action{
 			Notify{Kind: NotifyDelivered, Text: m.Text},
-			Emit{Name: events.EventQueueDelivered, Event: QueueEvent{Text: m.Text, Mode: m.Mode}},
+			Emit{Name: protocol.TopicQueueDelivered, Event: QueueEvent{Text: m.Text, Mode: m.Mode}},
 		}
 	case StepDoneMsg:
 		if m.Entry != (Entry{}) {
@@ -124,7 +123,7 @@ func Apply(s *State, msg Message) []Action {
 		text := joinOrdered(items)
 		var actions []Action
 		if len(items) > 0 {
-			actions = append(actions, Notify{Kind: NotifyQueueCleared}, Emit{Name: events.EventQueueCleared})
+			actions = append(actions, Notify{Kind: NotifyQueueCleared}, Emit{Name: protocol.TopicQueueCleared})
 		}
 		m.Reply <- flushedQueue{Text: text, OK: len(items) > 0}
 		return actions
@@ -154,7 +153,7 @@ func joinOrdered(items []OrderedItem) string {
 }
 
 func applySubmit(s *State, m SubmitMsg) []Action {
-	actions := []Action{Emit{Name: events.EventInputSubmit, Event: QueueEvent{Text: m.Prompt, Mode: ModeSteer}}}
+	actions := []Action{Emit{Name: protocol.TopicInputSubmit, Event: QueueEvent{Text: m.Prompt, Mode: ModeSteer}}}
 	if s.Status == StatusIdle && m.Allowed {
 		s.Status = StatusBusy
 		return append(actions, Notify{Kind: NotifySubmitted, Text: m.Prompt}, StartTurn{Prompt: m.Prompt})
@@ -171,12 +170,12 @@ func applyEnqueue(s *State, m EnqueueMsg) []Action {
 		reason := queueRejectionReason(err)
 		return []Action{
 			Notify{Kind: NotifyNoted, Text: reason},
-			Emit{Name: events.EventQueueDropped, Event: QueueEvent{Text: m.Text, Mode: mode, Reason: reason}},
+			Emit{Name: protocol.TopicQueueDropped, Event: QueueEvent{Text: m.Text, Mode: mode, Reason: reason}},
 		}
 	}
 	return []Action{
 		Notify{Kind: NotifyEnqueued, Text: m.Text, Mode: mode},
-		Emit{Name: events.EventQueueEnqueued, Event: QueueEvent{Text: m.Text, Mode: mode}},
+		Emit{Name: protocol.TopicQueueEnqueued, Event: QueueEvent{Text: m.Text, Mode: mode}},
 	}
 }
 
@@ -187,7 +186,7 @@ func applyCancel(s *State, m CancelMsg) []Action {
 		actions = append(actions,
 			DraftAppend{Text: joinOrdered(items)},
 			Notify{Kind: NotifyQueueCleared},
-			Emit{Name: events.EventQueueCleared},
+			Emit{Name: protocol.TopicQueueCleared},
 		)
 	}
 	if m.Done != nil {
@@ -206,7 +205,7 @@ func applyTurnEnd(s *State, m TurnEndMsg) []Action {
 		return []Action{
 			DraftAppend{Text: joinOrdered(items)},
 			Notify{Kind: NotifyQueueCleared},
-			Emit{Name: events.EventQueueCleared},
+			Emit{Name: protocol.TopicQueueCleared},
 		}
 	}
 	next, ok := s.Queue.PopNext()
@@ -216,7 +215,7 @@ func applyTurnEnd(s *State, m TurnEndMsg) []Action {
 	}
 	return []Action{
 		Notify{Kind: NotifyDelivered, Text: next.Text},
-		Emit{Name: events.EventQueueDelivered, Event: QueueEvent{Text: next.Text, Mode: next.Mode}},
+		Emit{Name: protocol.TopicQueueDelivered, Event: QueueEvent{Text: next.Text, Mode: next.Mode}},
 		StartTurn{Prompt: next.Text},
 	}
 }

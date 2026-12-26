@@ -5,8 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	eventkeys "github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldClampCompletionsInputToZeroWhenCacheExceedsPrompt(t *testing.T) {
@@ -17,9 +16,9 @@ data: [DONE]
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamCompletions(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "m"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamCompletions(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "m"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamCompletions error: %v", err)
@@ -29,7 +28,7 @@ data: [DONE]
 	if done.Message == nil {
 		t.Fatalf("done message = nil, events = %+v", events)
 	}
-	want := transport.Usage{Input: 0, Output: 4, CacheRead: 5, CacheWrite: 3, TotalTokens: 12}
+	want := protocol.Usage{Input: 0, Output: 4, CacheRead: 5, CacheWrite: 3, TotalTokens: 12}
 	if !reflect.DeepEqual(done.Message.Usage, want) {
 		t.Errorf("Usage = %+v, want %+v", done.Message.Usage, want)
 	}
@@ -45,15 +44,15 @@ data: [DONE]
 `)
 	defer server.Close()
 
-	stream, err := newTestClient(server.URL).StreamCompletions(context.Background(), &transport.Request{
-		Model:    transport.Model{ID: "m"},
-		Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}},
+	stream, err := newTestClient(server.URL).StreamCompletions(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "m"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	})
 	if err != nil {
 		t.Fatalf("StreamCompletions error: %v", err)
 	}
 	events := collectEvents(t, stream)
-	if len(events) != 2 || events[0].Type != eventkeys.EventToolCall || events[0].ToolCall == nil {
+	if len(events) != 2 || events[0].Type != protocol.EventToolCall || events[0].ToolCall == nil {
 		t.Fatalf("events = %+v, want tool call then done", events)
 	}
 	call := events[0].ToolCall

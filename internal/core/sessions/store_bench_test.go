@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func BenchmarkWorkspaceSlug(b *testing.B) {
@@ -25,7 +25,7 @@ func BenchmarkStoreAppend(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		message := transport.Message{Role: transport.RoleUser, Text: "hi"}
+		message := protocol.Message{Role: protocol.RoleUser, Text: "hi"}
 		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
 			b.Fatalf("AppendMessage() error = %v", err)
 		}
@@ -39,7 +39,7 @@ func BenchmarkStoreTranscript(b *testing.B) {
 	}
 	b.Cleanup(func() { _ = store.Close() })
 	for range 500 {
-		message := transport.Message{Role: transport.RoleUser, Text: "hi"}
+		message := protocol.Message{Role: protocol.RoleUser, Text: "hi"}
 		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
 			b.Fatalf("AppendMessage() error = %v", err)
 		}
@@ -72,7 +72,7 @@ func BenchmarkOpenStore(b *testing.B) {
 		b.Fatalf("CreateStore() error = %v", err)
 	}
 	for range 100 {
-		message := transport.Message{Role: transport.RoleUser, Text: "hi"}
+		message := protocol.Message{Role: protocol.RoleUser, Text: "hi"}
 		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
 			b.Fatalf("AppendMessage() error = %v", err)
 		}

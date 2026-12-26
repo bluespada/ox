@@ -11,55 +11,53 @@ import (
 	"github.com/bluespada/qjs"
 
 	"github.com/bluespada/ox/internal/core/bus"
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/events/payload"
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tools"
 )
 
 type lifecycleKey struct{}
 
 type namelessTool struct{}
 
-func (namelessTool) Definition() schematools.Tool {
-	return schematools.Tool{Returns: schemaruntime.String()}
+func (namelessTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Returns: protocol.String()}
 }
 
 func (namelessTool) Call(context.Context, json.RawMessage) (any, error) { return "x", nil }
 
 type nilResultTool struct{}
 
-func (nilResultTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "nothing", Returns: schemaruntime.Any()}
+func (nilResultTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "nothing", Returns: protocol.Any()}
 }
 
 func (nilResultTool) Call(context.Context, json.RawMessage) (any, error) { return nil, nil }
 
 type pointerProxyTool struct{}
 
-func (pointerProxyTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "make_pointer_proxy", Returns: schemaruntime.Proxy()}
+func (pointerProxyTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "make_pointer_proxy", Returns: protocol.Proxy()}
 }
 
 func (pointerProxyTool) Call(context.Context, json.RawMessage) (any, error) {
-	return &schemaruntime.ProxyValue{Value: &struct{ Name string }{Name: "opaque"}}, nil
+	return &protocol.ProxyValue{Value: &struct{ Name string }{Name: "opaque"}}, nil
 }
 
 type nilPointerProxyTool struct{}
 
-func (nilPointerProxyTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "make_nil_proxy", Returns: schemaruntime.Proxy()}
+func (nilPointerProxyTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "make_nil_proxy", Returns: protocol.Proxy()}
 }
 
 func (nilPointerProxyTool) Call(context.Context, json.RawMessage) (any, error) {
-	var proxy *schemaruntime.ProxyValue
+	var proxy *protocol.ProxyValue
 	return proxy, nil
 }
 
 type unsafePointerTool struct{}
 
-func (unsafePointerTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "unsafe_value", Returns: schemaruntime.Any()}
+func (unsafePointerTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "unsafe_value", Returns: protocol.Any()}
 }
 
 func (unsafePointerTool) Call(context.Context, json.RawMessage) (any, error) {
@@ -136,7 +134,7 @@ func TestShouldIgnoreCancelSignalWhenNoCallActive(t *testing.T) {
 	tool := NewCodemodeTool(&options, nil)
 	t.Cleanup(tool.Close)
 
-	if err := eventBus.Emit(events.EventToolCancel, payload.ToolCancelPayload{Name: "any"}); err != nil {
+	if err := eventBus.Emit(string(protocol.TopicToolCancel), protocol.ToolCancelPayload{Name: "any"}); err != nil {
 		t.Fatalf("Emit() error = %v", err)
 	}
 	got, err := callCodemode(t, tool, context.Background(), "1 + 1", 0)
@@ -163,7 +161,7 @@ func TestShouldIgnoreCancelSignalWhenSignalNamesAnotherTool(t *testing.T) {
 		done <- callErr
 	}()
 	<-blocking.started
-	if err := eventBus.Emit(events.EventToolCancel, payload.ToolCancelPayload{Name: "other"}); err != nil {
+	if err := eventBus.Emit(string(protocol.TopicToolCancel), protocol.ToolCancelPayload{Name: "other"}); err != nil {
 		t.Fatalf("Emit(other) error = %v", err)
 	}
 	select {
@@ -171,7 +169,7 @@ func TestShouldIgnoreCancelSignalWhenSignalNamesAnotherTool(t *testing.T) {
 		t.Fatalf("Call() stopped on unrelated cancel signal: %v", callErr)
 	case <-time.After(50 * time.Millisecond):
 	}
-	if err := eventBus.Emit(events.EventToolCancel, payload.ToolCancelPayload{Name: "blocking"}); err != nil {
+	if err := eventBus.Emit(string(protocol.TopicToolCancel), protocol.ToolCancelPayload{Name: "blocking"}); err != nil {
 		t.Fatalf("Emit(blocking) error = %v", err)
 	}
 	select {
@@ -192,8 +190,8 @@ type stuckTool struct {
 	release chan struct{}
 }
 
-func (s *stuckTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "stuck", Returns: schemaruntime.String()}
+func (s *stuckTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "stuck", Returns: protocol.String()}
 }
 
 func (s *stuckTool) Call(context.Context, json.RawMessage) (any, error) {

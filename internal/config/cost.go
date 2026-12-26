@@ -3,14 +3,14 @@ package config
 import (
 	"math"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // CalculateCost prices one response at the model's rates. Rates are USD per
 // million tokens. It returns nil when rates or usage are absent, so an unpriced
 // model stays distinct from a free one. Long-retention cache writes are billed
 // at twice the input rate, matching Anthropic's published pricing.
-func CalculateCost(rates *ModelCost, usage *transport.Usage) *transport.Cost {
+func CalculateCost(rates *ModelCost, usage *protocol.Usage) *protocol.Cost {
 	if rates == nil || usage == nil {
 		return nil
 	}
@@ -24,7 +24,7 @@ func CalculateCost(rates *ModelCost, usage *transport.Usage) *transport.Cost {
 	shortWrite := usage.CacheWrite - longWrite
 	const perMillion = 1_000_000.0
 	inputRate := sanitize(rates.Input)
-	cost := &transport.Cost{
+	cost := &protocol.Cost{
 		Input:      float64(usage.Input) * inputRate / perMillion,
 		Output:     float64(usage.Output) * sanitize(rates.Output) / perMillion,
 		CacheRead:  float64(usage.CacheRead) * sanitize(rates.CacheRead) / perMillion,

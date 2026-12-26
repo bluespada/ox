@@ -8,8 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/events"
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // gateStream blocks in Next until release is closed, so a test can queue a
@@ -19,15 +18,15 @@ type gateStream struct {
 	sent    bool
 }
 
-func (s *gateStream) Next() (transport.Event, error) {
+func (s *gateStream) Next() (protocol.Event, error) {
 	if s.sent {
-		return transport.Event{}, io.EOF
+		return protocol.Event{}, io.EOF
 	}
 	<-s.release
 	s.sent = true
-	return transport.Event{Type: events.EventDone, Message: &transport.AssistantMessage{
+	return protocol.Event{Type: protocol.EventDone, Message: &protocol.AssistantMessage{
 		Text:       "first reply",
-		StopReason: transport.StopReasonStop,
+		StopReason: protocol.StopReasonStop,
 	}}, nil
 }
 
@@ -37,16 +36,16 @@ func (s *gateStream) Close() error { return nil }
 // each stream start on started.
 type recordingScript struct {
 	mu       sync.Mutex
-	requests []transport.Request
+	requests []protocol.Request
 	started  chan struct{}
 	release  chan struct{}
 	first    bool
 }
 
-func (s *recordingScript) stream(_ context.Context, req *transport.Request) (transport.Stream, error) {
+func (s *recordingScript) stream(_ context.Context, req *protocol.Request) (protocol.Stream, error) {
 	s.mu.Lock()
 	copied := *req
-	copied.Messages = append([]transport.Message(nil), req.Messages...)
+	copied.Messages = append([]protocol.Message(nil), req.Messages...)
 	s.requests = append(s.requests, copied)
 	first := !s.first
 	s.first = true
@@ -55,8 +54,8 @@ func (s *recordingScript) stream(_ context.Context, req *transport.Request) (tra
 		go func() { s.started <- struct{}{} }()
 		return &gateStream{release: s.release}, nil
 	}
-	return &fakeStream{events: []transport.Event{
-		doneMessage(&transport.AssistantMessage{Text: "steered", StopReason: transport.StopReasonStop}),
+	return &fakeStream{events: []protocol.Event{
+		doneMessage(&protocol.AssistantMessage{Text: "steered", StopReason: protocol.StopReasonStop}),
 	}}, nil
 }
 
@@ -66,7 +65,7 @@ func (s *recordingScript) count() int {
 	return len(s.requests)
 }
 
-func (s *recordingScript) request(i int) transport.Request {
+func (s *recordingScript) request(i int) protocol.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.requests[i]
@@ -75,7 +74,7 @@ func (s *recordingScript) request(i int) transport.Request {
 func TestShouldInjectSteeringBeforeNextRequestWhenQueuedDuringReply(t *testing.T) {
 	steering := NewQueue(QueueOneAtATime, 0, 0, 0)
 	script := &recordingScript{started: make(chan struct{}, 1), release: make(chan struct{})}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := New("", Options{Steering: steering}).Run(context.Background(), script.stream, base, nil)
@@ -94,37 +93,37 @@ func TestShouldInjectSteeringBeforeNextRequestWhenQueuedDuringReply(t *testing.T
 	if len(got) != 3 {
 		t.Fatalf("second request messages = %+v, want user, assistant, steer", got)
 	}
-	if got[1].Role != transport.RoleAssistant || got[1].Text != "first reply" || got[2].Role != transport.RoleUser || got[2].Text != "change course" {
+	if got[1].Role != protocol.RoleAssistant || got[1].Text != "first reply" || got[2].Role != protocol.RoleUser || got[2].Text != "change course" {
 		t.Fatalf("second request messages = %+v, want assistant reply then user steer", got)
 	}
 }
 
 func TestShouldInjectSteeringAfterToolResultsWhenQueuedDuringTools(t *testing.T) {
 	steering := NewQueue(QueueOneAtATime, 0, 0, 0)
-	call := transport.ToolCall{ID: "c1", Name: "calc"}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "done", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc"}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
-	onEvent := func(ev transport.Event) error {
-		if ev.Type == events.EventToolCallEnd {
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
+	onEvent := func(ev protocol.Event) error {
+		if ev.Type == protocol.EventToolCallEnd {
 			return steering.Enqueue("after tools")
 		}
 		return nil
 	}
-	if _, err := New("", Options{Tools: []Tool{tool}, Steering: steering}).Run(context.Background(), script.stream, base, onEvent); err != nil {
+	if _, err := New("", Options{Tools: []ModelTool{tool}, Steering: steering}).Run(context.Background(), script.stream, base, onEvent); err != nil {
 		t.Fatalf("Run error = %v", err)
 	}
 	if len(script.requests) != 2 {
 		t.Fatalf("requests = %d, want 2", len(script.requests))
 	}
 	got := script.requests[1].Messages
-	if last := got[len(got)-1]; last.Role != transport.RoleUser || last.Text != "after tools" {
+	if last := got[len(got)-1]; last.Role != protocol.RoleUser || last.Text != "after tools" {
 		t.Fatalf("second request last message = %+v, want the steer after the tool result", last)
 	}
-	if prev := got[len(got)-2]; prev.Role != transport.RoleTool || prev.Text != "42" {
+	if prev := got[len(got)-2]; prev.Role != protocol.RoleTool || prev.Text != "42" {
 		t.Fatalf("message before the steer = %+v, want the tool result", prev)
 	}
 }
@@ -132,7 +131,7 @@ func TestShouldInjectSteeringAfterToolResultsWhenQueuedDuringTools(t *testing.T)
 func TestShouldNotCutStreamWhenSteeringQueuedDuringReply(t *testing.T) {
 	steering := NewQueue(QueueOneAtATime, 0, 0, 0)
 	script := &recordingScript{started: make(chan struct{}, 1), release: make(chan struct{})}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := New("", Options{Steering: steering}).Run(context.Background(), script.stream, base, nil)
@@ -156,11 +155,11 @@ func TestShouldNotCutStreamWhenSteeringQueuedDuringReply(t *testing.T) {
 func TestShouldDeliverFollowUpAfterFinalReplyWhenQueued(t *testing.T) {
 	followUp := NewQueue(QueueOneAtATime, 0, 0, 0)
 	_ = followUp.Enqueue("then do this")
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{Text: "first", StopReason: transport.StopReasonStop})},
-		{doneMessage(&transport.AssistantMessage{Text: "second", StopReason: transport.StopReasonStop})},
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{Text: "first", StopReason: protocol.StopReasonStop})},
+		{doneMessage(&protocol.AssistantMessage{Text: "second", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
 	if _, err := New("", Options{FollowUp: followUp}).Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run error = %v", err)
@@ -177,23 +176,23 @@ func TestShouldDeliverFollowUpAfterFinalReplyWhenQueued(t *testing.T) {
 func TestShouldWaitToDeliverFollowUpUntilToolCallsFinish(t *testing.T) {
 	followUp := NewQueue(QueueOneAtATime, 0, 0, 0)
 	_ = followUp.Enqueue("after tools")
-	call := transport.ToolCall{ID: "c1", Name: "calc"}
-	tool := &fakeTool{definition: transport.Tool{Name: "calc"}, results: []string{"42"}}
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{StopReason: transport.StopReasonToolUse, ToolCalls: []transport.ToolCall{call}})},
-		{doneMessage(&transport.AssistantMessage{Text: "tools done", StopReason: transport.StopReasonStop})},
-		{doneMessage(&transport.AssistantMessage{Text: "after", StopReason: transport.StopReasonStop})},
+	call := protocol.ToolCall{ID: "c1", Name: "calc"}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call}})},
+		{doneMessage(&protocol.AssistantMessage{Text: "tools done", StopReason: protocol.StopReasonStop})},
+		{doneMessage(&protocol.AssistantMessage{Text: "after", StopReason: protocol.StopReasonStop})},
 	}}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	if _, err := New("", Options{Tools: []Tool{tool}, FollowUp: followUp}).Run(context.Background(), script.stream, base, nil); err != nil {
+	if _, err := New("", Options{Tools: []ModelTool{tool}, FollowUp: followUp}).Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run error = %v", err)
 	}
 	if len(script.requests) != 3 {
 		t.Fatalf("requests = %d, want 3", len(script.requests))
 	}
 	second := script.requests[1].Messages
-	if second[len(second)-1].Role != transport.RoleTool {
+	if second[len(second)-1].Role != protocol.RoleTool {
 		t.Fatalf("second request last message = %+v, want the tool result", second[len(second)-1])
 	}
 }
@@ -202,16 +201,16 @@ func TestShouldReportDeliveredMessagesWhenDrained(t *testing.T) {
 	followUp := NewQueue(QueueAll, 0, 0, 0)
 	_ = followUp.Enqueue("one")
 	_ = followUp.Enqueue("two")
-	script := &streamScript{events: [][]transport.Event{
-		{doneMessage(&transport.AssistantMessage{Text: "a", StopReason: transport.StopReasonStop})},
-		{doneMessage(&transport.AssistantMessage{Text: "b", StopReason: transport.StopReasonStop})},
+	script := &streamScript{events: [][]protocol.Event{
+		{doneMessage(&protocol.AssistantMessage{Text: "a", StopReason: protocol.StopReasonStop})},
+		{doneMessage(&protocol.AssistantMessage{Text: "b", StopReason: protocol.StopReasonStop})},
 	}}
 	var modes, texts []string
 	a := New("", Options{FollowUp: followUp, OnDelivered: func(mode, text string) {
 		modes = append(modes, mode)
 		texts = append(texts, text)
 	}})
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run error = %v", err)
 	}
@@ -222,13 +221,13 @@ func TestShouldReportDeliveredMessagesWhenDrained(t *testing.T) {
 
 func TestShouldReturnErrCanceledWhenCanceledMidTurn(t *testing.T) {
 	var a *Agent
-	stream := func(ctx context.Context, _ *transport.Request) (transport.Stream, error) {
+	stream := func(ctx context.Context, _ *protocol.Request) (protocol.Stream, error) {
 		go a.Cancel()
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
 	a = New("", Options{})
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	_, err := a.Run(context.Background(), stream, base, nil)
 	if !errors.Is(err, ErrCanceled) {
 		t.Fatalf("Run error = %v, want ErrCanceled", err)
@@ -237,12 +236,12 @@ func TestShouldReturnErrCanceledWhenCanceledMidTurn(t *testing.T) {
 
 func TestShouldReturnContextErrorWhenParentContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	stream := func(ctx context.Context, _ *transport.Request) (transport.Stream, error) {
+	stream := func(ctx context.Context, _ *protocol.Request) (protocol.Stream, error) {
 		go cancel()
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	base := &transport.Request{Messages: []transport.Message{{Role: transport.RoleUser, Text: "hi"}}}
+	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	_, err := New("", Options{}).Run(ctx, stream, base, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run error = %v, want context.Canceled", err)

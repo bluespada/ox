@@ -3,7 +3,7 @@ package sessions
 import (
 	"encoding/json"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // JSONObject is one mutable JSON object value.
@@ -33,28 +33,28 @@ type ConversationRecord struct {
 
 // ContextEdit overrides one visible entry's contribution to model context.
 type ContextEdit struct {
-	Target   EntryID             `json:"target"`
-	Action   string              `json:"action"`
-	Messages []transport.Message `json:"messages,omitempty"`
+	Target   EntryID            `json:"target"`
+	Action   string             `json:"action"`
+	Messages []protocol.Message `json:"messages,omitempty"`
 }
 
 // EntryRecord is one immutable transcript event with model-facing and
 // application-facing payloads.
 type EntryRecord struct {
-	ID             EntryID             `json:"id"`
-	ConversationID ConversationID      `json:"conversationId"`
-	Kind           string              `json:"kind"`
-	Model          []transport.Message `json:"model,omitempty"`
-	Data           json.RawMessage     `json:"data,omitempty"`
-	Head           *EntryID            `json:"head,omitempty"`
-	Edits          []ContextEdit       `json:"edits,omitempty"`
-	ByTaskID       *TaskID             `json:"byTaskId,omitempty"`
+	ID             EntryID            `json:"id"`
+	ConversationID ConversationID     `json:"conversationId"`
+	Kind           string             `json:"kind"`
+	Model          []protocol.Message `json:"model,omitempty"`
+	Data           json.RawMessage    `json:"data,omitempty"`
+	Head           *EntryID           `json:"head,omitempty"`
+	Edits          []ContextEdit      `json:"edits,omitempty"`
+	ByTaskID       *TaskID            `json:"byTaskId,omitempty"`
 }
 
 // EntryDraft is supplied before Session assigns identity and attribution.
 type EntryDraft struct {
 	Kind     string
-	Model    []transport.Message
+	Model    []protocol.Message
 	Data     json.RawMessage
 	Head     *EntryID
 	HeadSelf bool
@@ -235,12 +235,6 @@ type DocumentPoint struct {
 	Seq     Seq
 }
 
-// CurrentDocumentPoint selects the live incarnation.
-func CurrentDocumentPoint() DocumentPoint { return DocumentPoint{Current: true} }
-
-// DocumentPointAt selects the state at one commit sequence.
-func DocumentPointAt(seq Seq) DocumentPoint { return DocumentPoint{Seq: seq} }
-
 // MarshalJSON encodes "current" or a sequence number.
 func (p DocumentPoint) MarshalJSON() ([]byte, error) {
 	if p.Current {
@@ -301,7 +295,7 @@ func (c *DocumentContent) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if raw.Version < 1 {
-		return contentError(msgDocumentContentVersion)
+		return newError(msgDocContentVersion)
 	}
 	c.Version = raw.Version
 	c.Kind = raw.Kind
@@ -310,17 +304,17 @@ func (c *DocumentContent) UnmarshalJSON(data []byte) error {
 	switch raw.Kind {
 	case "base":
 		if len(raw.Value) == 0 {
-			return contentError(msgDocumentBaseMissing)
+			return newError(msgDocBaseMissing)
 		}
 		if err := decodeJSON(raw.Value, &c.Value); err != nil {
 			return err
 		}
 		if c.Value == nil {
-			return contentError(msgDocumentBaseNotObject)
+			return newError(msgDocBaseNotObject)
 		}
 	case "delta":
 		if len(raw.Ops) == 0 {
-			return contentError(msgDocumentDeltaOps)
+			return newError(msgDocDeltaMissingOps)
 		}
 		if err := decodeJSON(raw.Ops, &c.Ops); err != nil {
 			return err
@@ -329,7 +323,7 @@ func (c *DocumentContent) UnmarshalJSON(data []byte) error {
 			c.Ops = []Op{}
 		}
 	default:
-		return contentError(msgUnknownContentKind, raw.Kind)
+		return newError(msgUnknownDocContentKind, raw.Kind)
 	}
 	return nil
 }
@@ -444,11 +438,11 @@ type Entry struct {
 	ID         string
 	Type       EntryType
 	Timestamp  string
-	Message    *transport.Message
+	Message    *protocol.Message
 	Model      string
-	StopReason transport.StopReason
+	StopReason protocol.StopReason
 	Error      string
-	Usage      *transport.Usage
+	Usage      *protocol.Usage
 
 	// Compaction, when Type is "compaction", carries the summary and the
 	// token counts the compaction recorded.
@@ -465,7 +459,7 @@ type CompactionSummary struct {
 // MessageMeta holds assistant metadata stored beside a message.
 type MessageMeta struct {
 	Model      string
-	StopReason transport.StopReason
+	StopReason protocol.StopReason
 	Error      string
-	Usage      *transport.Usage
+	Usage      *protocol.Usage
 }

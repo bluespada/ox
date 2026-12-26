@@ -6,7 +6,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // decodeJSON decodes JSON keeping numbers exact as json.Number.
@@ -101,11 +101,11 @@ func cloneEntry(entry EntryRecord) EntryRecord {
 	return out
 }
 
-func cloneMessages(messages []transport.Message) []transport.Message {
+func cloneMessages(messages []protocol.Message) []protocol.Message {
 	if messages == nil {
 		return nil
 	}
-	out := make([]transport.Message, len(messages))
+	out := make([]protocol.Message, len(messages))
 	copy(out, messages)
 	for i := range out {
 		if out[i].ToolCalls != nil {

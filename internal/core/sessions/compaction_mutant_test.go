@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 func TestShouldLeaveContextUntouchedWhenCheckpointCommitFails(t *testing.T) {
@@ -27,10 +27,10 @@ func TestShouldLeaveContextUntouchedWhenCheckpointCommitFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	before := []transport.Message{
-		compactionMessage(transport.RoleUser, longText(2000)),
-		compactionMessage(transport.RoleAssistant, longText(2000)),
-		compactionMessage(transport.RoleUser, "tail"),
+	before := []protocol.Message{
+		compactionMessage(protocol.RoleUser, longText(2000)),
+		compactionMessage(protocol.RoleAssistant, longText(2000)),
+		compactionMessage(protocol.RoleUser, "tail"),
 	}
 	for i := range before {
 		if _, err := store.AppendMessage(&before[i], MessageMeta{}); err != nil {
@@ -74,8 +74,8 @@ func TestShouldLeaveContextUntouchedWhenCheckpointCommitFails(t *testing.T) {
 
 func TestShouldNotPersistCheckpointWhenContextCanceledBeforeCommit(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(400)),
-		compactionMessage(transport.RoleAssistant, longText(400)),
+		compactionMessage(protocol.RoleUser, longText(400)),
+		compactionMessage(protocol.RoleAssistant, longText(400)),
 	)
 	ctx, cancel := context.WithCancel(context.Background())
 	summarizer := cancelingSummarizer{cancel: cancel}
@@ -89,18 +89,18 @@ func TestShouldNotPersistCheckpointWhenContextCanceledBeforeCommit(t *testing.T)
 
 type cancelingSummarizer struct{ cancel context.CancelFunc }
 
-func (s cancelingSummarizer) Summarize(_ context.Context, _, _ string) (string, *transport.Usage, error) {
+func (s cancelingSummarizer) Summarize(_ context.Context, _, _ string) (string, *protocol.Usage, error) {
 	s.cancel()
 	return "summary that must not persist", nil, nil
 }
 
 func TestShouldIncludeTurnPrefixMessagesWhenCutSplitsATurn(t *testing.T) {
 	store := storeWithMessages(t,
-		compactionMessage(transport.RoleUser, longText(200)),
-		compactionMessage(transport.RoleAssistant, longText(200)),
-		compactionMessage(transport.RoleUser, "big turn"),
-		compactionMessage(transport.RoleAssistant, longText(8000)),
-		compactionMessage(transport.RoleAssistant, longText(8000)),
+		compactionMessage(protocol.RoleUser, longText(200)),
+		compactionMessage(protocol.RoleAssistant, longText(200)),
+		compactionMessage(protocol.RoleUser, "big turn"),
+		compactionMessage(protocol.RoleAssistant, longText(8000)),
+		compactionMessage(protocol.RoleAssistant, longText(8000)),
 	)
 	summarizer := &fixedSummarizer{text: "part"}
 	if _, err := store.Compact(context.Background(), 1, summarizer); err != nil {

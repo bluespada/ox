@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/bluespada/ox/internal/schema/transport"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 const (
@@ -28,7 +28,7 @@ type CompactionResult struct {
 	DroppedRows   int
 	ReadFiles     []string
 	ModifiedFiles []string
-	Usage         *transport.Usage
+	Usage         *protocol.Usage
 }
 
 type compactionData struct {
@@ -42,13 +42,13 @@ type compactionData struct {
 // Summarizer performs the single completion compaction needs. The caller owns
 // the provider; sessions owns what to ask and how to persist the answer.
 type Summarizer interface {
-	Summarize(ctx context.Context, system, prompt string) (string, *transport.Usage, error)
+	Summarize(ctx context.Context, system, prompt string) (string, *protocol.Usage, error)
 }
 
 // CompactionPreparation is the cut a compaction will summarize.
 type CompactionPreparation struct {
-	Messages        []transport.Message
-	TurnPrefix      []transport.Message
+	Messages        []protocol.Message
+	TurnPrefix      []protocol.Message
 	PreviousSummary string
 	FirstKeptEntry  EntryID
 	IsSplitTurn     bool
@@ -145,7 +145,7 @@ func (s *Store) appendCompaction(summary string, data json.RawMessage, firstKept
 		entry, err := tx.AppendEntry(s.conversationID, EntryDraft{
 			Kind:  compactionKind,
 			Head:  &head,
-			Model: []transport.Message{{Role: transport.RoleUser, Text: compactionSummaryPrefix + summary + compactionSummarySuffix}},
+			Model: []protocol.Message{{Role: protocol.RoleUser, Text: compactionSummaryPrefix + summary + compactionSummarySuffix}},
 			Data:  data,
 		})
 		if err == nil {
@@ -208,7 +208,7 @@ func (s *Store) ActiveEntries() []Entry {
 
 // keptMessages returns the model messages from firstKept on, the tail a
 // compaction leaves in context.
-func keptMessages(entries []EntryRecord, firstKept EntryID) []transport.Message {
+func keptMessages(entries []EntryRecord, firstKept EntryID) []protocol.Message {
 	for i, entry := range entries {
 		if entry.ID == firstKept {
 			return messagesOf(entries[i:])
@@ -235,11 +235,11 @@ func droppedRowCount(entries []EntryRecord, firstKept EntryID) int {
 
 // isReplayedMessage reports whether a persisted message becomes a transcript
 // row on resume: a user prompt, a non-empty answer, or a tool result.
-func isReplayedMessage(message *transport.Message) bool {
+func isReplayedMessage(message *protocol.Message) bool {
 	switch message.Role {
-	case transport.RoleUser, transport.RoleTool:
+	case protocol.RoleUser, protocol.RoleTool:
 		return true
-	case transport.RoleAssistant:
+	case protocol.RoleAssistant:
 		return message.Text != ""
 	}
 	return false
@@ -247,8 +247,8 @@ func isReplayedMessage(message *transport.Message) bool {
 
 // messagesOf flattens entries to their model messages, skipping the head
 // markers that only anchor a compaction's start.
-func messagesOf(entries []EntryRecord) []transport.Message {
-	var out []transport.Message
+func messagesOf(entries []EntryRecord) []protocol.Message {
+	var out []protocol.Message
 	for _, entry := range entries {
 		if entry.Head != nil {
 			continue
@@ -280,7 +280,7 @@ func prepareCompaction(entries []EntryRecord, keepRecentTokens int) (CompactionP
 		historyEnd = cut.turnStartIndex
 	}
 	messages := messagesOf(entries[start:historyEnd])
-	var prefix []transport.Message
+	var prefix []protocol.Message
 	if cut.isSplitTurn {
 		prefix = messagesOf(entries[cut.turnStartIndex:cut.firstKeptIndex])
 	}
@@ -370,7 +370,7 @@ func validCutPoints(entries []EntryRecord, start, end int) []int {
 
 func hasCutPointMessage(entry *EntryRecord) bool {
 	for i := range entry.Model {
-		if entry.Model[i].Role != transport.RoleTool {
+		if entry.Model[i].Role != protocol.RoleTool {
 			return true
 		}
 	}
@@ -382,7 +382,7 @@ func isTurnStartEntry(entry *EntryRecord) bool {
 		return false
 	}
 	for i := range entry.Model {
-		if entry.Model[i].Role == transport.RoleUser {
+		if entry.Model[i].Role == protocol.RoleUser {
 			return true
 		}
 	}
@@ -427,7 +427,7 @@ func estimateEntries(entries []EntryRecord) int {
 	return total
 }
 
-func estimateMessages(messages []transport.Message) int {
+func estimateMessages(messages []protocol.Message) int {
 	total := 0
 	for i := range messages {
 		total += estimateMessage(&messages[i])
@@ -435,12 +435,12 @@ func estimateMessages(messages []transport.Message) int {
 	return total
 }
 
-func estimateMessage(message *transport.Message) int {
+func estimateMessage(message *protocol.Message) int {
 	chars := len(message.Text) + len(message.Reasoning)
 	for _, call := range message.ToolCalls {
 		chars += len(call.Name) + len(call.Arguments)
 	}
-	if message.Role == transport.RoleTool && chars > compactionToolResultChars {
+	if message.Role == protocol.RoleTool && chars > compactionToolResultChars {
 		chars = compactionToolResultChars
 	}
 	return estimateChars(chars)

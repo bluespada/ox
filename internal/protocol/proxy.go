@@ -1,4 +1,4 @@
-package runtime
+package protocol
 
 // ProxyValue marks a Go value that crosses the QuickJS boundary as an opaque
 // pass-through proxy (qjs.Context.NewProxyValue) instead of being converted

@@ -10,7 +10,7 @@ import (
 func TestShouldRenderEverySectionWhenBuildingPrompt(t *testing.T) {
 	input := Input{
 		System: "You are ox.",
-		Tools: []Tool{{
+		Tools: []ModelTool{{
 			Name:        "codemode",
 			Call:        "codemode({code, status, timeoutMs})",
 			Description: "Execute JavaScript in an embedded QuickJS VM and return the completion value.",
@@ -176,7 +176,7 @@ Instructions the person keeps for particular kinds of task, one file each. Read 
 }
 
 func TestShouldDescribeCodemodeToolWhenCodemodeToolRequested(t *testing.T) {
-	got := CodemodeTool()
+	got := CodemodeModelTool()
 	if got.Name != "codemode" || got.Call != "codemode({code, status, timeoutMs?})" {
 		t.Errorf("CodemodeTool() = %+v, want codemode call signature", got)
 	}

@@ -34,8 +34,8 @@ type Environment struct {
 	GitRoot  string
 }
 
-// Tool describes one model-facing tool call.
-type Tool struct {
+// ModelTool describes one model-facing tool call.
+type ModelTool struct {
 	Name        string
 	Call        string
 	Description string
@@ -54,7 +54,7 @@ type FunctionCall struct {
 // Input is everything the prompt builder renders.
 type Input struct {
 	System         string
-	Tools          []Tool
+	Tools          []ModelTool
 	Functions      []FunctionCall
 	Environment    Environment
 	GlobalContext  []File
@@ -65,9 +65,9 @@ type Input struct {
 // DefaultSystem returns the embedded SYSTEM.md preamble.
 func DefaultSystem() string { return strings.TrimSpace(defaultSystem) }
 
-// CodemodeTool returns the tools entry for codemode.
-func CodemodeTool() Tool {
-	return Tool{
+// CodemodeModelTool returns the tools entry for codemode.
+func CodemodeModelTool() ModelTool {
+	return ModelTool{
 		Name:        runtime.CodemodeName,
 		Call:        runtime.CodemodeCall,
 		Description: runtime.CodemodeDescription,
@@ -101,7 +101,7 @@ func Build(input *Input) string {
 	return strings.Join(blocks, "\n\n") + "\n"
 }
 
-func renderTools(tools []Tool, functions []FunctionCall) string {
+func renderTools(tools []ModelTool, functions []FunctionCall) string {
 	if len(tools) == 0 && len(functions) == 0 {
 		return ""
 	}

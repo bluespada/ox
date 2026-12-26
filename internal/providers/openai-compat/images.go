@@ -4,17 +4,16 @@ import (
 	"context"
 	"strings"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/param"
-
-	"github.com/bluespada/ox/internal/schema/transport"
 )
 
 // GenerateImages sends one image generation request through the OpenAI
 // images endpoint.
-func (c *Client) GenerateImages(ctx context.Context, req transport.ImageRequest) (transport.ImageResponse, error) {
+func (c *Client) GenerateImages(ctx context.Context, req protocol.ImageRequest) (protocol.ImageResponse, error) {
 	if err := c.validate(); err != nil {
-		return transport.ImageResponse{}, err
+		return protocol.ImageResponse{}, err
 	}
 	params := openai.ImageGenerateParams{Prompt: req.Prompt}
 	if req.Model != "" {
@@ -28,11 +27,11 @@ func (c *Client) GenerateImages(ctx context.Context, req transport.ImageRequest)
 	}
 	res, err := c.sdk.Images.Generate(ctx, params)
 	if err != nil {
-		return transport.ImageResponse{}, err
+		return protocol.ImageResponse{}, err
 	}
-	out := transport.ImageResponse{Images: make([]transport.GeneratedImage, 0, len(res.Data))}
+	out := protocol.ImageResponse{Images: make([]protocol.GeneratedImage, 0, len(res.Data))}
 	for _, img := range res.Data {
-		out.Images = append(out.Images, transport.GeneratedImage{
+		out.Images = append(out.Images, protocol.GeneratedImage{
 			Data:          img.B64JSON,
 			MediaType:     imageMediaType(string(res.OutputFormat)),
 			URL:           img.URL,
@@ -58,7 +57,7 @@ func imageMediaType(format string) string {
 }
 
 // userImageURLs returns the usable source URLs of one message's images.
-func userImageURLs(msg *transport.Message) []string {
+func userImageURLs(msg *protocol.Message) []string {
 	urls := make([]string, 0, len(msg.Images))
 	for i := range msg.Images {
 		if url := msg.Images[i].SourceURL(); url != "" {

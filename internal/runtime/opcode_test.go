@@ -7,21 +7,21 @@ import (
 	"strings"
 	"testing"
 
-	schemaruntime "github.com/bluespada/ox/internal/schema/runtime"
-	schematools "github.com/bluespada/ox/internal/schema/tools"
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tools"
 )
 
 type concatTool struct{}
 
-func (concatTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (concatTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:        "concat",
 		Description: "concatenate two strings",
-		Parameters: []schemaruntime.Property{
-			schemaruntime.Required("left", "", schemaruntime.String()),
-			schemaruntime.Optional("right", "", schemaruntime.String()),
+		Parameters: []protocol.Property{
+			protocol.Required("left", "", protocol.String()),
+			protocol.Optional("right", "", protocol.String()),
 		},
-		Returns: schemaruntime.String(),
+		Returns: protocol.String(),
 	}
 }
 
@@ -38,8 +38,8 @@ func (concatTool) Call(_ context.Context, raw json.RawMessage) (any, error) {
 
 type objectTool struct{}
 
-func (objectTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "object", Returns: schemaruntime.Object(schemaruntime.Required("value", "", schemaruntime.String()))}
+func (objectTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "object", Returns: protocol.Object(protocol.Required("value", "", protocol.String()))}
 }
 
 func (objectTool) Call(context.Context, json.RawMessage) (any, error) {
@@ -50,8 +50,8 @@ func (objectTool) Call(context.Context, json.RawMessage) (any, error) {
 
 type failingTool struct{}
 
-func (failingTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "failing", Returns: schemaruntime.String()}
+func (failingTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "failing", Returns: protocol.String()}
 }
 
 func (failingTool) Call(context.Context, json.RawMessage) (any, error) {
@@ -60,13 +60,13 @@ func (failingTool) Call(context.Context, json.RawMessage) (any, error) {
 
 type proxyTool struct{}
 
-func (proxyTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "make_proxy", Returns: schemaruntime.Proxy()}
+func (proxyTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "make_proxy", Returns: protocol.Proxy()}
 }
 
 func (proxyTool) Call(context.Context, json.RawMessage) (any, error) {
 	value := &struct{ Name string }{Name: "opaque"}
-	return schemaruntime.ProxyValue{Value: value}, nil
+	return protocol.ProxyValue{Value: value}, nil
 }
 
 func TestShouldReturnOpaqueProxyWhenToolReturnsProxyValue(t *testing.T) {
@@ -94,8 +94,8 @@ func TestShouldRejectPromiseWhenBoundToolFails(t *testing.T) {
 
 type dottedTool struct{}
 
-func (dottedTool) Definition() schematools.Tool {
-	return schematools.Tool{Name: "ns.read", Returns: schemaruntime.String()}
+func (dottedTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{Name: "ns.read", Returns: protocol.String()}
 }
 
 func (dottedTool) Call(context.Context, json.RawMessage) (any, error) {
@@ -179,11 +179,11 @@ func TestShouldRejectDottedToolNameWhenBindingOpcodes(t *testing.T) {
 
 type echoTool struct{}
 
-func (echoTool) Definition() schematools.Tool {
-	return schematools.Tool{
+func (echoTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
 		Name:       "echo",
-		Parameters: []schemaruntime.Property{schemaruntime.Required("text", "", schemaruntime.String())},
-		Returns:    schemaruntime.String(),
+		Parameters: []protocol.Property{protocol.Required("text", "", protocol.String())},
+		Returns:    protocol.String(),
 	}
 }
 

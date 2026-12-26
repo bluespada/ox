@@ -30,10 +30,10 @@ type SubscribeRequest struct {
 	FromSeq   uint64
 }
 
-// Event is one published message. Seq is assigned by the hub; Revision orders
-// state-like channels such as config and theme. Payload may be nil for topics
-// that carry no data, such as session_new and agent_close.
-type Event struct {
+// Envelope is one published message. Seq is assigned by the hub; Revision
+// orders state-like channels such as config and theme. Payload may be nil for
+// topics that carry no data, such as session_new and agent_close.
+type Envelope struct {
 	Channel   Channel
 	AgentID   string
 	SessionID string
@@ -45,7 +45,7 @@ type Event struct {
 
 // Marshal sets the event payload from a value. A nil value leaves the payload
 // empty.
-func (e Event) Marshal(v any) Event {
+func (e Envelope) Marshal(v any) Envelope {
 	if v == nil {
 		e.Payload = nil
 		return e
@@ -59,7 +59,7 @@ func (e Event) Marshal(v any) Event {
 }
 
 // Decode unmarshals the payload into v. An empty payload leaves v untouched.
-func (e Event) Decode(v any) error {
+func (e Envelope) Decode(v any) error {
 	if len(e.Payload) == 0 {
 		return nil
 	}
@@ -90,7 +90,7 @@ func SubscribeFromProto(p *pb.SubscribeRequest) SubscribeRequest {
 }
 
 // Proto converts the event to its wire message.
-func (e Event) Proto() *pb.Event {
+func (e Envelope) Proto() *pb.Event {
 	return &pb.Event{
 		Channel:   string(e.Channel),
 		AgentId:   e.AgentID,
@@ -102,16 +102,16 @@ func (e Event) Proto() *pb.Event {
 	}
 }
 
-// EventFromProto converts a wire event to the Go event.
-func EventFromProto(p *pb.Event) Event {
+// EnvelopeFromProto converts a wire event to the Go event.
+func EnvelopeFromProto(p *pb.Event) Envelope {
 	if p == nil {
-		return Event{}
+		return Envelope{}
 	}
 	var payload json.RawMessage
 	if len(p.Payload) > 0 {
 		payload = append(json.RawMessage(nil), p.Payload...)
 	}
-	return Event{
+	return Envelope{
 		Channel:   Channel(p.Channel),
 		AgentID:   p.AgentId,
 		SessionID: p.SessionId,
