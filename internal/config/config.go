@@ -21,6 +21,7 @@ type Settings struct {
 	Runtime        *Runtime    `json:"runtime,omitempty"`
 	Queue          *Queue      `json:"queue,omitempty"`
 	Compaction     *Compaction `json:"compaction,omitempty"`
+	Daemon         *Daemon     `json:"daemon,omitempty"`
 }
 
 func (s Settings) validate() error {
@@ -40,6 +41,9 @@ func (s Settings) validate() error {
 		return err
 	}
 	if err := s.Queue.validate(); err != nil {
+		return err
+	}
+	if err := s.Daemon.validate(); err != nil {
 		return err
 	}
 	return s.Compaction.validate()
