@@ -8,12 +8,29 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync/atomic"
 )
 
 func init() {
 	log.SetOutput(os.Stderr)
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	log.SetPrefix("")
+}
+
+// observer, when set, receives every formatted log record as level, scope,
+// and message. The daemon installs one to stream logs over the event hub.
+var observer atomic.Pointer[func(level, scope, message string)]
+
+// Observe installs fn as the log observer and returns a restore function. A
+// nil fn clears the observer.
+func Observe(fn func(level, scope, message string)) func() {
+	var prev *func(level, scope, message string)
+	if fn != nil {
+		prev = observer.Swap(&fn)
+	} else {
+		prev = observer.Swap(nil)
+	}
+	return func() { observer.Store(prev) }
 }
 
 // Disable sends log output to io.Discard until the returned function runs.
@@ -55,7 +72,11 @@ func (s *Scope) name() string {
 }
 
 func (s *Scope) logf(level, format string, args ...any) {
-	log.Printf("%s %s: %s", level, s.name(), fmt.Sprintf(format, args...))
+	message := fmt.Sprintf(format, args...)
+	log.Printf("%s %s: %s", level, s.name(), message)
+	if fn := observer.Load(); fn != nil {
+		(*fn)(level, s.name(), message)
+	}
 }
 
 // Debugf logs at DEBUG level with the scope path.

@@ -19,6 +19,7 @@ const (
 	ChannelTheme      Channel = "theme"
 	ChannelSessions   Channel = "sessions"
 	ChannelActions    Channel = "actions"
+	ChannelLogs       Channel = "logs"
 )
 
 // SubscribeRequest asks a server for one channel, scoped to an agent or

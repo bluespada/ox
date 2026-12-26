@@ -63,4 +63,6 @@ const (
 	TopicCWDChanged Topic = "app.cwd_changed"
 
 	TopicError Topic = "app.error"
+
+	TopicLogLine Topic = "app.log_line"
 )

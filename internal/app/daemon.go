@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/network/ipc"
 	"github.com/bluespada/ox/internal/util/resolve"
 )
@@ -21,6 +22,7 @@ const (
 	DaemonStop    = "stop"
 	DaemonRestart = "restart"
 	DaemonServe   = "serve"
+	DaemonLogs    = "logs"
 )
 
 // daemonStartTimeout bounds how long a spawned daemon may take to accept.
@@ -68,12 +70,19 @@ func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
 	if opts.Port < 1 || opts.Port > 65535 {
 		return fmt.Errorf("%w: port %d must be 1-65535", ErrDaemonInvalidMode, opts.Port)
 	}
+	if action != DaemonServe {
+		restoreLogs := logger.Disable()
+		defer restoreLogs()
+	}
 	switch action {
 	case DaemonStart:
-		if opts.Follow {
-			return serveDaemon(ctx, opts)
+		if err := startDaemon(ctx, opts); err != nil {
+			return err
 		}
-		return startDaemon(ctx, opts)
+		if opts.Follow {
+			return followDaemonLogs(ctx)
+		}
+		return nil
 	case DaemonStop:
 		return stopDaemon(ctx)
 	case DaemonRestart:
@@ -83,6 +92,11 @@ func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
 		return startDaemon(ctx, opts)
 	case DaemonServe:
 		return serveDaemon(ctx, opts)
+	case DaemonLogs:
+		if opts.Follow {
+			return followDaemonLogs(ctx)
+		}
+		return printDaemonLogs()
 	default:
 		return fmt.Errorf("app: unknown daemon action %q", action)
 	}

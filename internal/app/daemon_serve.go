@@ -46,6 +46,10 @@ func serveDaemon(ctx context.Context, opts DaemonOptions) error {
 		_ = os.Remove(resolver.PIDFile())
 	}()
 
+	hub := transport.New()
+	defer hub.Close()
+	stopLogStream := streamLogsToHub(hub)
+	defer stopLogStream()
 	if opts.Mode == "" {
 		opts.Mode = config.DaemonIPC
 	}
@@ -56,8 +60,6 @@ func serveDaemon(ctx context.Context, opts DaemonOptions) error {
 	}
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	hub := transport.New()
-	defer hub.Close()
 	backend, err := startAgentService(ctx, hub, rt, Options{Model: opts.Model, Effort: opts.Effort})
 	if err != nil {
 		return err

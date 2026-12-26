@@ -39,13 +39,15 @@ func NewDaemonCommand(action DaemonAction) *Command {
 		return cmd, opts
 	}
 	start, startOpts := sub("start", "start the daemon")
-	start.Flags().BoolVarP(&startOpts.Follow, "follow", "f", false, "stay in the foreground and log to stderr")
+	start.Flags().BoolVarP(&startOpts.Follow, "follow", "f", false, "start in the background and follow its logs")
 	stop, _ := sub("stop", "stop the running daemon")
 	restart, _ := sub("restart", "restart the daemon")
+	logs, logsOpts := sub("logs", "show daemon logs")
+	logs.Flags().BoolVarP(&logsOpts.Follow, "follow", "f", false, "follow live daemon logs")
 	serve, serveOpts := sub("serve", "serve the daemon in the foreground")
 	serve.Flags().StringVar(&serveOpts.Model, "model", "", "model ref for the daemon")
 	serve.Flags().StringVar(&serveOpts.Effort, "effort", "", "effort level for the daemon")
 	serve.Hidden = true
-	daemon.AddCommand(start, stop, restart, serve)
+	daemon.AddCommand(start, stop, restart, logs, serve)
 	return daemon
 }
