@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/network/ipc"
 	"github.com/bluespada/ox/internal/transport"
@@ -24,8 +23,9 @@ type connection struct {
 }
 
 // dialDaemon attaches to the ipc daemon. When allowStart is set it starts the
-// daemon if none is listening; reconnect dials pass false.
-func dialDaemon(ctx context.Context, opts Options, allowStart bool) (*transport.Client, error) {
+// daemon in its own detached foreground serve process if none is listening;
+// reconnect dials pass false.
+func dialDaemon(ctx context.Context, opts DaemonOptions, allowStart bool) (*transport.Client, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -37,8 +37,8 @@ func dialDaemon(ctx context.Context, opts Options, allowStart bool) (*transport.
 		if !allowStart {
 			return nil, ErrDaemonNotRunning
 		}
-		connectLog.Infof("daemon not listening, starting")
-		if err := startDaemon(ctx, DaemonOptions{Mode: config.DaemonIPC, Port: config.DefaultDaemonPort, Model: opts.Model, Effort: opts.Effort}); err != nil && !errors.Is(err, ErrDaemonRunning) {
+		connectLog.Infof("daemon not listening, starting mode=%s port=%d", opts.Mode, opts.Port)
+		if err := startDaemon(ctx, opts); err != nil && !errors.Is(err, ErrDaemonRunning) {
 			connectLog.Warnf("start daemon: %v", err)
 			return nil, err
 		}

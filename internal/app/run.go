@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/network"
 	"github.com/bluespada/ox/internal/transport"
@@ -35,27 +36,45 @@ func (a *App) Run() error {
 	if err != nil {
 		return err
 	}
+	snapshot, err := config.Load(cwd)
+	if err != nil {
+		return err
+	}
+	daemon := a.opts.DaemonEnabled(snapshot.Settings)
 	tuistate.UI.Set(tuistate.UIState{CWD: cwd, Model: a.opts.Model, Effort: a.opts.Effort})
-	conn, err := a.wire(ctx, cwd)
+	conn, err := a.wire(ctx, cwd, daemon, snapshot)
 	if err != nil {
 		return err
 	}
 	defer conn.Cleanup()
-	runLog.Infof("attach cwd=%s daemon=%t", cwd, !a.opts.NoDaemon)
-	return tui.NewTUI(tui.Options{Dial: conn.Dial, Redial: conn.Redial}).Run()
+	runLog.Infof("attach cwd=%s daemon=%t", cwd, daemon)
+	return tui.NewTUI(tui.Options{Config: snapshot, Dial: conn.Dial, Redial: conn.Redial, Resume: a.opts.Resume, NoSession: a.opts.NoSession}).Run()
 }
 
-// wire starts the local services when --no-daemon is set, otherwise attaches
-// to the daemon.
-func (a *App) wire(_ context.Context, cwd string) (connection, error) {
-	if !a.opts.NoDaemon {
-		return connection{
-			Dial:    func(ctx context.Context) (*transport.Client, error) { return dialDaemon(ctx, a.opts, true) },
-			Redial:  func(ctx context.Context) (*transport.Client, error) { return dialDaemon(ctx, a.opts, false) },
-			Cleanup: func() {},
-		}, nil
+// wire starts the local services when the daemon is disabled by --no-daemon
+// or by settings, otherwise attaches to the daemon. The daemon dialer starts
+// the daemon on first attach when no socket is listening.
+func (a *App) wire(_ context.Context, cwd string, daemon bool, snapshot *config.Snapshot) (connection, error) {
+	if !daemon {
+		return a.wireLocal(cwd)
 	}
-	return a.wireLocal(cwd)
+	daemonOpts := a.daemonOptions(snapshot)
+	return connection{
+		Dial:    func(ctx context.Context) (*transport.Client, error) { return dialDaemon(ctx, daemonOpts, true) },
+		Redial:  func(ctx context.Context) (*transport.Client, error) { return dialDaemon(ctx, daemonOpts, false) },
+		Cleanup: func() {},
+	}, nil
+}
+
+// daemonOptions maps the settings daemon mode and port plus the CLI model and
+// effort onto the daemon the app spawns on first attach.
+func (a *App) daemonOptions(snapshot *config.Snapshot) DaemonOptions {
+	opts := DaemonOptions{Mode: config.DaemonIPC, Port: config.DefaultDaemonPort, Model: a.opts.Model, Effort: a.opts.Effort}
+	if snapshot != nil && snapshot.Settings != nil {
+		opts.Mode = snapshot.Settings.Daemon.Mode()
+		opts.Port = snapshot.Settings.Daemon.PortValue()
+	}
+	return opts
 }
 
 func (a *App) wireLocal(cwd string) (connection, error) {
@@ -94,7 +113,7 @@ func (a *App) wireLocal(cwd string) (connection, error) {
 		cancel()
 		_ = server.Shutdown(nil)
 		hub.Close()
-		agents.Close()
+		pool.Close()
 		rt.shutdown()
 		mem.Close()
 	}

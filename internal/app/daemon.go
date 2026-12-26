@@ -51,24 +51,33 @@ type DaemonOptions struct {
 	Follow bool
 }
 
-// Daemon runs one daemon control action: start, stop, restart, or serve.
-func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
-	mode := opts.Mode
-	if mode == "" {
-		mode = config.DaemonIPC
+// daemonDefaults validates the transport mode and port and fills the defaults
+// for any field left empty. UDP is rejected until its transport exists.
+func daemonDefaults(opts DaemonOptions) (DaemonOptions, error) {
+	if opts.Mode == "" {
+		opts.Mode = config.DaemonIPC
 	}
-	switch mode {
+	switch opts.Mode {
 	case config.DaemonIPC:
 	case config.DaemonUDP:
-		return ErrDaemonUDPUnimplemented
+		return opts, ErrDaemonUDPUnimplemented
 	default:
-		return fmt.Errorf("%w: %q", ErrDaemonInvalidMode, mode)
+		return opts, fmt.Errorf("%w: %q", ErrDaemonInvalidMode, opts.Mode)
 	}
 	if opts.Port == 0 {
 		opts.Port = config.DefaultDaemonPort
 	}
 	if opts.Port < 1 || opts.Port > 65535 {
-		return fmt.Errorf("%w: port %d must be 1-65535", ErrDaemonInvalidMode, opts.Port)
+		return opts, fmt.Errorf("%w: port %d must be 1-65535", ErrDaemonInvalidMode, opts.Port)
+	}
+	return opts, nil
+}
+
+// Daemon runs one daemon control action: start, stop, restart, or serve.
+func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
+	opts, err := daemonDefaults(opts)
+	if err != nil {
+		return err
 	}
 	if action != DaemonServe {
 		restoreLogs := logger.Disable()
@@ -103,6 +112,10 @@ func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
 }
 
 func startDaemon(ctx context.Context, opts DaemonOptions) error {
+	opts, err := daemonDefaults(opts)
+	if err != nil {
+		return err
+	}
 	resolver, err := resolve.Default()
 	if err != nil {
 		return err
