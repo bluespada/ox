@@ -5,11 +5,10 @@ package queue
 import (
 	"slices"
 
-	"github.com/bluespada/ranch"
-	uikit "github.com/bluespada/ranch-ui-kit"
-
 	"github.com/bluespada/ox/internal/schema/events/payload"
 	"github.com/bluespada/ox/internal/tui/state"
+	"github.com/bluespada/ranch"
+	uikit "github.com/bluespada/ranch-ui-kit"
 )
 
 // Component draws one row per queued message with its mode tag.
@@ -17,20 +16,17 @@ type Component struct {
 	Store *state.Store
 }
 
-// Render implements ranch.Component. Each message is kept in its own retained
-// scope keyed by its position and mode, so a queue edit rebuilds only the rows
-// that changed and a steady queue builds no row. A nil element hides the slot
-// when no message is queued.
+// Render implements ranch.Component. A nil element hides the slot when no
+// message is queued, so the widget never leaves an empty row behind.
 func (c *Component) Render() ranch.Element {
 	queued := ranch.UseEqual(c.Store, func(s *state.State) []state.Queued { return slices.Clone(s.Queue) }, slices.Equal)
 	if len(queued) == 0 {
 		return nil
 	}
-	colors := uikit.UseColors()
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Margin: ranch.Padding{Top: 1}},
 		Children: []ranch.Element{ranch.For(queued, queueKey, func(item state.Queued) ranch.Element {
-			return row(item, colors)
+			return row(item, uikit.UseColors())
 		})},
 	}
 }

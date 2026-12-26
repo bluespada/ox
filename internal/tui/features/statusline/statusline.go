@@ -20,6 +20,8 @@ type Component struct {
 	CWD   string
 	// Home abbreviates CWD with ~ when it sits under the home directory.
 	Home string
+
+	panel shortcutsPanel
 }
 
 // workspace is CWD with the home directory abbreviated to ~, like a shell
@@ -68,50 +70,38 @@ func selectStatus(s *state.State) statusView {
 	}
 }
 
-// Render implements ranch.Component. The shortcut panel is its own mounted
-// component, so its binding loop and column layout run only while the panel is
-// open or its width changes, never on a steady footer frame.
+// Render implements ranch.Component.
 func (c *Component) Render() ranch.Element {
 	view := ranch.Use(c.Store, selectStatus)
 	open := ranch.Use(c.Store, func(s *state.State) bool { return s.Shortcuts })
 	colors := uikit.UseColors()
-	width := ranch.TerminalSize().Width
 
 	children := make([]ranch.Element, 0, 3)
 	if open {
-		children = append(children, ranch.Mount(&shortcutsPanel{Width: width}))
+		children = append(children, ranch.Mount(&c.panel))
 	}
 	children = append(children,
-		line(text(c.workspace(), colors.Muted, false), model(view, colors), width),
-		line(hint(colors, open), figures(view, colors), width),
+		line(text(c.workspace(), colors.Muted, false), model(view, colors)),
+		line(hint(colors, open), figures(view, colors)),
 	)
 	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
 }
 
-// shortcutsPanel draws the open shortcut help. It caches the laid-out panel
-// per width, so the binding loop runs once per width the footer is drawn at.
-type shortcutsPanel struct {
-	Width int
-
-	at    int
-	cache ranch.Element
-}
+// shortcutsPanel draws the open shortcut help. It holds no state: its mounted
+// scope caches the laid-out panel until the width or palette changes.
+type shortcutsPanel struct{}
 
 // Render implements ranch.Component.
 func (p *shortcutsPanel) Render() ranch.Element {
-	if p.cache == nil || p.at != p.Width {
-		p.at = p.Width
-		p.cache = shortcuts(uikit.UseColors(), p.Width)
-	}
-	return p.cache
+	return shortcuts(uikit.UseColors(), ranch.TerminalSize().Width)
 }
 
 // line places left at the start and right at the end of one row.
-func line(left, right ranch.Element, width int) ranch.Element {
+func line(left, right ranch.Element) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{
 			Flex:    ranch.StyleFlexRow,
-			Width:   width,
+			Width:   ranch.TerminalSize().Width,
 			Justify: ranch.JustifySpaceBetween,
 		},
 		Children: []ranch.Element{left, right},

@@ -28,9 +28,8 @@ type Component struct {
 }
 
 // Render implements ranch.Component. A nil element hides the slot when the
-// menu is closed. The visible window is one retained scope per row keyed by
-// the suggestion's value, so a selection move rebuilds only the rows whose
-// highlight changed and a steady menu builds none.
+// menu is closed. Each visible row is one retained For scope keyed by the
+// suggestion, and the row reads selection and palette in its own scope.
 func (c *Component) Render() ranch.Element {
 	menu := ranch.UseEqual(c.Store, func(s *state.State) state.Menu {
 		m := s.Menu
@@ -40,48 +39,32 @@ func (c *Component) Render() ranch.Element {
 	if len(menu.Items) == 0 {
 		return nil
 	}
-	return ranch.Mount(&list{Items: menu.Items, Selected: menu.Selected})
-}
-
-// visible is one row of the open menu: its suggestion and whether it carries
-// the selection highlight.
-type visible struct {
-	item     state.Completion
-	selected bool
-}
-
-// list holds the visible window of the completion menu. It measures the
-// columns once per item set and draws one retained scope per visible row.
-type list struct {
-	Items    []state.Completion
-	Selected int
-
-	width int
-	cols  columns
-}
-
-// window returns the slice of items to draw. The selection stays in the
-// middle row of the window until the list runs out at either end.
-func (l *list) window() (int, int) { return window(len(l.Items), l.Selected) }
-
-// Render implements ranch.Component.
-func (l *list) Render() ranch.Element {
-	colors := uikit.UseColors()
+	start, end := window(len(menu.Items), menu.Selected)
 	width := ranch.TerminalSize().Width
-	if width != l.width {
-		l.width = width
-		l.cols = measureColumns(l.Items, width)
+	cols := measureColumns(menu.Items, width)
+	visible := menu.Items[start:end]
+	return ranch.Box{
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol},
+		Children: []ranch.Element{ranch.For(visible, completionKey, func(item state.Completion) ranch.Element {
+			return c.rowElement(item, cols, width)
+		})},
 	}
-	start, end := l.window()
-	rows := make([]ranch.Element, 0, end-start)
-	for i := start; i < end; i++ {
-		v := visible{item: l.Items[i], selected: i == l.Selected}
-		cols, w := l.cols, l.width
-		rows = append(rows, ranch.Widget(func() ranch.Element {
-			return row(v.item, v.selected, cols, colors, w)
-		}))
-	}
-	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: rows}
+}
+
+// completionKey keys a suggestion by its whole content, so a row keeps its
+// scope while the window scrolls and loses it when the suggestion changes.
+func completionKey(item state.Completion) string {
+	return item.Value + "\x00" + item.Label + "\x00" + item.Args + "\x00" + item.Description + "\x00" + item.Category
+}
+
+// rowElement draws one suggestion. The selection and palette are read inside
+// the row scope, so an unrelated store change leaves the row clean.
+func (c *Component) rowElement(item state.Completion, cols columns, width int) ranch.Element {
+	selected := ranch.Use(c.Store, func(s *state.State) bool {
+		m := s.Menu
+		return m.Selected >= 0 && m.Selected < len(m.Items) && m.Items[m.Selected] == item
+	})
+	return row(item, selected, cols, uikit.UseColors(), width)
 }
 
 // window returns the slice of items to draw. The selection stays in the

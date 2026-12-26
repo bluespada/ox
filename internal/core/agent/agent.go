@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync/atomic"
+	"time"
 
 	"github.com/bluespada/ox/internal/runtime"
 	"github.com/bluespada/ox/internal/schema/events"
@@ -154,8 +155,14 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *transport.Requ
 					return nil, err
 				}
 			}
+			started := time.Now()
 			message, err := a.callTool(turnCtx, call)
-			end := transport.Event{Type: events.EventToolCallEnd, ToolCall: &call, Result: message.Text}
+			end := transport.Event{
+				Type:       events.EventToolCallEnd,
+				ToolCall:   &call,
+				Result:     message.Text,
+				DurationMs: time.Since(started).Milliseconds(),
+			}
 			if message.IsError {
 				end.Result = ""
 				end.Error = message.Text

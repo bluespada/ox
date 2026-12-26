@@ -10,7 +10,6 @@ import (
 
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
-	"github.com/bluespada/ranch-ui-kit/components"
 
 	"github.com/bluespada/ox/internal/tui/features/markdown"
 	"github.com/bluespada/ox/internal/tui/state"
@@ -112,14 +111,9 @@ func New(store *state.Store, chrome func() int) *Transcript {
 // rebuilds alone.
 func (t *Transcript) Render() ranch.Element {
 	st := t.State
-	ranch.UseEqual(st.Store, func(s *state.State) []uint64 {
-		revs := make([]uint64, len(s.Entries))
-		for i, entry := range s.Entries {
-			revs[i] = entry.Rev
-		}
-		return revs
-	}, slices.Equal)
-	entries := st.Store.Get().Entries
+	entries := ranch.UseEqual(st.Store, func(s *state.State) []state.Entry {
+		return slices.Clone(s.Entries)
+	}, entriesEqual)
 	inline := ranch.Use(st.Store, func(s *state.State) bool { return s.Inline })
 	busy := ranch.Use(st.Store, func(s *state.State) bool { return s.Status.Busy })
 	colors := uikit.UseColors()
@@ -210,6 +204,21 @@ func (s *TranscriptState) welcome(colors uikit.Colors, inline bool) ranch.Elemen
 	}}
 }
 
+// entriesEqual compares entry slices by revision; the selector returns a clone
+// because entries change in place and a shared backing array would compare
+// equal to itself.
+func entriesEqual(a, b []state.Entry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Rev != b[i].Rev {
+			return false
+		}
+	}
+	return true
+}
+
 // pendingPlaceholder reports an assistant entry that has no content yet; the
 // loading indicator shows its state instead.
 func pendingPlaceholder(entry state.Entry) bool {
@@ -282,23 +291,18 @@ func (r *Row) compact(entry state.Entry) ranch.Element {
 	return Compact{Entry: entry, Body: r.md.Render(), Colors: r.colors}.Render()
 }
 
-// tool draws a pending tool row on the frame clock through a Tick bounded to
-// 3200ms. The turn end clears Pending and Animate, which drops the Tick and
-// stops the frame clock.
+// tool draws a pending tool row on the frame clock with a measured pulse that
+// advances from the tool call's start time. The turn end clears Pending and
+// Animate, which drops the pulse and stops the frame clock.
 func (r *Row) tool(entry state.Entry) ranch.Element {
 	if !entry.Pending || !r.animate {
 		return Tool{Entry: entry, Colors: r.colors}.Render()
 	}
-	if r.at.IsZero() {
-		r.at = time.Now()
+	started := time.UnixMilli(entry.StartedAtMs)
+	if entry.StartedAtMs == 0 {
+		started = time.Now()
 	}
-	return &components.Tick{
-		Start:   r.at,
-		UntilMs: 3200,
-		Build: func(tMs int) ranch.Element {
-			return Tool{Entry: entry, Colors: r.colors, Animate: true, SinceMs: tMs}.Render()
-		},
-	}
+	return toolPulse{Entry: entry, Colors: r.colors, Started: started}
 }
 
 // entryHasMarkdown reports whether a row draws markdown.

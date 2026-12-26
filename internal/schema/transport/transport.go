@@ -121,12 +121,13 @@ type AssistantMessage struct {
 }
 
 type Event struct {
-	Type     string
-	Delta    string
-	ToolCall *ToolCall
-	Result   string
-	Message  *AssistantMessage
-	Error    string
+	Type       string
+	Delta      string
+	ToolCall   *ToolCall
+	Result     string
+	Message    *AssistantMessage
+	Error      string
+	DurationMs int64
 }
 
 // Stream yields events until a done or error event, then io.EOF.

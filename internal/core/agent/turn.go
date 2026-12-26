@@ -169,13 +169,13 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			if ev.ToolCall == nil {
 				return nil
 			}
-			publish(payload.TurnEvent{Type: events.EventToolCallEnd, Name: ev.ToolCall.Name, Result: ev.Result, Error: ev.Error})
+			publish(payload.TurnEvent{Type: events.EventToolCallEnd, Name: ev.ToolCall.Name, Result: ev.Result, Error: ev.Error, DurationMs: ev.DurationMs})
 			return out.ToolEnd(ev.ToolCall.Name, ev.Result, ev.Error)
 		case events.EventToolCallCanceled:
 			if ev.ToolCall == nil {
 				return nil
 			}
-			publish(payload.TurnEvent{Type: events.EventToolCallCanceled, Name: ev.ToolCall.Name, Canceled: true})
+			publish(payload.TurnEvent{Type: events.EventToolCallCanceled, Name: ev.ToolCall.Name, Canceled: true, DurationMs: ev.DurationMs})
 			return out.ToolCancel(ev.ToolCall.Name)
 		}
 		return nil

@@ -133,13 +133,20 @@ func (r *Registry) Entries(slot Slot) []Entry {
 	return entries
 }
 
+// Built is one component built for a slot, held with its registration name so
+// a retained list scope can key it stably.
+type Built struct {
+	Name      string
+	Component ranch.Component
+}
+
 // Build constructs every registered component grouped by slot, in Entries
 // order within each slot.
-func (r *Registry) Build(deps Deps) map[Slot][]ranch.Component {
-	built := make(map[Slot][]ranch.Component, len(slots))
+func (r *Registry) Build(deps Deps) map[Slot][]Built {
+	built := make(map[Slot][]Built, len(slots))
 	for _, slot := range slots {
 		for _, entry := range r.Entries(slot) {
-			built[slot] = append(built[slot], entry.Build(deps))
+			built[slot] = append(built[slot], Built{Name: entry.Name, Component: entry.Build(deps)})
 		}
 	}
 	return built
