@@ -6,9 +6,11 @@ import (
 )
 
 var (
-	ErrMissingBaseURL   = errors.New("transport: missing base URL")
-	ErrMissingAPIKey    = errors.New("transport: missing API key")
-	ErrStreamIncomplete = errors.New("transport: stream ended before terminal event")
+	ErrMissingBaseURL             = errors.New("transport: missing base URL")
+	ErrMissingAPIKey              = errors.New("transport: missing API key")
+	ErrStreamIncomplete           = errors.New("transport: stream ended before terminal event")
+	ErrInvalidEffort              = errors.New("transport: invalid effort")
+	ErrImageGenerationUnsupported = errors.New("transport: image generation unsupported")
 )
 
 // APIError reports a non-2xx HTTP response.

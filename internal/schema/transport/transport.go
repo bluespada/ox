@@ -2,7 +2,6 @@ package transport
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 )
 
@@ -32,10 +31,36 @@ type ReasoningBlock struct {
 	Data      string `json:"data,omitempty"`
 }
 
+// Image is one image attached to a message. URL holds a remote URL or a data
+// URL; otherwise Data holds base64 bytes with MediaType.
+type Image struct {
+	URL       string `json:"url,omitempty"`
+	Data      string `json:"data,omitempty"`
+	MediaType string `json:"mediaType,omitempty"`
+}
+
+// SourceURL returns the image as a URL a provider can fetch: URL when set,
+// otherwise a data URL built from MediaType and Data (image/png when MediaType
+// is empty). It returns "" when the image carries neither.
+func (i Image) SourceURL() string {
+	if i.URL != "" {
+		return i.URL
+	}
+	if i.Data == "" {
+		return ""
+	}
+	mediaType := i.MediaType
+	if mediaType == "" {
+		mediaType = "image/png"
+	}
+	return "data:" + mediaType + ";base64," + i.Data
+}
+
 // Message is one transcript entry. Assistant fields replay prior output.
 type Message struct {
 	Role               Role             `json:"role"`
 	Text               string           `json:"text,omitempty"`
+	Images             []Image          `json:"images,omitempty"`
 	Reasoning          string           `json:"reasoning,omitempty"`
 	ReasoningSignature string           `json:"reasoningSignature,omitempty"`
 	ReasoningRedacted  bool             `json:"reasoningRedacted,omitempty"`
@@ -136,7 +161,27 @@ type Stream interface {
 	Close() error
 }
 
-var ErrInvalidEffort = errors.New("transport: invalid effort")
+// ImageRequest asks a provider to generate images from a prompt.
+type ImageRequest struct {
+	Model  string
+	Prompt string
+	Size   string
+	N      int
+}
+
+// GeneratedImage is one image returned by generation: base64 Data with
+// MediaType, or a remote URL.
+type GeneratedImage struct {
+	Data          string
+	MediaType     string
+	URL           string
+	RevisedPrompt string
+}
+
+// ImageResponse is the result of one generation request.
+type ImageResponse struct {
+	Images []GeneratedImage
+}
 
 type ClientConfig struct {
 	BaseURL    string
