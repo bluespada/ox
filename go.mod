@@ -5,8 +5,8 @@ go 1.27.5
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
 	github.com/bluespada/qjs v0.1.8
-	github.com/bluespada/ranch v0.0.12
-	github.com/bluespada/ranch-ui-kit v0.0.1
+	github.com/bluespada/ranch v0.0.15
+	github.com/bluespada/ranch-ui-kit v0.0.5
 	github.com/containerd/ttrpc v1.2.10
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/openai/openai-go/v3 v3.111.0
