@@ -8,8 +8,8 @@ import (
 	"unicode"
 
 	"github.com/bluespada/ranch"
+	"github.com/bluespada/ranch/pkg/element"
 	uikit "github.com/bluespada/ranch-ui-kit"
-	"github.com/bluespada/ranch-ui-kit/components"
 
 	"github.com/bluespada/ox/internal/tui/state"
 	"github.com/bluespada/ox/internal/util/format"
@@ -19,7 +19,22 @@ import (
 // an empty row otherwise so the layout does not jump.
 type Component struct {
 	Store *state.Store
+
+	// activeAt is when the indicator started pulsing: TurnStart for a turn,
+	// the moment compaction started otherwise. A standalone compaction never
+	// sets TurnStart, so without it the spinner had no clock to advance on.
+	// It lives on the component, owned by the render goroutine, and resets
+	// once nothing is busy.
+	activeAt time.Time
 }
+
+// pulseMs is how often the spinner glyph and elapsed seconds advance. The
+// indicator is a one-shot Tick per pulse, so the frame clock goes idle between
+// pulses instead of drawing at MaxFPS for the whole turn.
+const pulseMs = 120
+
+// pulseEvery is the pulse interval as a Duration.
+const pulseEvery = pulseMs * time.Millisecond
 
 // snapshot is one frame's inputs, selected out of the store. Every field is
 // comparable, so a store change that touches no field of the snapshot lets
@@ -47,19 +62,60 @@ func (c *Component) Render() ranch.Element {
 		}
 	})
 	if !snap.busy {
+		c.activeAt = time.Time{}
 		return nil
 	}
 	colors := uikit.UseColors()
 	// TurnStart is read without a dependency: it changes only alongside busy,
 	// which the snapshot already tracks, and a time.Time selection would be
-	// volatile and draw every frame.
+	// volatile and draw every frame. Compaction never sets it, so a busy
+	// indicator without it starts its pulse here.
 	started := c.Store.Get().Status.TurnStart
 	if started.IsZero() {
-		return tree(snap, 0, colors)
+		if c.activeAt.IsZero() {
+			c.activeAt = now()
+		}
+		started = c.activeAt
 	}
-	return &components.Tick{Start: started, Build: func(tMs int) ranch.Element {
-		return tree(snap, time.Duration(tMs)*time.Millisecond, colors)
-	}}
+	return pulse{snap: snap, started: started, colors: colors}
+}
+
+// pulse draws the indicator at the current time and asks the engine for one
+// more frame pulseMs later. It never marks the animation clock active, so the
+// frame loop sleeps between pulses instead of redrawing at MaxFPS for the
+// whole turn.
+type pulse struct {
+	snap    snapshot
+	started time.Time
+	colors  uikit.Colors
+}
+
+// now is the wall clock a pulse reads, replaceable in tests.
+var now = time.Now
+
+// Measure implements ranch.Element: the row at the current time.
+func (p pulse) Measure(c ranch.Constraints) ranch.Size {
+	return tree(p.snap, p.elapsed(), p.colors).Measure(c)
+}
+
+// Paint implements ranch.Element: draw the row and schedule the next pulse.
+func (p pulse) Paint(ptr *ranch.Painter) {
+	nowTime := now()
+	if !p.started.IsZero() {
+		next := nowTime.Truncate(pulseEvery).Add(pulseEvery)
+		element.RequestFrameAt(ptr, next)
+	}
+	row := tree(p.snap, p.elapsed(), p.colors)
+	ptr.Child(row, ranch.Rect{Width: ptr.Size().Width, Height: ptr.Size().Height})
+}
+
+// elapsed reports the time since TurnStart, or zero when the turn never set
+// one.
+func (p pulse) elapsed() time.Duration {
+	if p.started.IsZero() {
+		return 0
+	}
+	return max(now().Sub(p.started), 0)
 }
 
 // tree lays out one row: spinner, status text, then tokens in, tokens out,
@@ -81,7 +137,7 @@ func tree(snap snapshot, elapsed time.Duration, colors uikit.Colors) ranch.Eleme
 		figures = append(figures, text(format.Duration(elapsed), colors.Muted))
 	}
 	children := []ranch.Element{
-		components.Spinner{Style: colors.StreamStyle()},
+		ranch.Text{Style: ranch.TextStyle{Color: colors.Accent}, Child: spinnerGlyph(elapsed)},
 		ranch.Box{
 			Style: ranch.BoxStyle{
 				Flex:   ranch.StyleFlexRow,
@@ -114,6 +170,20 @@ func tree(snap snapshot, elapsed time.Duration, colors uikit.Colors) ranch.Eleme
 		},
 		Children: children,
 	}
+}
+
+// spinnerFrames is one braille pass; the glyph advances once per pulse, so the
+// indicator steps instead of running an always-active animation.
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// spinnerGlyph returns the frame for the elapsed time, advancing one glyph per
+// pulse.
+func spinnerGlyph(elapsed time.Duration) string {
+	index := int(elapsed/(pulseMs*time.Millisecond)) % len(spinnerFrames)
+	if index < 0 {
+		index = 0
+	}
+	return spinnerFrames[index]
 }
 
 // phase is the status text when no tool reports activity: Compacting while
