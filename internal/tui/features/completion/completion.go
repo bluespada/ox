@@ -28,7 +28,8 @@ type Component struct {
 }
 
 // Render implements ranch.Component. A nil element hides the slot when the
-// menu is closed.
+// menu is closed. Each visible row is one retained For scope keyed by the
+// suggestion, and the row reads selection and palette in its own scope.
 func (c *Component) Render() ranch.Element {
 	menu := ranch.UseEqual(c.Store, func(s *state.State) state.Menu {
 		m := s.Menu
@@ -38,15 +39,32 @@ func (c *Component) Render() ranch.Element {
 	if len(menu.Items) == 0 {
 		return nil
 	}
-	colors := uikit.UseColors()
 	start, end := window(len(menu.Items), menu.Selected)
 	width := ranch.TerminalSize().Width
 	cols := measureColumns(menu.Items, width)
-	rows := make([]ranch.Element, 0, end-start)
-	for i := start; i < end; i++ {
-		rows = append(rows, row(menu.Items[i], i == menu.Selected, cols, colors, width))
+	visible := menu.Items[start:end]
+	return ranch.Box{
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol},
+		Children: []ranch.Element{ranch.For(visible, completionKey, func(item state.Completion) ranch.Element {
+			return c.rowElement(item, cols, width)
+		})},
 	}
-	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: rows}
+}
+
+// completionKey keys a suggestion by its whole content, so a row keeps its
+// scope while the window scrolls and loses it when the suggestion changes.
+func completionKey(item state.Completion) string {
+	return item.Value + "\x00" + item.Label + "\x00" + item.Args + "\x00" + item.Description + "\x00" + item.Category
+}
+
+// rowElement draws one suggestion. The selection and palette are read inside
+// the row scope, so an unrelated store change leaves the row clean.
+func (c *Component) rowElement(item state.Completion, cols columns, width int) ranch.Element {
+	selected := ranch.Use(c.Store, func(s *state.State) bool {
+		m := s.Menu
+		return m.Selected >= 0 && m.Selected < len(m.Items) && m.Items[m.Selected] == item
+	})
+	return row(item, selected, cols, uikit.UseColors(), width)
 }
 
 // window returns the slice of items to draw. The selection stays in the

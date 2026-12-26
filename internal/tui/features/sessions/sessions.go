@@ -167,16 +167,33 @@ func (c *Component) list(picker state.SessionPicker, colors uikit.Colors, width 
 		start = picker.Selected - maxVisible + 1
 	}
 	end := min(start+maxVisible, len(picker.Items))
-	rows := make([]ranch.Element, 0, end-start+1)
-	for i := start; i < end; i++ {
-		rows = append(rows, row(picker.Items[i], i == picker.Selected, cols, colors, width))
-	}
+	visible := picker.Items[start:end]
+	children := []ranch.Element{ranch.For(visible, pickerRowKey, func(item state.SessionItem) ranch.Element {
+		return c.rowElement(item, cols, width)
+	})}
 	if hidden := len(picker.Items) - end; hidden > 0 {
-		rows = append(rows, ranch.Spans{Lines: [][]ranch.Span{{
+		children = append(children, ranch.Spans{Lines: [][]ranch.Span{{
 			{Text: "  ↓ " + strconv.Itoa(hidden) + " more", Style: ranch.TextStyle{Color: colors.Muted}},
 		}}})
 	}
-	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: rows}
+	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
+}
+
+// rowElement draws one session row. The selection and palette are read inside
+// the row scope, so an unrelated store change leaves the row clean.
+func (c *Component) rowElement(item state.SessionItem, cols columns, width int) ranch.Element {
+	selected := ranch.Use(c.Store, func(s *state.State) bool {
+		picker := s.Sessions
+		return picker.Selected >= 0 && picker.Selected < len(picker.Items) && picker.Items[picker.Selected].ID == item.ID
+	})
+	return row(item, selected, cols, uikit.UseColors(), width)
+}
+
+// pickerRowKey keys one row by its ID and the fields it draws, so a row keeps
+// its scope while other rows change and loses it when its content does.
+func pickerRowKey(item state.SessionItem) string {
+	return item.ID + "\x00" + item.CWD + "\x00" + item.Preview + "\x00" + item.Age + "\x00" +
+		strconv.Itoa(item.Turns) + "\x00" + item.Model + "\x00" + item.Effort
 }
 
 // row draws one session: an arrow marker and its title on the left, then the

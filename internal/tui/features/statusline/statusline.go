@@ -20,6 +20,8 @@ type Component struct {
 	CWD   string
 	// Home abbreviates CWD with ~ when it sits under the home directory.
 	Home string
+
+	panel shortcutsPanel
 }
 
 // workspace is CWD with the home directory abbreviated to ~, like a shell
@@ -76,13 +78,22 @@ func (c *Component) Render() ranch.Element {
 
 	children := make([]ranch.Element, 0, 3)
 	if open {
-		children = append(children, shortcuts(colors, ranch.TerminalSize().Width))
+		children = append(children, ranch.Mount(&c.panel))
 	}
 	children = append(children,
 		line(text(c.workspace(), colors.Muted, false), model(view, colors)),
 		line(hint(colors, open), figures(view, colors)),
 	)
 	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}
+}
+
+// shortcutsPanel draws the open shortcut help. It holds no state: its mounted
+// scope caches the laid-out panel until the width or palette changes.
+type shortcutsPanel struct{}
+
+// Render implements ranch.Component.
+func (p *shortcutsPanel) Render() ranch.Element {
+	return shortcuts(uikit.UseColors(), ranch.TerminalSize().Width)
 }
 
 // line places left at the start and right at the end of one row.

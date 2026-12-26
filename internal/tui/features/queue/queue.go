@@ -23,23 +23,27 @@ func (c *Component) Render() ranch.Element {
 	if len(queued) == 0 {
 		return nil
 	}
-	colors := uikit.UseColors()
-	rows := make([]ranch.Element, 0, len(queued))
-	for _, item := range queued {
-		tag := "steer"
-		tagColor := colors.Accent
-		if item.Mode == payload.ModeFollowUp {
-			tag = "followup"
-			tagColor = colors.Muted
-		}
-		rows = append(rows, ranch.Spans{Lines: [][]ranch.Span{{
-			{Text: "⏎ ", Style: ranch.TextStyle{Color: colors.Muted}},
-			{Text: item.Text, Style: ranch.TextStyle{Color: colors.Foreground}},
-			{Text: "  " + tag, Style: ranch.TextStyle{Color: tagColor}},
-		}}})
-	}
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Margin: ranch.Padding{Top: 1}},
-		Children: rows,
+		Children: []ranch.Element{ranch.For(queued, queueKey, func(item state.Queued) ranch.Element {
+			return row(item, uikit.UseColors())
+		})},
 	}
+}
+
+// queueKey keys one queued message by its mode and text, so a queued message
+// keeps its scope while the list around it changes.
+func queueKey(item state.Queued) string { return item.Mode + "\x00" + item.Text }
+
+// row draws one queued message: the return glyph, its text, and its mode tag.
+func row(item state.Queued, colors uikit.Colors) ranch.Element {
+	tag, tagColor := "steer", colors.Accent
+	if item.Mode == payload.ModeFollowUp {
+		tag, tagColor = "followup", colors.Muted
+	}
+	return ranch.Spans{Lines: [][]ranch.Span{{
+		{Text: "⏎ ", Style: ranch.TextStyle{Color: colors.Muted}},
+		{Text: item.Text, Style: ranch.TextStyle{Color: colors.Foreground}},
+		{Text: "  " + tag, Style: ranch.TextStyle{Color: tagColor}},
+	}}}
 }
