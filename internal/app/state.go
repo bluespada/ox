@@ -6,8 +6,9 @@ import (
 	"github.com/bluespada/ox/internal/core/agent"
 )
 
-// State is the app's shared process state. The read-write mutex guards the
-// agent map so one writer at a time can change it while readers list it.
+// State is the process-lifetime global state shared across the app, like a
+// game-server engine holding its rooms. The read-write mutex guards the agent
+// map so one writer at a time can change it while readers list it.
 type State struct {
 	mu     sync.RWMutex
 	Agents map[agent.ID]*agent.Agent

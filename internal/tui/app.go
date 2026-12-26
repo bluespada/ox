@@ -1,44 +1,103 @@
-// Package tui is the plain stdio screen: a line terminal for the input loop
-// and a basic ranch component drawing the stored output and input.
+// Package tui is the stdio client screen: a ranch app laying out the thread
+// transcript, prompt composer, and status line over the app's global state.
 package tui
 
 import (
+	"context"
+
 	"github.com/bluespada/ranch"
+	uikit "github.com/bluespada/ranch-ui-kit"
 
 	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/transport"
-	"github.com/bluespada/ox/internal/tui/state"
+	"github.com/bluespada/ox/internal/tui/components/composer"
+	"github.com/bluespada/ox/internal/tui/components/shell"
+	"github.com/bluespada/ox/internal/tui/components/threads"
 )
 
-// App is the basic ranch component.
+// App is the ranch component for one ox screen.
 type App struct {
-	State  state.AppState
-	Client *transport.Client
-	Config *config.Snapshot
+	Client   *transport.Client
+	Config   *config.Snapshot
+	Threads  *threads.Threads
+	Composer *composer.Component
+	shell    *shell.Shell
+	dial     func(context.Context) (*transport.Client, error)
+	redial   func(context.Context) (*transport.Client, error)
+	conn     clientState
 }
 
-// NewTUI returns an empty app over its own state, the server connection, and
-// the loaded configuration.
+// NewTUI returns a screen over its own local components and the server
+// connection it was given.
 func NewTUI(opts Options) *App {
-	return &App{Client: opts.Client, Config: opts.Config}
+	threadsPane := threads.New()
+	composerPane := composer.New()
+	app := &App{
+		Client:   opts.Client,
+		Config:   opts.Config,
+		Threads:  threadsPane,
+		Composer: composerPane,
+		shell:    shell.New(threadsPane, composerPane),
+		dial:     opts.Dial,
+		redial:   opts.Redial,
+	}
+	composerPane.OnSubmit = app.submit
+	return app
 }
 
 // Render implements ranch.Component.
 func (a *App) Render() ranch.Element {
-	return ranch.Box{}
+	screen := a.shell.Render()
+	if a.Config != nil && a.Config.Settings.FullScreen() {
+		size := ranch.TerminalSize()
+		return ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Width: size.Width, Height: size.Height},
+			Children: []ranch.Element{screen},
+		}
+	}
+	return screen
 }
 
 // Run starts the ranch runtime and blocks until the loop stops. The loaded
 // configuration selects the alternate screen or inline drawing.
 func (a *App) Run() error {
-	mode := ranch.InlineRenderer
-	if a.Config != nil && a.Config.Settings.FullScreen() {
-		mode = ranch.AltRenderer
-	}
-	runtime, err := ranch.New(ranch.Options{ScreenMode: mode})
+	fullscreen := a.Config != nil && a.Config.Settings.FullScreen()
+	runtime, err := ranch.New(renderOptions(fullscreen))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = runtime.Close() }()
-	return runtime.Render(a)
+	provider, err := uikit.MaterialKit(a, uikit.Options{})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer a.closeClient()
+	defer cancel()
+	if a.Client == nil && a.dial != nil {
+		client, err := a.dial(ctx)
+		if err != nil {
+			return err
+		}
+		a.setClient(client)
+	} else if a.Client != nil {
+		a.setClient(a.Client)
+	}
+	if a.currentClient() != nil {
+		a.subscribe(ctx)
+	}
+	restoreLogs := logger.Disable()
+	defer restoreLogs()
+	return runtime.Render(provider)
+}
+
+// renderOptions maps the screen mode to ranch options. Inline drawing sits in
+// the terminal scrollback where mouse reporting only steals text selection,
+// so mouse is disabled there and left on for the alternate screen.
+func renderOptions(fullscreen bool) ranch.Options {
+	if fullscreen {
+		return ranch.Options{ScreenMode: ranch.AltRenderer}
+	}
+	return ranch.Options{ScreenMode: ranch.InlineRenderer, DisableMouse: true}
 }

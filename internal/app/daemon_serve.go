@@ -10,15 +10,19 @@ import (
 
 	"github.com/containerd/ttrpc"
 
+	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/network/ipc"
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/util/resolve"
 )
 
+var daemonLog = logger.NewScope("app/daemon")
+
 // serveDaemon runs the headless daemon in the foreground until ctx ends or a
 // termination signal arrives. It serves the event hub on the ipc socket and
 // owns the daemon lock and pid file.
-func serveDaemon(ctx context.Context, _ DaemonOptions) error {
+func serveDaemon(ctx context.Context, opts DaemonOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -42,17 +46,34 @@ func serveDaemon(ctx context.Context, _ DaemonOptions) error {
 		_ = os.Remove(resolver.PIDFile())
 	}()
 
+	if opts.Mode == "" {
+		opts.Mode = config.DaemonIPC
+	}
+	daemonLog.Infof("serve start mode=%s port=%d", opts.Mode, opts.Port)
+	cwd, err := resolveCWD("")
+	if err != nil {
+		return err
+	}
+	rt := newRuntimeService(cwd)
+	defer rt.shutdown()
 	hub := transport.New()
 	defer hub.Close()
+	backend, err := startAgentService(ctx, hub, rt, Options{Model: opts.Model, Effort: opts.Effort})
+	if err != nil {
+		return err
+	}
+	defer backend.Close()
 	listener, err := ipc.New(resolver).Listen("")
 	if err != nil {
 		return err
 	}
+	daemonLog.Infof("serve listening socket=%s cwd=%s", resolver.Socket(), cwd)
 	server, err := transport.NewServer(listener, hub)
 	if err != nil {
 		_ = listener.Close()
 		return err
 	}
+	server.RegisterActions(backend)
 	ctx, stop := signal.NotifyContext(ctx, daemonSignals()...)
 	defer stop()
 	serveErr := make(chan error, 1)
@@ -67,6 +88,7 @@ func serveDaemon(ctx context.Context, _ DaemonOptions) error {
 		}
 	}
 	shutdownErr := server.Shutdown(nil)
+	daemonLog.Infof("serve stopped err=%v shutdown=%v", runErr, shutdownErr)
 	if runErr != nil {
 		return runErr
 	}

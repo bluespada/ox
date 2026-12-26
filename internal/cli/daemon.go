@@ -8,8 +8,11 @@ import (
 
 // DaemonOptions are the flags shared by the daemon subcommands.
 type DaemonOptions struct {
-	Mode string
-	Port int
+	Mode   string
+	Port   int
+	Model  string
+	Effort string
+	Follow bool
 }
 
 // DaemonAction runs one parsed daemon subcommand by name.
@@ -19,8 +22,8 @@ type DaemonAction func(ctx context.Context, action string, opts DaemonOptions) e
 // Serve is the hidden foreground entry point used by a detached child.
 func NewDaemonCommand(action DaemonAction) *Command {
 	daemon := &Command{Use: "daemon", Short: "control the background daemon"}
-	sub := func(name, short string) *Command {
-		var opts DaemonOptions
+	sub := func(name, short string) (*Command, *DaemonOptions) {
+		opts := &DaemonOptions{}
 		cmd := &Command{
 			Use:   name,
 			Short: short,
@@ -28,20 +31,21 @@ func NewDaemonCommand(action DaemonAction) *Command {
 				if action == nil {
 					return nil
 				}
-				return action(ctx, name, opts)
+				return action(ctx, name, *opts)
 			},
 		}
 		cmd.Flags().StringVarP(&opts.Mode, "mode", "m", config.DaemonIPC, "daemon transport: ipc or udp")
 		cmd.Flags().IntVarP(&opts.Port, "port", "p", config.DefaultDaemonPort, "udp listen port")
-		return cmd
+		return cmd, opts
 	}
-	serve := sub("serve", "serve the daemon in the foreground")
+	start, startOpts := sub("start", "start the daemon")
+	start.Flags().BoolVarP(&startOpts.Follow, "follow", "f", false, "stay in the foreground and log to stderr")
+	stop, _ := sub("stop", "stop the running daemon")
+	restart, _ := sub("restart", "restart the daemon")
+	serve, serveOpts := sub("serve", "serve the daemon in the foreground")
+	serve.Flags().StringVar(&serveOpts.Model, "model", "", "model ref for the daemon")
+	serve.Flags().StringVar(&serveOpts.Effort, "effort", "", "effort level for the daemon")
 	serve.Hidden = true
-	daemon.AddCommand(
-		sub("start", "start the daemon"),
-		sub("stop", "stop the running daemon"),
-		sub("restart", "restart the daemon"),
-		serve,
-	)
+	daemon.AddCommand(start, stop, restart, serve)
 	return daemon
 }

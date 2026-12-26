@@ -42,8 +42,11 @@ var (
 
 // DaemonOptions are the flags shared by the daemon subcommands.
 type DaemonOptions struct {
-	Mode string
-	Port int
+	Mode   string
+	Port   int
+	Model  string
+	Effort string
+	Follow bool
 }
 
 // Daemon runs one daemon control action: start, stop, restart, or serve.
@@ -67,6 +70,9 @@ func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
 	}
 	switch action {
 	case DaemonStart:
+		if opts.Follow {
+			return serveDaemon(ctx, opts)
+		}
 		return startDaemon(ctx, opts)
 	case DaemonStop:
 		return stopDaemon(ctx)
@@ -91,7 +97,10 @@ func startDaemon(ctx context.Context, opts DaemonOptions) error {
 		return err
 	}
 	if pingDaemon(ctx, resolver) == nil {
-		return ErrDaemonRunning
+		// Starting a daemon that is already serving is a no-op so callers can
+		// run the start command without checking state first.
+		connectLog.Infof("daemon already running")
+		return nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -101,7 +110,14 @@ func startDaemon(ctx context.Context, opts DaemonOptions) error {
 	if err != nil {
 		return fmt.Errorf("app: daemon log: %w", err)
 	}
-	cmd := exec.Command(exe, "daemon", DaemonServe, "--mode", opts.Mode, "--port", strconv.Itoa(opts.Port))
+	args := []string{"daemon", DaemonServe, "--mode", opts.Mode, "--port", strconv.Itoa(opts.Port)}
+	if opts.Model != "" {
+		args = append(args, "--model", opts.Model)
+	}
+	if opts.Effort != "" {
+		args = append(args, "--effort", opts.Effort)
+	}
+	cmd := exec.Command(exe, args...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	detachDaemon(cmd)

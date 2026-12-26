@@ -445,7 +445,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 			if run != nil {
 				return run(ctx, c, opts, args)
 			}
-			a := app.NewApp(app.Options{NoDaemon: opts.NoDaemon})
+			a := app.NewApp(app.Options{NoDaemon: opts.NoDaemon, Model: opts.Model, Effort: opts.Effort})
 			defer a.Shutdown()
 			return a.Run()
 		},
@@ -461,7 +461,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.PortVar(&opts.DebugPprof, "debug-pprof", DefaultDebugPprofPort, "serve net/http/pprof on 127.0.0.1:<port> (default 6060)")
 	flags.BoolVar(&opts.NoDaemon, "no-daemon", false, "run in-process without the daemon")
 	cmd.AddCommand(NewDaemonCommand(func(ctx context.Context, action string, daemon DaemonOptions) error {
-		return app.Daemon(ctx, action, app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port})
+		return app.Daemon(ctx, action, app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Model: daemon.Model, Effort: daemon.Effort, Follow: daemon.Follow})
 	}))
 	return cmd
 }
