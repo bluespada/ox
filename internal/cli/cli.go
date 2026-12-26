@@ -26,6 +26,7 @@ type Options struct {
 	NoSkills  bool
 	NoSession bool
 	NoTools   bool
+	NoDaemon  bool
 	// DebugPprof is the loopback port for net/http/pprof; 0 disables it.
 	DebugPprof int
 }
@@ -49,6 +50,8 @@ type Command struct {
 	argsSet  bool
 	help     bool
 	version  bool
+	// Hidden keeps a command out of help listings; it still parses normally.
+	Hidden bool
 }
 
 type FlagSet struct {
@@ -370,6 +373,9 @@ func (c *Command) printHelp(w io.Writer) {
 
 func (c *Command) printCommands(w io.Writer, prefix string) {
 	for _, sub := range c.children {
+		if sub.Hidden {
+			continue
+		}
 		name := sub.Name()
 		if prefix != "" {
 			name = prefix + " " + name
@@ -439,7 +445,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 			if run != nil {
 				return run(ctx, c, opts, args)
 			}
-			a := app.NewApp()
+			a := app.NewApp(app.Options{NoDaemon: opts.NoDaemon})
 			defer a.Shutdown()
 			return a.Run()
 		},
@@ -453,5 +459,9 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.BoolVarP(&opts.NoSession, "no-session", "n", false, "run without a session")
 	flags.BoolVarP(&opts.NoTools, "no-tools", "t", false, "run with no tools")
 	flags.PortVar(&opts.DebugPprof, "debug-pprof", DefaultDebugPprofPort, "serve net/http/pprof on 127.0.0.1:<port> (default 6060)")
+	flags.BoolVar(&opts.NoDaemon, "no-daemon", false, "run in-process without the daemon")
+	cmd.AddCommand(NewDaemonCommand(func(ctx context.Context, action string, daemon DaemonOptions) error {
+		return app.Daemon(ctx, action, app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port})
+	}))
 	return cmd
 }

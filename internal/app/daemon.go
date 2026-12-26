@@ -1,0 +1,173 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/network/ipc"
+	"github.com/bluespada/ox/internal/util/resolve"
+)
+
+// Daemon control actions accepted by Daemon.
+const (
+	DaemonStart   = "start"
+	DaemonStop    = "stop"
+	DaemonRestart = "restart"
+	DaemonServe   = "serve"
+)
+
+// daemonStartTimeout bounds how long a spawned daemon may take to accept.
+const (
+	daemonStartTimeout = 5 * time.Second
+	daemonStopTimeout  = 5 * time.Second
+)
+
+var (
+	// ErrDaemonUDPUnimplemented reports that udp mode is not implemented yet.
+	ErrDaemonUDPUnimplemented = errors.New("app: daemon udp mode is not implemented")
+	// ErrDaemonInvalidMode reports an unknown daemon transport mode.
+	ErrDaemonInvalidMode = errors.New("app: invalid daemon mode")
+	// ErrDaemonRunning reports that a daemon already holds the lock.
+	ErrDaemonRunning = errors.New("app: daemon is already running")
+	// ErrDaemonNotRunning reports that no daemon pid file exists.
+	ErrDaemonNotRunning = errors.New("app: daemon is not running")
+)
+
+// DaemonOptions are the flags shared by the daemon subcommands.
+type DaemonOptions struct {
+	Mode string
+	Port int
+}
+
+// Daemon runs one daemon control action: start, stop, restart, or serve.
+func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
+	mode := opts.Mode
+	if mode == "" {
+		mode = config.DaemonIPC
+	}
+	switch mode {
+	case config.DaemonIPC:
+	case config.DaemonUDP:
+		return ErrDaemonUDPUnimplemented
+	default:
+		return fmt.Errorf("%w: %q", ErrDaemonInvalidMode, mode)
+	}
+	if opts.Port == 0 {
+		opts.Port = config.DefaultDaemonPort
+	}
+	if opts.Port < 1 || opts.Port > 65535 {
+		return fmt.Errorf("%w: port %d must be 1-65535", ErrDaemonInvalidMode, opts.Port)
+	}
+	switch action {
+	case DaemonStart:
+		return startDaemon(ctx, opts)
+	case DaemonStop:
+		return stopDaemon(ctx)
+	case DaemonRestart:
+		if err := stopDaemon(ctx); err != nil && !errors.Is(err, ErrDaemonNotRunning) {
+			return err
+		}
+		return startDaemon(ctx, opts)
+	case DaemonServe:
+		return serveDaemon(ctx, opts)
+	default:
+		return fmt.Errorf("app: unknown daemon action %q", action)
+	}
+}
+
+func startDaemon(ctx context.Context, opts DaemonOptions) error {
+	resolver, err := resolve.Default()
+	if err != nil {
+		return err
+	}
+	if _, err := resolver.EnsureRuntimeDir(); err != nil {
+		return err
+	}
+	if pingDaemon(ctx, resolver) == nil {
+		return ErrDaemonRunning
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("app: locate own executable: %w", err)
+	}
+	logFile, err := os.OpenFile(resolver.LogFile(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("app: daemon log: %w", err)
+	}
+	cmd := exec.Command(exe, "daemon", DaemonServe, "--mode", opts.Mode, "--port", strconv.Itoa(opts.Port))
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	detachDaemon(cmd)
+	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
+		return fmt.Errorf("app: start daemon: %w", err)
+	}
+	_ = logFile.Close()
+	_ = cmd.Process.Release()
+	deadline := time.Now().Add(daemonStartTimeout)
+	for {
+		if err := pingDaemon(ctx, resolver); err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("app: daemon did not accept within %s (see %s)", daemonStartTimeout, resolver.LogFile())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func stopDaemon(ctx context.Context) error {
+	resolver, err := resolve.Default()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(resolver.PIDFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrDaemonNotRunning
+	}
+	if err != nil {
+		return fmt.Errorf("app: read daemon pid: %w", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return fmt.Errorf("app: invalid daemon pid %q: %w", data, err)
+	}
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return fmt.Errorf("app: find daemon process %d: %w", pid, err)
+	}
+	if err := stopDaemonProcess(process); err != nil {
+		_ = os.Remove(resolver.PIDFile())
+		if errors.Is(err, os.ErrProcessDone) {
+			return ErrDaemonNotRunning
+		}
+		return fmt.Errorf("app: stop daemon %d: %w", pid, err)
+	}
+	deadline := time.Now().Add(daemonStopTimeout)
+	for {
+		if pingDaemon(ctx, resolver) != nil {
+			if _, err := os.Stat(resolver.PIDFile()); os.IsNotExist(err) {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("app: daemon %d did not stop within %s", pid, daemonStopTimeout)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func pingDaemon(ctx context.Context, resolver resolve.Resolver) error {
+	conn, err := ipc.New(resolver).Dial(ctx, "")
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
