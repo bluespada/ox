@@ -125,6 +125,51 @@ func TestShouldKeepGlobalsAcrossEvalCallsInOneRuntime(t *testing.T) {
 	}
 }
 
+func TestShouldAllowRedeclaringTopLevelBindingsAcrossEvalCalls(t *testing.T) {
+	rt := testRuntime(t, DefaultOptions)
+
+	if _, err := rt.Eval("first.js", `const value = 1; let other = 2`); err != nil {
+		t.Fatalf("first Eval() error = %v", err)
+	}
+	got, err := rt.Eval("second.js", `const value = 10; let other = 20; value + other`)
+	if err != nil {
+		t.Fatalf("second Eval() error = %v", err)
+	}
+	if got != "30" {
+		t.Errorf("second Eval() = %q, want 30", got)
+	}
+}
+
+func TestShouldScopeTopLevelConstToItsCallWhenEvaluating(t *testing.T) {
+	rt := testRuntime(t, DefaultOptions)
+
+	if _, err := rt.Eval("first.js", `const value = 1`); err != nil {
+		t.Fatalf("first Eval() error = %v", err)
+	}
+	got, err := rt.Eval("second.js", `typeof value`)
+	if err != nil {
+		t.Fatalf("second Eval() error = %v", err)
+	}
+	if got != "undefined" {
+		t.Errorf("second Eval() = %q, want undefined; a const must stay scoped to its call", got)
+	}
+}
+
+func TestShouldKeepVarAcrossEvalCallsInOneRuntime(t *testing.T) {
+	rt := testRuntime(t, DefaultOptions)
+
+	if _, err := rt.Eval("first.js", `var value = 41`); err != nil {
+		t.Fatalf("first Eval() error = %v", err)
+	}
+	got, err := rt.Eval("second.js", `value + 1`)
+	if err != nil {
+		t.Fatalf("second Eval() error = %v", err)
+	}
+	if got != "42" {
+		t.Errorf("second Eval() = %q, want 42", got)
+	}
+}
+
 func TestShouldReturnEvalErrorWhenScriptThrows(t *testing.T) {
 	rt := testRuntime(t, DefaultOptions)
 

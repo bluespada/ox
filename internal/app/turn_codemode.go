@@ -10,7 +10,7 @@ import (
 
 // leasedCodemode adapts a runtime.Lease to agent.Tool. Each Call hops to the
 // slot goroutine with the lease's CodemodeTool, so the tool stays pinned to
-// that goroutine for the whole turn and top-level JS state persists across
+// that goroutine for the whole turn and globalThis JS state persists across
 // the turn's codemode calls.
 type leasedCodemode struct {
 	lease *oxruntime.Lease

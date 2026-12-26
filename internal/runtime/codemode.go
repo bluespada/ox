@@ -26,7 +26,7 @@ import (
 const (
 	CodemodeName        = "codemode"
 	CodemodeCall        = "codemode({code, status, timeoutMs?})"
-	CodemodeDescription = "Execute JavaScript in an isolated QuickJS VM and return the script's completion value. Strings return verbatim, other values as JSON, and undefined or null return empty. Tool functions are async and return promises; await them. The VM is reused across codemode calls in the same turn, so top-level variables persist until the turn ends; redeclaring a top-level const or let in a later call is a SyntaxError."
+	CodemodeDescription = "Execute JavaScript in an isolated QuickJS VM and return the script's completion value. Strings return verbatim, other values as JSON, and undefined or null return empty. Tool functions are async and return promises; await them. Each script runs in its own block scope, so top-level const and let are local to that call; keep state across codemode calls in globalThis (or with var), which persists until the turn ends."
 )
 
 // codemodeParameters is the JSON Schema advertised for codemode arguments.
@@ -84,7 +84,7 @@ type vmState struct {
 // NewCodemodeTool builds the codemode tool running code with options. Every
 // tool is bound as an async global function inside the VM, and the built-in
 // tools_search opcode is always added to the registry. The VM is created on
-// the first call and reused by later calls so top-level state persists across
+// the first call and reused by later calls so globalThis state persists across
 // calls; Close releases it. When options carries a bus, the tool emits
 // lifecycle events and cancels the running codemode call on an
 // events.EventToolCancel signal.

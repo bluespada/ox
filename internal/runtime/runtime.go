@@ -28,14 +28,16 @@ func New(options *Options) (*Runtime, error) {
 
 // Eval executes source as a global script with top-level await enabled and
 // returns the completion value rendered as text: strings verbatim, other
-// values as JSON, and nothing for undefined or null. A top-level return is
-// accepted by evaluating source inside an awaited async function, so the
-// script behaves like the body of a function.
+// values as JSON, and nothing for undefined or null. The source runs inside
+// a block, so top-level const and let are local to this call and a later call
+// may declare the same name again; only globalThis persists across calls. A
+// top-level return is accepted by evaluating source inside an awaited async
+// function, so the script behaves like the body of a function.
 func (r *Runtime) Eval(file, source string) (string, error) {
 	if r == nil || r.rt == nil {
 		return "", ErrClosed
 	}
-	value, err := r.rt.Context().Eval(file, qjs.Code(source), qjs.FlagAsync())
+	value, err := r.rt.Context().Eval(file, qjs.Code("{\n"+source+"\n}"), qjs.FlagAsync())
 	if err != nil {
 		if !strings.Contains(err.Error(), msgReturnNotInFunction) {
 			return "", fmt.Errorf("runtime: eval %s: %w", file, err)

@@ -199,8 +199,8 @@ func (leakProxyTool) Call(context.Context, json.RawMessage) (any, error) {
 }
 
 // Contract: a ProxyValue returned to JavaScript must stay reachable for the
-// turn (JS may keep it in a top-level variable across calls) and be released
-// when the turn's runtime closes.
+// turn (JS may keep it in globalThis across calls) and be released when the
+// turn's runtime closes.
 func TestLeakShouldReleaseProxyValuesWhenRuntimeCloses(t *testing.T) {
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, leakProxyTool{})
