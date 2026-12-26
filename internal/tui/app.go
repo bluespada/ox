@@ -6,21 +6,21 @@ import (
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/config"
-	"github.com/bluespada/ox/internal/core/bus"
+	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
 // App is the basic ranch component.
 type App struct {
 	State  state.AppState
-	Bus    *bus.Bus
+	Client *transport.Client
 	Config *config.Snapshot
 }
 
-// NewTUI returns an empty app over its own state, the event bus, and the
-// loaded configuration.
+// NewTUI returns an empty app over its own state, the server connection, and
+// the loaded configuration.
 func NewTUI(opts Options) *App {
-	return &App{Bus: opts.Bus, Config: opts.Config}
+	return &App{Client: opts.Client, Config: opts.Config}
 }
 
 // Render implements ranch.Component.
