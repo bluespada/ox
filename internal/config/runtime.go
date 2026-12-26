@@ -11,9 +11,11 @@ type Runtime struct {
 	DisableBuildCache  bool   `json:"disableBuildCache,omitempty"`
 	CloseOnContextDone bool   `json:"closeOnContextDone,omitempty"`
 	CacheDir           string `json:"cacheDir,omitempty"`
-	// PoolSize bounds the blocking worker pool. Zero uses 2*GOMAXPROCS.
+	// PoolSize bounds the blocking worker pool. Zero uses half of GOMAXPROCS,
+	// floored, at least 1.
 	PoolSize int `json:"poolSize,omitempty"`
-	// Slots bounds the live QuickJS instances. Zero uses max(1, GOMAXPROCS).
+	// Slots bounds the live QuickJS instances. Zero uses half of GOMAXPROCS,
+	// floored, at least 1.
 	Slots   int      `json:"slots,omitempty"`
 	Sandbox *Sandbox `json:"sandbox,omitempty"`
 }

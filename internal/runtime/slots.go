@@ -9,12 +9,8 @@ import (
 // ErrSlotsClosed reports a borrow or eval on a closed slot manager.
 var ErrSlotsClosed = errors.New("runtime: slot manager closed")
 
-// DefaultSlots is the number of QuickJS slots a manager owns when none is
-// configured.
-const DefaultSlots = 1
-
 // Lease is one borrowed slot for the duration of a turn. The slot goroutine
-// builds the turn's CodemodeTool, serves every Eval on it (so top-level JS
+// builds the turn's CodemodeTool, serves every Eval on it (so globalThis JS
 // state persists across that turn's codemode calls), and closes it when the
 // lease is released. The borrower never touches the tool directly, so it stays
 // pinned to the slot goroutine for its whole life.
@@ -96,10 +92,10 @@ type Manager struct {
 	once   atomic.Bool
 }
 
-// NewManager builds a manager that owns size slots (default DefaultSlots).
+// NewManager builds a manager that owns size slots (default DefaultWorkers).
 func NewManager(size int) *Manager {
 	if size <= 0 {
-		size = DefaultSlots
+		size = DefaultWorkers()
 	}
 	m := &Manager{slots: make([]*Slot, 0, size), free: make(chan *Slot, size), closed: make(chan struct{})}
 	for range size {

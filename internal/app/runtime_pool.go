@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	goruntime "runtime"
 	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/core/agent"
@@ -36,9 +35,8 @@ func (a *App) runtimeLayer() *runtimeLayer {
 // poolSettings reads the pool size and slot count from the settings
 // snapshot, falling back to the plan defaults.
 func (a *App) poolSettings() (size, slots, reserve int) {
-	workers := goruntime.GOMAXPROCS(0)
-	size = 2 * workers
-	slots = max(1, workers)
+	size = oxruntime.DefaultWorkers()
+	slots = oxruntime.DefaultWorkers()
 	reserve = oxruntime.DefaultReserve
 	if snapshot := a.currentSnapshot(); snapshot != nil && snapshot.Settings != nil && snapshot.Settings.Runtime != nil {
 		settings := snapshot.Settings.Runtime

@@ -13,6 +13,12 @@ var ErrPoolClosed = errors.New("runtime: pool closed")
 // DefaultReserve is the number of workers kept free for short jobs.
 const DefaultReserve = 2
 
+// DefaultWorkers reports the adaptive default for the worker pool and the
+// QuickJS slots: half of the available CPUs, floored to an int, at least 1.
+func DefaultWorkers() int { return defaultWorkers(goruntime.GOMAXPROCS(0)) }
+
+func defaultWorkers(cpus int) int { return max(1, cpus/2) }
+
 // Class is the priority class of a pool job.
 type Class uint8
 
@@ -111,7 +117,7 @@ func (r *jobRing) stealHalf(dst *jobRing) (PoolJob, bool) {
 }
 
 // PoolOptions sizes a Pool. Zero fields take defaults: Size defaults to
-// 2*GOMAXPROCS, Reserve to DefaultReserve.
+// DefaultWorkers (half of GOMAXPROCS floored), Reserve to DefaultReserve.
 type PoolOptions struct {
 	Size    int
 	Reserve int
@@ -121,7 +127,7 @@ type PoolOptions struct {
 func NewPool(opts PoolOptions) *Pool {
 	size := opts.Size
 	if size <= 0 {
-		size = 2 * goruntime.GOMAXPROCS(0)
+		size = DefaultWorkers()
 	}
 	if size < 1 {
 		size = 1

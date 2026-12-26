@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"errors"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -270,8 +269,18 @@ func TestShouldDefaultPoolSizeWhenPoolOptionsZero(t *testing.T) {
 	if got := p.Reserve(); got != DefaultReserve {
 		t.Errorf("Reserve() = %d, want %d", got, DefaultReserve)
 	}
-	if got, want := p.Size(), 2*runtime.GOMAXPROCS(0); got != want {
+	if got, want := p.Size(), DefaultWorkers(); got != want {
 		t.Errorf("Size() = %d, want %d", got, want)
+	}
+}
+
+func TestShouldFloorHalfOfCPUsWhenDefaultingWorkers(t *testing.T) {
+	for _, tc := range []struct{ cpus, want int }{
+		{0, 1}, {1, 1}, {3, 1}, {4, 2}, {10, 5}, {16, 8},
+	} {
+		if got := defaultWorkers(tc.cpus); got != tc.want {
+			t.Errorf("defaultWorkers(%d) = %d, want %d", tc.cpus, got, tc.want)
+		}
 	}
 }
 
