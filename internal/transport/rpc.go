@@ -28,7 +28,10 @@ func (s *Service) Subscribe(ctx context.Context, req *pb.SubscribeRequest, strea
 	defer cancel()
 	for {
 		select {
-		case ev := <-ch:
+		case ev, ok := <-ch:
+			if !ok {
+				return nil
+			}
 			if err := stream.Send(ev.Proto()); err != nil {
 				return err
 			}

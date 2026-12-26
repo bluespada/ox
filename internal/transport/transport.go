@@ -5,6 +5,8 @@
 package transport
 
 import (
+	"sync"
+
 	"github.com/bluespada/ox/internal/protocol"
 )
 
@@ -19,6 +21,9 @@ type Hub struct {
 	subscribe chan subscribeRequest
 	publish   chan publishRequest
 	cancel    chan cancelRequest
+	stop      chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 type subscribeRequest struct {
@@ -59,12 +64,24 @@ func New() *Hub {
 		subscribe: make(chan subscribeRequest),
 		publish:   make(chan publishRequest),
 		cancel:    make(chan cancelRequest, 16),
+		stop:      make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 	go h.run()
 	return h
 }
 
+// Close stops the owner goroutine and closes every live subscription channel.
+// Publish after Close returns zero and Subscribe returns a closed channel.
+func (h *Hub) Close() {
+	h.closeOnce.Do(func() {
+		close(h.stop)
+		<-h.done
+	})
+}
+
 func (h *Hub) run() {
+	defer close(h.done)
 	channels := map[protocol.Channel]*channelState{}
 	state := func(ch protocol.Channel) *channelState {
 		s, ok := channels[ch]
@@ -76,6 +93,14 @@ func (h *Hub) run() {
 	}
 	for {
 		select {
+		case <-h.stop:
+			for _, s := range channels {
+				for id, sub := range s.subs {
+					close(sub.ch)
+					delete(s.subs, id)
+				}
+			}
+			return
 		case r := <-h.subscribe:
 			s := state(r.req.Channel)
 			sub := &subscriber{req: r.req, ch: make(chan protocol.Envelope, SubscriberBuffer)}
@@ -94,7 +119,10 @@ func (h *Hub) run() {
 			r.reply <- subscriptionReply{
 				ch: sub.ch,
 				cancel: func() {
-					h.cancel <- cancelRequest{channel: r.req.Channel, id: id}
+					select {
+					case h.cancel <- cancelRequest{channel: r.req.Channel, id: id}:
+					case <-h.stop:
+					}
 				},
 			}
 		case r := <-h.publish:
@@ -125,19 +153,30 @@ func (h *Hub) run() {
 }
 
 // Subscribe registers a subscriber for req and returns its queue plus a cancel.
+// After Close it returns a closed channel and a no-op cancel.
 func (h *Hub) Subscribe(req protocol.SubscribeRequest) (<-chan protocol.Envelope, func()) {
 	reply := make(chan subscriptionReply, 1)
-	h.subscribe <- subscribeRequest{req: req, reply: reply}
+	select {
+	case h.subscribe <- subscribeRequest{req: req, reply: reply}:
+	case <-h.stop:
+		ch := make(chan protocol.Envelope)
+		close(ch)
+		return ch, func() {}
+	}
 	r := <-reply
 	return r.ch, r.cancel
 }
 
 // Publish assigns the next sequence on the event's channel, records and fans
 // out the event, and returns its sequence. A slow subscriber drops the event
-// instead of blocking the publisher.
+// instead of blocking the publisher. Publish after Close returns zero.
 func (h *Hub) Publish(ev protocol.Envelope) uint64 {
 	reply := make(chan uint64, 1)
-	h.publish <- publishRequest{ev: ev, reply: reply}
+	select {
+	case h.publish <- publishRequest{ev: ev, reply: reply}:
+	case <-h.stop:
+		return 0
+	}
 	return <-reply
 }
 
