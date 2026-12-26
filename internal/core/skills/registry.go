@@ -157,6 +157,16 @@ func (r *Registry) Invocable() []Skill {
 	return out
 }
 
+// Warm builds the search index now so later lookups do not mutate the registry.
+func (r *Registry) Warm() {
+	if r == nil || len(r.byName) == 0 {
+		return
+	}
+	if r.index == nil {
+		r.rebuildIndex()
+	}
+}
+
 // Search returns skills matching query ordered by BM25 relevance, capped at
 // limit. The name and description are indexed; an empty query or non-positive
 // limit returns nil.

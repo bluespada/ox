@@ -14,6 +14,7 @@ import (
 // model, its stream, and the codemode borrow hook for tools.
 type TurnSetup struct {
 	Model         protocol.Model
+	System        string
 	Effort        string
 	ContextWindow int
 	Stream        StreamFunc
@@ -23,9 +24,10 @@ type TurnSetup struct {
 
 // ServiceOptions wires one agent service.
 type ServiceOptions struct {
-	ID    ID
-	Setup func() (TurnSetup, error)
-	Emit  func(protocol.TurnEvent)
+	ID       ID
+	ParentID ID
+	Setup    func() (TurnSetup, error)
+	Emit     func(protocol.TurnEvent)
 }
 
 // Service owns one agent's conversation history and runs submitted prompts in
@@ -87,6 +89,12 @@ func (s *Service) Submit(text string) (uint64, error) {
 	}
 }
 
+// ID returns the agent service's ID.
+func (s *Service) ID() ID { return s.opts.ID }
+
+// ParentID returns the parent agent's ID, or empty for a root agent.
+func (s *Service) ParentID() ID { return s.opts.ParentID }
+
 // Close stops the worker and waits for the current turn to finish.
 func (s *Service) Close() {
 	s.closeOne.Do(func() {
@@ -115,7 +123,8 @@ func (s *Service) runTurn(text string) {
 	messages = append(messages, protocol.Message{Role: protocol.RoleUser, Text: text})
 	turn := Turn{
 		AgentID:       s.opts.ID,
-		Request:       &protocol.Request{Model: setup.Model, Messages: messages, Effort: setup.Effort},
+		ParentID:      s.opts.ParentID,
+		Request:       &protocol.Request{Model: setup.Model, System: setup.System, Messages: messages, Effort: setup.Effort},
 		Stream:        setup.Stream,
 		Emit:          s.emit,
 		UserText:      text,

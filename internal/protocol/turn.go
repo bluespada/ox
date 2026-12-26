@@ -17,6 +17,10 @@ type TurnEvent struct {
 	Canceled   bool            `json:"canceled,omitempty"`
 	DurationMs int64           `json:"durationMs,omitempty"`
 	Message    string          `json:"message,omitempty"`
+	// Usage is one provider response's usage. TurnUsage is the running total
+	// across the turn, both sent with TopicUsage.
+	Usage     *Usage `json:"usage,omitempty"`
+	TurnUsage *Usage `json:"turnUsage,omitempty"`
 }
 
 // TaskSignalPayload is the payload delivered to a task memo.

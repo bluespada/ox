@@ -2,6 +2,9 @@ package agent
 
 // Options configure the agent loop.
 type Options struct {
+	// ParentID names the agent that spawned this one. Empty marks a root
+	// agent; subagents set it to their parent so they can be tracked together.
+	ParentID ID
 	// Tools are advertised to the model and dispatched on tool calls.
 	Tools []ModelTool
 	// OnStep runs after one request produces a completed step.

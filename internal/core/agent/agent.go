@@ -36,6 +36,7 @@ type Step struct {
 // Agent runs provider streams and tool calls for one conversation.
 type Agent struct {
 	id             ID
+	parent         ID
 	tools          []ModelTool
 	onStep         func(Step) error
 	maxOutputChars int
@@ -67,6 +68,7 @@ func New(id ID, opts Options) *Agent {
 	}
 	return &Agent{
 		id:             id,
+		parent:         opts.ParentID,
 		tools:          append([]ModelTool(nil), opts.Tools...),
 		onStep:         opts.OnStep,
 		maxOutputChars: maxOutputChars,
@@ -78,6 +80,11 @@ func New(id ID, opts Options) *Agent {
 
 // ID returns the agent's ID.
 func (a *Agent) ID() ID { return a.id }
+
+// ParentID returns the agent that spawned this one, or empty for a root
+// agent. Temporary subagents carry the parent agent's ID here so a menu can
+// group them without a separate registry.
+func (a *Agent) ParentID() ID { return a.parent }
 
 // Cancel stops the running turn: the current stream and any later request
 // end, and Run returns ErrCanceled.

@@ -26,6 +26,7 @@ const (
 	TopicTaskSignal   Topic = "app.task_signal"
 	TopicDone         Topic = "app.done"
 	TopicInputSubmit  Topic = "app.input_submit"
+	TopicUsage        Topic = "app.usage"
 
 	TopicMessageStart      Topic = "app.message_start"
 	TopicMessageEnd        Topic = "app.message_end"

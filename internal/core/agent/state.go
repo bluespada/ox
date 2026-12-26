@@ -32,6 +32,7 @@ type CompactionState struct {
 // writer and every mutation arrives as a Message.
 type State struct {
 	ID          ID
+	ParentID    ID
 	SessionID   string
 	Status      Status
 	Model       string
@@ -39,6 +40,7 @@ type State struct {
 	Entries     []Entry
 	Queue       *OrderedQueue
 	Usage       protocol.Usage
+	TurnUsage   protocol.Usage
 	ContextUsed int
 	Compaction  CompactionState
 }

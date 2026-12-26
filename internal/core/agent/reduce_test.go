@@ -230,6 +230,9 @@ func TestShouldRecordUsageAndReportWhenUsageArrives(t *testing.T) {
 	if s.Usage.Input != 10 || s.Usage.Output != 5 || s.ContextUsed != 1000 {
 		t.Errorf("usage = %+v context = %d, want 10/5/1000", s.Usage, s.ContextUsed)
 	}
+	if s.TurnUsage.Input != 10 || s.TurnUsage.Output != 5 {
+		t.Errorf("turn usage = %+v, want cumulative 10/5", s.TurnUsage)
+	}
 	assertActions(t, actions, []Action{ObserveUsage{Usage: usage, ContextWindow: 1000}})
 }
 

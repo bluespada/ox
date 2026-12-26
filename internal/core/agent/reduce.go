@@ -88,6 +88,7 @@ func Apply(s *State, msg Message) []Action {
 	case UsageMsg:
 		if m.Usage != nil {
 			s.Usage = *m.Usage
+			s.TurnUsage = protocol.AddUsage(s.TurnUsage, *m.Usage)
 		}
 		s.ContextUsed = m.ContextWindow
 		return []Action{ObserveUsage{Usage: m.Usage, ContextWindow: m.ContextWindow}}
@@ -156,6 +157,7 @@ func applySubmit(s *State, m SubmitMsg) []Action {
 	actions := []Action{Emit{Name: protocol.TopicInputSubmit, Event: QueueEvent{Text: m.Prompt, Mode: ModeSteer}}}
 	if s.Status == StatusIdle && m.Allowed {
 		s.Status = StatusBusy
+		s.TurnUsage = protocol.Usage{}
 		return append(actions, Notify{Kind: NotifySubmitted, Text: m.Prompt}, StartTurn{Prompt: m.Prompt})
 	}
 	return append(actions, applyEnqueue(s, EnqueueMsg{Text: m.Prompt, Mode: ModeSteer})...)

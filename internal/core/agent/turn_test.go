@@ -425,3 +425,37 @@ func (r *recordingTerm) WriteLine(text string) error {
 }
 
 func (r *recordingTerm) String() string { return strings.Join(r.parts, "|") + "|" }
+
+func TestShouldPublishStepAndTurnUsageWithDuration(t *testing.T) {
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{
+			Text:       "hi",
+			StopReason: protocol.StopReasonStop,
+			Usage:      protocol.Usage{Input: 10, Output: 5, TotalTokens: 15},
+		}),
+	}}}
+	var got []protocol.TurnEvent
+	turn := Turn{AgentID: "agent-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
+	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	var usage *protocol.TurnEvent
+	for i := range got {
+		if got[i].Topic == protocol.TopicUsage {
+			usage = &got[i]
+		}
+	}
+	if usage == nil {
+		t.Fatalf("no usage event in %+v", got)
+	}
+	if usage.Usage == nil || usage.Usage.Input != 10 || usage.Usage.Output != 5 {
+		t.Errorf("usage = %+v, want step 10/5", usage.Usage)
+	}
+	if usage.TurnUsage == nil || usage.TurnUsage.Input != 10 || usage.TurnUsage.Output != 5 {
+		t.Errorf("turn usage = %+v, want total 10/5", usage.TurnUsage)
+	}
+	last := got[len(got)-1]
+	if last.Topic != protocol.TopicTurnEnd || last.DurationMs < 0 {
+		t.Errorf("last event = %+v, want turn end with duration", last)
+	}
+}

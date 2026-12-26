@@ -36,6 +36,8 @@ type Controller struct {
 
 // ControllerOptions configures a Controller. Emit and Observe may be nil.
 type ControllerOptions struct {
+	ID       ID
+	ParentID ID
 	Context  context.Context
 	Capacity int
 	Queue    *OrderedQueue
@@ -65,7 +67,7 @@ func NewController(opts ControllerOptions) *Controller {
 	}
 	c.setTurn(opts.Turn)
 	c.setGate(opts.Gate)
-	initial := State{Queue: queue}
+	initial := State{ID: opts.ID, ParentID: opts.ParentID, Queue: queue}
 	actor, err := NewActor(initial, opts.Capacity, func(s *State, m Message) {
 		c.exec(Apply(s, m))
 	})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/protocol"
@@ -83,6 +84,8 @@ func (DiscardOutput) Writer() io.Writer                    { return io.Discard }
 type Turn struct {
 	// AgentID stamps every published turn event.
 	AgentID ID
+	// ParentID marks the agent as a subagent of this agent ID.
+	ParentID ID
 	// Seq numbers the turn's events; nil starts a fresh sequence.
 	Seq *Seq
 	// Request carries the model, system prompt, history, and user input.
@@ -116,6 +119,8 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 	if out == nil {
 		out = DiscardOutput{}
 	}
+	started := time.Now()
+	var turnUsage protocol.Usage
 	seq := t.Seq
 	if seq == nil {
 		seq = &Seq{}
@@ -189,6 +194,10 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			if t.Cost != nil {
 				step.Usage.Cost = t.Cost(step.Usage)
 			}
+			if hasUsage(step.Usage) {
+				turnUsage = protocol.AddUsage(turnUsage, *step.Usage)
+				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: step.Usage, TurnUsage: &turnUsage})
+			}
 			if t.Hooks.OnUsage != nil {
 				t.Hooks.OnUsage(step.Usage, t.ContextWindow)
 			}
@@ -222,6 +231,7 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 	}
 	defer release()
 	built := New(t.AgentID, Options{
+		ParentID:    t.ParentID,
 		Tools:       tools,
 		OnStep:      onStep,
 		Steering:    t.Hooks.Steering,
@@ -232,17 +242,27 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 		t.Hooks.OnAgent(built)
 	}
 	steps, err := built.Run(ctx, t.Stream, t.Request, onEvent)
+	duration := time.Since(started).Milliseconds()
 	if err != nil {
 		if errors.Is(err, ErrCanceled) {
-			publish(protocol.TurnEvent{Topic: protocol.TopicTurnCanceled, Error: "canceled"})
+			publish(protocol.TurnEvent{Topic: protocol.TopicTurnCanceled, Error: "canceled", DurationMs: duration})
 		} else {
-			publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, Error: err.Error()})
+			publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, Error: err.Error(), DurationMs: duration})
 		}
 		if printed {
 			_ = out.Newline()
 		}
 		return nil, err
 	}
-	publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd})
+	publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, DurationMs: duration})
 	return steps, nil
+}
+
+// hasUsage reports whether usage carries any token count or cost worth
+// publishing.
+func hasUsage(u *protocol.Usage) bool {
+	if u == nil {
+		return false
+	}
+	return u.Input != 0 || u.Output != 0 || u.CacheRead != 0 || u.CacheWrite != 0 || u.TotalTokens != 0 || u.Cost != nil
 }
