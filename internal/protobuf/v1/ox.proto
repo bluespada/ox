@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package ox.protobuf.v1;
+
+option go_package = "github.com/bluespada/ox/internal/protobuf/v1;protobuf";
+
+message SubscribeRequest {
+  string channel = 1;
+  string agent_id = 2;
+  string session_id = 3;
+  uint64 from_seq = 4;
+}
+
+message Event {
+  string channel = 1;
+  string agent_id = 2;
+  string session_id = 3;
+  uint64 seq = 4;
+  string topic = 5;
+  bytes payload = 6;
+  uint64 revision = 7;
+}
+
+message PublishResponse {
+  uint64 seq = 1;
+}
+
+service Events {
+  rpc Subscribe(SubscribeRequest) returns (stream Event);
+  rpc Publish(Event) returns (PublishResponse);
+}
