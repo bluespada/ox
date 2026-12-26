@@ -1,0 +1,68 @@
+package app
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/bluespada/ox/internal/core/agent"
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/transport"
+)
+
+func newCleanupTestPool(t *testing.T, sweep, grace time.Duration) (*agentPool, *transport.Hub, context.Context) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	hub := transport.New()
+	t.Cleanup(hub.Close)
+	rt := newRuntimeService(t.TempDir())
+	t.Cleanup(rt.shutdown)
+	pool := newAgentPoolWith(ctx, hub, rt, Options{}, sweep, grace)
+	t.Cleanup(pool.Close)
+	return pool, hub, ctx
+}
+
+func TestShouldCloseIdleAgentWithoutSubscriberAfterGrace(t *testing.T) {
+	pool, hub, ctx := newCleanupTestPool(t, time.Hour, time.Minute)
+	idle, err := pool.NewAgent(ctx, "", "", false, false)
+	if err != nil {
+		t.Fatalf("NewAgent(idle) error = %v", err)
+	}
+	watched, err := pool.NewAgent(ctx, "", "", false, false)
+	if err != nil {
+		t.Fatalf("NewAgent(watched) error = %v", err)
+	}
+	_, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: watched.ID})
+	defer cancel()
+
+	idleSince := map[agent.ID]time.Time{}
+	now := time.Now()
+	pool.closeIdleAgents(now, idleSince)
+	pool.closeIdleAgents(now.Add(pool.idleGrace), idleSince)
+
+	if _, err := pool.Transcript(ctx, idle.ID); err == nil {
+		t.Fatal("idle agent still in pool after grace, want closed")
+	}
+	if _, err := pool.Transcript(ctx, watched.ID); err != nil {
+		t.Fatalf("subscribed agent closed: %v", err)
+	}
+}
+
+func TestShouldSweepIdleAgentsInBackground(t *testing.T) {
+	pool, _, ctx := newCleanupTestPool(t, 5*time.Millisecond, 10*time.Millisecond)
+	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	if err != nil {
+		t.Fatalf("NewAgent() error = %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := pool.Transcript(ctx, ref.ID); err != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sweeper did not close idle agent in background")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

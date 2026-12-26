@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,9 +15,11 @@ import (
 )
 
 // agentService wires one agent.Service to the transport: turn events go out
-// on the agent channel, and the unary Actions RPC submits prompts.
+// on the agent channel, and the agent pool routes unary calls to it.
 type agentService struct {
 	id       agent.ID
+	parent   agent.ID
+	sessions *agent.SessionManager
 	hub      *transport.Hub
 	service  *agent.Service
 	prompts  atomic.Pointer[promptSnapshot]
@@ -26,7 +27,17 @@ type agentService struct {
 	closeOne sync.Once
 }
 
-func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts Options) (*agentService, error) {
+// sessionID returns the durable session the agent is bound to. It is empty
+// until the first turn creates one, so merely attaching an agent leaves no
+// session on disk.
+func (s *agentService) sessionID() string {
+	if store := s.sessions.Active(); store != nil {
+		return store.ID()
+	}
+	return ""
+}
+
+func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts Options, parentID agent.ID, sessionID string, noSession bool) (*agentService, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -35,7 +46,14 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 		return nil, err
 	}
 	bctx, cancel := context.WithCancel(ctx)
-	s := &agentService{id: id, hub: hub, cancel: cancel}
+	sessionsMgr := agent.NewSessionManager(agent.SessionConfig{CWD: rt.cwd, NoSession: noSession})
+	if sessionID != "" {
+		if err := sessionsMgr.Resume(sessionID); err != nil {
+			cancel()
+			return nil, err
+		}
+	}
+	s := &agentService{id: id, parent: parentID, sessions: sessionsMgr, hub: hub, cancel: cancel}
 	home := ""
 	if resolver, err := resolve.Default(); err == nil {
 		home = resolver.HomeDir()
@@ -47,7 +65,9 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 	}
 	s.prompts.Store(prompt)
 	s.service = agent.NewService(bctx, agent.ServiceOptions{
-		ID: id,
+		ID:       id,
+		ParentID: parentID,
+		Sessions: sessionsMgr,
 		Emit: func(ev protocol.TurnEvent) {
 			ev.Agent = id.String()
 			hub.Publish(protocol.Envelope{
@@ -59,19 +79,6 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 		Setup: turnSetup(rt, opts, &s.prompts),
 	})
 	return s, nil
-}
-
-// SubmitInput implements transport.Actions: it queues the prompt on the
-// agent and returns the accepted sequence. agentID is optional; when set it
-// must name this agent.
-func (s *agentService) SubmitInput(_ context.Context, agentID, _, text string) (uint64, error) {
-	if text == "" {
-		return 0, errors.New("app: empty input")
-	}
-	if agentID != "" && agentID != s.id.String() {
-		return 0, errors.New("app: unknown agent " + agentID)
-	}
-	return s.service.Submit(text)
 }
 
 func turnSetup(rt *runtimeService, opts Options, prompts *atomic.Pointer[promptSnapshot]) func() (agent.TurnSetup, error) {

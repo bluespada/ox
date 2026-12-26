@@ -16,6 +16,8 @@ const (
 	KindAssistant
 	// KindTool is one tool call row.
 	KindTool
+	// KindReasoning is assistant reasoning rendered as muted markdown.
+	KindReasoning
 )
 
 // Item is one transcript row.
@@ -52,17 +54,37 @@ func (t *Threads) Append(item Item) {
 }
 
 // AppendText adds streaming assistant text, extending the trailing assistant
-// row when one is already last.
+// row when one is already last. Rows are copied before they change so a
+// Snapshot taken on another goroutine keeps reading the older backing array.
 func (t *Threads) AppendText(delta string) {
 	if delta == "" {
 		return
 	}
 	t.store.Update(func(s *state) {
-		if n := len(s.Items); n > 0 && s.Items[n-1].Kind == KindAssistant {
-			s.Items[n-1].Text += delta
+		items := cloneItems(s.Items)
+		if n := len(items); n > 0 && items[n-1].Kind == KindAssistant {
+			items[n-1].Text += delta
+			s.Items = items
 			return
 		}
-		s.Items = append(s.Items, Item{Kind: KindAssistant, Text: delta})
+		s.Items = append(items, Item{Kind: KindAssistant, Text: delta})
+	})
+}
+
+// AppendReasoning adds streaming reasoning text, extending the trailing
+// reasoning row when one is already last.
+func (t *Threads) AppendReasoning(delta string) {
+	if delta == "" {
+		return
+	}
+	t.store.Update(func(s *state) {
+		items := cloneItems(s.Items)
+		if n := len(items); n > 0 && items[n-1].Kind == KindReasoning {
+			items[n-1].Text += delta
+			s.Items = items
+			return
+		}
+		s.Items = append(items, Item{Kind: KindReasoning, Text: delta})
 	})
 }
 
@@ -80,13 +102,15 @@ func (t *Threads) FinishTool(name, result, errText string) {
 		if errText != "" {
 			text = errText
 		}
-		for i := len(s.Items) - 1; i >= 0; i-- {
-			if s.Items[i].Kind == KindTool && s.Items[i].Name == name {
-				s.Items[i].Text = text
+		items := cloneItems(s.Items)
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Kind == KindTool && items[i].Name == name {
+				items[i].Text = text
+				s.Items = items
 				return
 			}
 		}
-		s.Items = append(s.Items, Item{Kind: KindTool, Name: name, Text: text})
+		s.Items = append(items, Item{Kind: KindTool, Name: name, Text: text})
 	})
 }
 
@@ -103,6 +127,10 @@ func (t *Threads) AppendError(text string) {
 // Snapshot returns a copy of the transcript rows.
 func (t *Threads) Snapshot() []Item {
 	items := t.store.Use().Items
+	return cloneItems(items)
+}
+
+func cloneItems(items []Item) []Item {
 	return append([]Item(nil), items...)
 }
 
@@ -140,6 +168,8 @@ func newRow(kind Kind) row {
 	switch kind {
 	case KindAssistant:
 		return &messageRow{}
+	case KindReasoning:
+		return &reasoningRow{}
 	case KindTool:
 		return &toolRow{}
 	default:

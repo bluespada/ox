@@ -1,0 +1,69 @@
+package tui
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/transport"
+	"github.com/bluespada/ox/internal/tui/components/threads"
+)
+
+type replayActions struct {
+	hub        *transport.Hub
+	transcript []protocol.TranscriptItem
+}
+
+func (a *replayActions) SubmitInput(context.Context, string, string, string) (uint64, error) {
+	return 1, nil
+}
+
+func (a *replayActions) NewAgent(context.Context, string, string, bool, bool) (protocol.AgentRef, error) {
+	return protocol.AgentRef{ID: "agent-1", SessionID: "session-1", Seq: a.hub.Seq(protocol.ChannelAgent)}, nil
+}
+
+func (a *replayActions) Transcript(context.Context, string) ([]protocol.TranscriptItem, error) {
+	return a.transcript, nil
+}
+
+func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
+	mem, hub, server := startTestServer(t)
+	server.RegisterActions(&replayActions{hub: hub, transcript: []protocol.TranscriptItem{
+		{Kind: protocol.TranscriptUser, Text: "old prompt"},
+		{Kind: protocol.TranscriptReasoning, Text: "old thought"},
+		{Kind: protocol.TranscriptAssistant, Text: "old answer"},
+	}})
+	stale := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTextDelta}
+	hub.Publish(stale.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " stale"}))
+
+	app := NewTUI(Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client, err := app.dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.setClient(client)
+	if err := app.acquireAgent(ctx); err != nil {
+		t.Fatalf("acquireAgent() error = %v", err)
+	}
+	if err := app.replay(ctx); err != nil {
+		t.Fatalf("replay() error = %v", err)
+	}
+	app.subscribe(ctx)
+
+	fresh := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTextDelta}
+	hub.Publish(fresh.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " fresh"}))
+	waitFor(t, "fresh delta", func() bool { return strings.Contains(transcriptText(app), "fresh") })
+
+	want := []threads.Item{
+		{Kind: threads.KindUser, Text: "old prompt"},
+		{Kind: threads.KindReasoning, Text: "old thought"},
+		{Kind: threads.KindAssistant, Text: "old answer fresh"},
+	}
+	if got := app.Threads.Snapshot(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("transcript = %+v, want %+v", got, want)
+	}
+}

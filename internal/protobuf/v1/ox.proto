@@ -40,6 +40,35 @@ message InputResponse {
   uint64 seq = 1;
 }
 
+message NewAgentRequest {
+  string parent_id = 1;
+  string session_id = 2;
+  bool resume = 3;
+  bool no_session = 4;
+}
+
+message NewAgentResponse {
+  string agent_id = 1;
+  string session_id = 2;
+  uint64 seq = 3;
+}
+
+message TranscriptRequest {
+  string agent_id = 1;
+}
+
+message TranscriptItem {
+  string kind = 1;
+  string name = 2;
+  string text = 3;
+}
+
+message TranscriptResponse {
+  repeated TranscriptItem items = 1;
+}
+
 service Actions {
   rpc SubmitInput(InputRequest) returns (InputResponse);
+  rpc NewAgent(NewAgentRequest) returns (NewAgentResponse);
+  rpc Transcript(TranscriptRequest) returns (TranscriptResponse);
 }

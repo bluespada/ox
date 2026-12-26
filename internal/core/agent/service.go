@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/protocol"
 )
 
@@ -28,6 +29,9 @@ type ServiceOptions struct {
 	ParentID ID
 	Setup    func() (TurnSetup, error)
 	Emit     func(protocol.TurnEvent)
+	// Sessions owns this agent's active session store. Nil keeps history in
+	// memory only.
+	Sessions *SessionManager
 }
 
 // Service owns one agent's conversation history and runs submitted prompts in
@@ -101,6 +105,9 @@ func (s *Service) Close() {
 		logScope.Infof("id=%s service close", s.opts.ID)
 		s.cancel()
 		s.wg.Wait()
+		if s.opts.Sessions != nil {
+			s.opts.Sessions.Close()
+		}
 	})
 }
 
@@ -119,14 +126,29 @@ func (s *Service) runTurn(text string) {
 		s.emit(protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
 		return
 	}
-	messages := append([]protocol.Message(nil), s.history...)
-	messages = append(messages, protocol.Message{Role: protocol.RoleUser, Text: text})
+	var store *sessions.Store
+	if s.opts.Sessions != nil {
+		var err error
+		store, err = s.opts.Sessions.Ensure()
+		if err != nil {
+			logScope.Errorf("id=%s session store: %v", s.opts.ID, err)
+			s.emit(protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
+			return
+		}
+		_ = store.SetAgentID(s.opts.ID.String())
+	}
+	history := append([]protocol.Message(nil), s.history...)
+	if store != nil {
+		history = store.Transcript()
+	}
+	messages := append(history, protocol.Message{Role: protocol.RoleUser, Text: text})
 	turn := Turn{
 		AgentID:       s.opts.ID,
 		ParentID:      s.opts.ParentID,
 		Request:       &protocol.Request{Model: setup.Model, System: setup.System, Messages: messages, Effort: setup.Effort},
 		Stream:        setup.Stream,
 		Emit:          s.emit,
+		Store:         store,
 		UserText:      text,
 		ContextWindow: setup.ContextWindow,
 		Cost:          setup.Cost,
@@ -137,7 +159,9 @@ func (s *Service) runTurn(text string) {
 		logScope.Warnf("id=%s turn failed: %v", s.opts.ID, err)
 		return
 	}
-	s.history = append(messages, stepMessages(steps)...)
+	if store == nil {
+		s.history = append(messages, stepMessages(steps)...)
+	}
 	logScope.Infof("id=%s turn done steps=%d", s.opts.ID, len(steps))
 }
 

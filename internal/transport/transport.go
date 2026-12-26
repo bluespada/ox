@@ -23,6 +23,8 @@ const SubscriberBuffer = 256
 type Hub struct {
 	subscribe chan subscribeRequest
 	publish   chan publishRequest
+	seq       chan seqRequest
+	count     chan countRequest
 	cancel    chan cancelRequest
 	stop      chan struct{}
 	done      chan struct{}
@@ -42,6 +44,19 @@ type subscriptionReply struct {
 type publishRequest struct {
 	ev    protocol.Envelope
 	reply chan uint64
+}
+
+type seqRequest struct {
+	channel protocol.Channel
+	reply   chan uint64
+}
+
+// countRequest counts the subscribers on one channel, optionally narrowed to
+// one agent.
+type countRequest struct {
+	channel protocol.Channel
+	agentID string
+	reply   chan int
 }
 
 type cancelRequest struct {
@@ -66,6 +81,8 @@ func New() *Hub {
 	h := &Hub{
 		subscribe: make(chan subscribeRequest),
 		publish:   make(chan publishRequest),
+		seq:       make(chan seqRequest),
+		count:     make(chan countRequest),
 		cancel:    make(chan cancelRequest, 16),
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
@@ -136,6 +153,22 @@ func (h *Hub) run() {
 					}
 				},
 			}
+		case r := <-h.seq:
+			var current uint64
+			if s := channels[r.channel]; s != nil {
+				current = s.seq
+			}
+			r.reply <- current
+		case r := <-h.count:
+			n := 0
+			if s := channels[r.channel]; s != nil {
+				for _, sub := range s.subs {
+					if r.agentID == "" || sub.req.AgentID == r.agentID {
+						n++
+					}
+				}
+			}
+			r.reply <- n
 		case r := <-h.publish:
 			s := state(r.ev.Channel)
 			s.seq++
@@ -176,6 +209,31 @@ func (h *Hub) Subscribe(req protocol.SubscribeRequest) (<-chan protocol.Envelope
 	}
 	r := <-reply
 	return r.ch, r.cancel
+}
+
+// Seq returns the channel's latest published sequence without assigning a new
+// one. A closed hub returns zero.
+func (h *Hub) Seq(channel protocol.Channel) uint64 {
+	reply := make(chan uint64, 1)
+	select {
+	case h.seq <- seqRequest{channel: channel, reply: reply}:
+	case <-h.stop:
+		return 0
+	}
+	return <-reply
+}
+
+// Subscribers returns how many live subscriptions on channel carry agentID;
+// an empty agentID counts every subscription on the channel. A closed hub
+// returns zero.
+func (h *Hub) Subscribers(channel protocol.Channel, agentID string) int {
+	reply := make(chan int, 1)
+	select {
+	case h.count <- countRequest{channel: channel, agentID: agentID, reply: reply}:
+	case <-h.stop:
+		return 0
+	}
+	return <-reply
 }
 
 // Publish assigns the next sequence on the event's channel, records and fans

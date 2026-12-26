@@ -88,7 +88,7 @@ func TestShouldContinueSequenceWhenTurnGivenSeq(t *testing.T) {
 	}
 }
 
-func TestShouldPublishReasoningEventWithoutTextWhenReasoningDeltaArrives(t *testing.T) {
+func TestShouldPublishReasoningEventWithTextWhenReasoningDeltaArrives(t *testing.T) {
 	script := &streamScript{events: [][]protocol.Event{
 		{
 			{Type: protocol.EventReasoningDelta, Delta: "think"},
@@ -102,8 +102,8 @@ func TestShouldPublishReasoningEventWithoutTextWhenReasoningDeltaArrives(t *test
 	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
-	if got[0].Topic != protocol.EventReasoningDelta || got[0].Text != "" {
-		t.Fatalf("event 0 = %+v, want reasoning delta without text", got[0])
+	if got[0].Topic != protocol.EventReasoningDelta || got[0].Text != "think" {
+		t.Fatalf("event 0 = %+v, want reasoning delta think", got[0])
 	}
 }
 

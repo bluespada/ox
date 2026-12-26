@@ -140,7 +140,7 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			if ev.Delta == "" {
 				return nil
 			}
-			publish(protocol.TurnEvent{Topic: protocol.EventReasoningDelta})
+			publish(protocol.TurnEvent{Topic: protocol.EventReasoningDelta, Text: ev.Delta})
 			return nil
 		case protocol.EventTextDelta:
 			if ev.Delta == "" {
@@ -183,11 +183,17 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 		}
 		return nil
 	}
+	turnCommitted := false
 	if t.Store != nil {
 		user := protocol.Message{Role: protocol.RoleUser, Text: t.UserText}
-		if _, err := t.Store.AppendMessage(&user, sessions.MessageMeta{}); err != nil {
+		if _, err := t.Store.StageMessage(&user, sessions.MessageMeta{}); err != nil {
 			return nil, err
 		}
+		defer func() {
+			if !turnCommitted {
+				_ = t.Store.DiscardTurn()
+			}
+		}()
 	}
 	onStep := func(step Step) error {
 		if step.Usage != nil {
@@ -216,7 +222,7 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			Error:      step.Error,
 			Usage:      step.Usage,
 		}
-		_, err := t.Store.AppendMessage(&step.Message, meta)
+		_, err := t.Store.StageMessage(&step.Message, meta)
 		return err
 	}
 	var tools []ModelTool
@@ -253,6 +259,13 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			_ = out.Newline()
 		}
 		return nil, err
+	}
+	if t.Store != nil {
+		if err := t.Store.CommitTurn(); err != nil {
+			publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, Error: err.Error(), DurationMs: duration})
+			return nil, err
+		}
+		turnCommitted = true
 	}
 	publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, DurationMs: duration})
 	return steps, nil

@@ -106,6 +106,8 @@ func (c *eventsClient) Publish(ctx context.Context, req *Event) (*PublishRespons
 
 type ActionsService interface {
 	SubmitInput(context.Context, *InputRequest) (*InputResponse, error)
+	NewAgent(context.Context, *NewAgentRequest) (*NewAgentResponse, error)
+	Transcript(context.Context, *TranscriptRequest) (*TranscriptResponse, error)
 }
 
 func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
@@ -117,6 +119,20 @@ func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
 					return nil, err
 				}
 				return svc.SubmitInput(ctx, &req)
+			},
+			"NewAgent": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req NewAgentRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.NewAgent(ctx, &req)
+			},
+			"Transcript": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req TranscriptRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.Transcript(ctx, &req)
 			},
 		},
 	})
@@ -135,6 +151,22 @@ func NewActionsClient(client *ttrpc.Client) ActionsService {
 func (c *actionsClient) SubmitInput(ctx context.Context, req *InputRequest) (*InputResponse, error) {
 	var resp InputResponse
 	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "SubmitInput", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) NewAgent(ctx context.Context, req *NewAgentRequest) (*NewAgentResponse, error) {
+	var resp NewAgentResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "NewAgent", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) Transcript(ctx context.Context, req *TranscriptRequest) (*TranscriptResponse, error) {
+	var resp TranscriptResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Transcript", req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

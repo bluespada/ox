@@ -68,24 +68,17 @@ func (a *App) wireLocal(cwd string) (connection, error) {
 		return connection{}, err
 	}
 	hub := transport.New()
-	agents, err := startAgentService(context.Background(), hub, rt, a.opts)
-	if err != nil {
-		hub.Close()
-		_ = listener.Close()
-		rt.shutdown()
-		mem.Close()
-		return connection{}, err
-	}
+	pool := newAgentPool(context.Background(), hub, rt, a.opts)
 	server, err := transport.NewServer(listener, hub)
 	if err != nil {
-		agents.Close()
+		pool.Close()
 		hub.Close()
 		_ = listener.Close()
 		rt.shutdown()
 		mem.Close()
 		return connection{}, err
 	}
-	server.RegisterActions(agents)
+	server.RegisterActions(pool)
 	serveCtx, cancel := context.WithCancel(context.Background())
 	go func() { _ = server.Serve(serveCtx) }()
 	dial := func(ctx context.Context) (*transport.Client, error) {

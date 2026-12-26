@@ -60,11 +60,8 @@ func serveDaemon(ctx context.Context, opts DaemonOptions) error {
 	}
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	backend, err := startAgentService(ctx, hub, rt, Options{Model: opts.Model, Effort: opts.Effort})
-	if err != nil {
-		return err
-	}
-	defer backend.Close()
+	pool := newAgentPool(ctx, hub, rt, Options{Model: opts.Model, Effort: opts.Effort})
+	defer pool.Close()
 	listener, err := ipc.New(resolver).Listen("")
 	if err != nil {
 		return err
@@ -75,7 +72,7 @@ func serveDaemon(ctx context.Context, opts DaemonOptions) error {
 		_ = listener.Close()
 		return err
 	}
-	server.RegisterActions(backend)
+	server.RegisterActions(pool)
 	ctx, stop := signal.NotifyContext(ctx, daemonSignals()...)
 	defer stop()
 	serveErr := make(chan error, 1)

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -15,12 +16,144 @@ const (
 	reconnectMax     = 5 * time.Second
 )
 
-// clientState guards the live client pointer and the last sequence seen on
-// each channel so a reconnect resumes where the stream stopped.
+// clientState guards the live client pointer, the agent this screen is bound
+// to and its session, and the last sequence seen on each channel so a
+// reconnect resumes where the stream stopped. attachMu serializes attaching an
+// agent from the watcher and from a submit that found the agent gone.
 type clientState struct {
-	mu     sync.Mutex
-	client *transport.Client
-	seqs   map[protocol.Channel]uint64
+	mu       sync.Mutex
+	attachMu sync.Mutex
+	client   *transport.Client
+	agentID  string
+	session  string
+	seqs     map[protocol.Channel]uint64
+}
+
+func (a *App) agent() string {
+	a.conn.mu.Lock()
+	defer a.conn.mu.Unlock()
+	return a.conn.agentID
+}
+
+func (a *App) sessionID() string {
+	a.conn.mu.Lock()
+	defer a.conn.mu.Unlock()
+	return a.conn.session
+}
+
+func (a *App) setAgentRef(ref protocol.AgentRef) {
+	a.conn.mu.Lock()
+	defer a.conn.mu.Unlock()
+	a.conn.agentID = ref.ID
+	a.conn.session = ref.SessionID
+}
+
+// setSeq moves the channel's resume point, discarding channel history at or
+// before seq.
+func (a *App) setSeq(channel protocol.Channel, seq uint64) {
+	a.conn.mu.Lock()
+	defer a.conn.mu.Unlock()
+	if a.conn.seqs == nil {
+		a.conn.seqs = map[protocol.Channel]uint64{}
+	}
+	a.conn.seqs[channel] = seq
+}
+
+// acquireAgent asks the server for an agent: a new one by default, the live
+// one already bound to this screen's session after a reconnect, or the latest
+// session when the run was started with --resume.
+func (a *App) acquireAgent(ctx context.Context) error {
+	client := a.currentClient()
+	if client == nil {
+		return nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	session := a.sessionID()
+	resume := a.resume || session != ""
+	if a.noSession {
+		session = ""
+		resume = false
+	}
+	ref, err := client.NewAgent(callCtx, "", session, resume, a.noSession)
+	if err != nil {
+		return err
+	}
+	a.setAgentRef(ref)
+	a.setSeq(protocol.ChannelAgent, ref.Seq)
+	return nil
+}
+
+// attach makes sure the connected client has a live agent. The agent kept
+// across a reconnect is reused while the server still holds it, which keeps
+// the channel resume point so the hub replays what the client missed. When the
+// agent is gone (the daemon restarted or swept it idle) the bound session is
+// acquired again and its stored transcript replaces the screen rows.
+func (a *App) attach(ctx context.Context) error {
+	a.conn.attachMu.Lock()
+	defer a.conn.attachMu.Unlock()
+	if id := a.agent(); id != "" && a.agentAlive(ctx, id) {
+		return nil
+	}
+	if err := a.acquireAgent(ctx); err != nil {
+		return err
+	}
+	if err := a.replay(ctx); err != nil {
+		a.Threads.AppendError("transcript: " + err.Error())
+	}
+	return nil
+}
+
+// agentAlive reports whether the server still holds the agent. Transcript is
+// the probe: it fails when the pool no longer knows the ID.
+func (a *App) agentAlive(ctx context.Context, id string) bool {
+	client := a.currentClient()
+	if client == nil {
+		return false
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := client.Transcript(callCtx, id)
+	return err == nil
+}
+
+// replay loads the agent's stored transcript into the threads pane so a
+// resumed session shows its earlier turns before live events arrive. An empty
+// transcript leaves the rows alone: a fresh agent has nothing stored, and the
+// screen keeps whatever the user already saw.
+func (a *App) replay(ctx context.Context) error {
+	client := a.currentClient()
+	if client == nil {
+		return nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	rows, err := client.Transcript(callCtx, a.agent())
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	a.Threads.SetItems(transcriptItems(rows))
+	return nil
+}
+
+func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
+	items := make([]threads.Item, 0, len(rows))
+	for _, row := range rows {
+		kind := threads.KindAssistant
+		switch row.Kind {
+		case protocol.TranscriptUser:
+			kind = threads.KindUser
+		case protocol.TranscriptReasoning:
+			kind = threads.KindReasoning
+		case protocol.TranscriptTool:
+			kind = threads.KindTool
+		}
+		items = append(items, threads.Item{Kind: kind, Name: row.Name, Text: row.Text})
+	}
+	return items
 }
 
 func (a *App) currentClient() *transport.Client {
@@ -84,20 +217,18 @@ func (a *App) subscribe(ctx context.Context) {
 }
 
 // watch keeps one live subscription to the agent channel. When the stream
-// ends it closes the client, dials again, and resubscribes from the last
-// sequence, backing off between failed attempts.
+// ends it closes the client, dials again, reattaches the agent (re-acquiring
+// its session when the server no longer has it), and resubscribes from the
+// last sequence, backing off between failed attempts. Reconnect attempts stay
+// silent: a daemon restart is expected and would otherwise leave error rows in
+// the transcript that never clear.
 func (a *App) watch(ctx context.Context) {
 	backoff := reconnectInitial
-	reported := false
 	for ctx.Err() == nil {
 		client := a.currentClient()
 		if client == nil {
 			next, err := a.dialClient(ctx)
 			if err != nil {
-				if !reported {
-					a.Threads.AppendError("daemon unreachable: " + err.Error())
-					reported = true
-				}
 				if !waitBackoff(ctx, &backoff) {
 					return
 				}
@@ -105,7 +236,14 @@ func (a *App) watch(ctx context.Context) {
 			}
 			client = next
 		}
-		req := protocol.SubscribeRequest{Channel: protocol.ChannelAgent, FromSeq: a.lastSeq(protocol.ChannelAgent)}
+		if err := a.attach(ctx); err != nil {
+			a.dropClient(client)
+			if !waitBackoff(ctx, &backoff) {
+				return
+			}
+			continue
+		}
+		req := protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: a.agent(), FromSeq: a.lastSeq(protocol.ChannelAgent)}
 		sub, err := client.Subscribe(ctx, req)
 		if err != nil {
 			a.dropClient(client)
@@ -115,7 +253,6 @@ func (a *App) watch(ctx context.Context) {
 			continue
 		}
 		backoff = reconnectInitial
-		reported = false
 		for ev := range sub.C {
 			a.noteSeq(ev)
 			a.handleEnvelope(ev)
@@ -174,6 +311,8 @@ func (a *App) handleEnvelope(ev protocol.Envelope) {
 	switch topic {
 	case protocol.TopicTurnStart:
 		a.Threads.Append(threads.Item{Kind: threads.KindUser, Text: tev.Text})
+	case protocol.TopicReasoningDelta:
+		a.Threads.AppendReasoning(tev.Text)
 	case protocol.TopicTextDelta:
 		a.Threads.AppendText(tev.Text)
 	case protocol.TopicToolCallStart:
@@ -205,13 +344,34 @@ func (a *App) submit(text string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		client := a.currentClient()
-		if client == nil {
-			a.Threads.AppendError("not connected to daemon")
-			return
-		}
-		if _, err := client.SubmitInput(ctx, "", "", text); err != nil {
+		if err := a.send(ctx, text); err != nil {
 			a.Threads.AppendError(err.Error())
 		}
 	}()
+}
+
+// send submits text to the bound agent. A submit rejected because the server
+// no longer knows the agent (the daemon restarted or swept it idle)
+// re-attaches, which re-acquires the bound session, and retries once. A
+// rejected submit was never accepted, so the prompt cannot run twice.
+func (a *App) send(ctx context.Context, text string) error {
+	client := a.currentClient()
+	if client == nil {
+		return errors.New("not connected to daemon")
+	}
+	_, err := client.SubmitInput(ctx, a.agent(), "", text)
+	if err == nil {
+		return nil
+	}
+	if attachErr := a.attach(ctx); attachErr != nil {
+		return err
+	}
+	next := a.currentClient()
+	if next == nil {
+		return err
+	}
+	if _, retryErr := next.SubmitInput(ctx, a.agent(), "", text); retryErr != nil {
+		return retryErr
+	}
+	return nil
 }

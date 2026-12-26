@@ -18,14 +18,16 @@ import (
 
 // App is the ranch component for one ox screen.
 type App struct {
-	Client   *transport.Client
-	Config   *config.Snapshot
-	Threads  *threads.Threads
-	Composer *composer.Component
-	shell    *shell.Shell
-	dial     func(context.Context) (*transport.Client, error)
-	redial   func(context.Context) (*transport.Client, error)
-	conn     clientState
+	Client    *transport.Client
+	Config    *config.Snapshot
+	Threads   *threads.Threads
+	Composer  *composer.Component
+	shell     *shell.Shell
+	dial      func(context.Context) (*transport.Client, error)
+	redial    func(context.Context) (*transport.Client, error)
+	resume    bool
+	noSession bool
+	conn      clientState
 }
 
 // NewTUI returns a screen over its own local components and the server
@@ -34,13 +36,15 @@ func NewTUI(opts Options) *App {
 	threadsPane := threads.New()
 	composerPane := composer.New()
 	app := &App{
-		Client:   opts.Client,
-		Config:   opts.Config,
-		Threads:  threadsPane,
-		Composer: composerPane,
-		shell:    shell.New(threadsPane, composerPane),
-		dial:     opts.Dial,
-		redial:   opts.Redial,
+		Client:    opts.Client,
+		Config:    opts.Config,
+		Threads:   threadsPane,
+		Composer:  composerPane,
+		shell:     shell.New(threadsPane, composerPane),
+		dial:      opts.Dial,
+		redial:    opts.Redial,
+		resume:    opts.Resume,
+		noSession: opts.NoSession,
 	}
 	composerPane.OnSubmit = app.submit
 	return app
@@ -85,6 +89,9 @@ func (a *App) Run() error {
 		a.setClient(a.Client)
 	}
 	if a.currentClient() != nil {
+		if err := a.attach(ctx); err != nil {
+			return err
+		}
 		a.subscribe(ctx)
 	}
 	restoreLogs := logger.Disable()
