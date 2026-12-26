@@ -25,8 +25,8 @@ type CompactionPayload struct {
 	TokensAfter  int    `json:"tokensAfter,omitempty"`
 	Summary      string `json:"summary,omitempty"`
 	// DropRows is how many leading transcript rows the compaction superseded,
-	// so the screen drops them and shows the compact row where the kept tail
-	// starts.
+	// so the screen drops them and draws the kept tail under a notice, with
+	// the summary row after it.
 	DropRows int              `json:"dropRows,omitempty"`
 	Error    string           `json:"error,omitempty"`
 	Usage    *transport.Usage `json:"usage,omitempty"`

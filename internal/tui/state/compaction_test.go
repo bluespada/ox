@@ -29,17 +29,20 @@ func TestShouldReplaceTranscriptWithSummaryWhenCompactionCompletes(t *testing.T)
 	})
 
 	entries := store.Get().Entries
-	if len(entries) != 3 {
-		t.Fatalf("entries = %+v, want the compact row followed by the two kept rows", entries)
+	if len(entries) != 4 {
+		t.Fatalf("entries = %+v, want the notice, the kept rows, then the compact row", entries)
 	}
-	if entries[0].Role != RoleCompact || entries[0].Text != "## Goal\nship it" {
-		t.Fatalf("first entry = %+v, want the compact row first with the summary", entries[0])
+	if entries[0].Role != RoleCompactNotice || entries[0].TokensBefore != 12000 {
+		t.Fatalf("first entry = %+v, want the compaction notice with 12000 tokens", entries[0])
 	}
 	if entries[1].Text != "kept question" || entries[2].Text != "kept answer" {
-		t.Fatalf("kept rows = %+v, want the kept tail below the compact row", entries[1:])
+		t.Fatalf("kept rows = %+v, want the kept tail below the notice", entries[1:3])
 	}
-	if entries[0].TokensBefore != 12000 || entries[0].TokensAfter != 3000 {
-		t.Fatalf("compact entry tokens = %d -> %d, want 12000 -> 3000", entries[0].TokensBefore, entries[0].TokensAfter)
+	if entries[3].Role != RoleCompact || entries[3].Text != "## Goal\nship it" {
+		t.Fatalf("last entry = %+v, want the compact row last with the summary", entries[3])
+	}
+	if entries[3].TokensBefore != 12000 || entries[3].TokensAfter != 3000 {
+		t.Fatalf("compact entry tokens = %d -> %d, want 12000 -> 3000", entries[3].TokensBefore, entries[3].TokensAfter)
 	}
 }
 
@@ -79,6 +82,23 @@ func TestShouldShowActivityWhileCompactionRuns(t *testing.T) {
 	}
 	if store.Get().Status.Compacting {
 		t.Fatal("Compacting = true, want false when compaction ends")
+	}
+}
+
+func TestShouldOmitNoticeWhenCompactionKeepsNothing(t *testing.T) {
+	store := New(State{})
+	LoadTranscript(store, []Entry{{Role: RoleUser, Text: "only"}})
+	r := NewReducer(store)
+	r.ApplyCompaction(payload.CompactionPayload{
+		Type:         events.EventSessionCompactResult,
+		TokensBefore: 500,
+		TokensAfter:  100,
+		Summary:      "summary",
+		DropRows:     1,
+	})
+	entries := store.Get().Entries
+	if len(entries) != 1 || entries[0].Role != RoleCompact {
+		t.Fatalf("entries = %+v, want only the compact row", entries)
 	}
 }
 

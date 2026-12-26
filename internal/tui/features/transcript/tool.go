@@ -3,6 +3,7 @@ package transcript
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/bluespada/ranch"
@@ -91,20 +92,36 @@ func dotGlyph(color ranch.Color) ranch.Element {
 	return ranch.Text{Style: ranch.TextStyle{Color: color}, Child: replyGlyph}
 }
 
-// pulseGlyph draws the reply dot pulsing between the accent and muted colors.
-// The color is picked from SinceMs on the frame clock, so a redraw at a new
-// time continues the pulse instead of restarting it from a fresh Animate.
+// pulseGlyph draws the reply dot breathing between the accent and muted
+// colors: it fades to muted at mid period and back to accent at the wrap. The
+// color is picked from SinceMs on the frame clock, so a redraw at a new time
+// continues the pulse instead of restarting it from a fresh Animate.
 func pulseGlyph(colors uikit.Colors, sinceMs int) ranch.Element {
-	const period = 1200
-	phase := sinceMs % period
+	phase := sinceMs % pulsePeriodMs
 	if phase < 0 {
 		phase = 0
 	}
-	color := colors.Accent
-	if phase >= period/2 {
-		color = colors.Muted
+	half := float64(phase) / float64(pulsePeriodMs/2)
+	level := 1 - math.Abs(1-half)
+	level = level * level * (3 - 2*level)
+	return dotGlyph(blendColor(colors.Accent, colors.Muted, level))
+}
+
+// blendColor mixes a and b by alpha, 0 returning a and 1 returning b. A color
+// without RGB channels cannot mix, so it returns a.
+func blendColor(a, b ranch.Color, alpha float64) ranch.Color {
+	ar, ag, ab, ok := a.RGB()
+	if !ok {
+		return a
 	}
-	return dotGlyph(color)
+	br, bg, bb, ok := b.RGB()
+	if !ok {
+		return a
+	}
+	mix := func(x, y uint8) uint8 {
+		return uint8(math.Round(float64(x) + (float64(y)-float64(x))*alpha))
+	}
+	return ranch.RGB(mix(ar, br), mix(ag, bg), mix(ab, bb))
 }
 
 // argsSummary renders tool arguments on one short line. JSON arguments with a

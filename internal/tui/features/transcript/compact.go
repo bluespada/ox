@@ -6,7 +6,6 @@ import (
 
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
-	"github.com/bluespada/ranch-ui-kit/components"
 
 	"github.com/bluespada/ox/internal/tui/state"
 )
@@ -14,10 +13,9 @@ import (
 // Compact draws a compaction checkpoint: a one-line header with the before and
 // after token counts, then the summary markdown the model now carries.
 type Compact struct {
-	Entry    state.Entry
-	Markdown *components.Markdown
-	Colors   uikit.Colors
-	Width    int
+	Entry  state.Entry
+	Body   ranch.Element
+	Colors uikit.Colors
 }
 
 // Render implements ranch.Component.
@@ -26,10 +24,10 @@ func (c Compact) Render() ranch.Element {
 	children := []ranch.Element{
 		ranch.Text{Style: ranch.TextStyle{Color: c.Colors.Accent, Bold: true}, Child: label},
 	}
-	if c.Entry.Text != "" {
+	if c.Body != nil {
 		children = append(children, ranch.Box{
 			Style:    ranch.BoxStyle{Padding: ranch.Padding{Left: 2}},
-			Children: []ranch.Element{c.Markdown.Static(max(c.Width-2, 1))},
+			Children: []ranch.Element{c.Body},
 		})
 	}
 	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol}, Children: children}

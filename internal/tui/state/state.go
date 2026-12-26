@@ -25,6 +25,7 @@ const (
 	RoleTool
 	RoleSystem
 	RoleCompact
+	RoleCompactNotice
 )
 
 // Entry is one transcript row. Pending marks an assistant or tool entry that
@@ -45,6 +46,11 @@ type Entry struct {
 	TokensBefore int
 	TokensAfter  int
 
+	// ID identifies the entry for its whole life, so a view can keep per-row
+	// state (a markdown document, its stream clock) across revision changes.
+	// It is assigned on first bump and never changes.
+	ID uint64
+
 	// Rev changes whenever the entry changes, so a view can cache the measured
 	// height of a row and reuse it while the revision holds. It is exported so
 	// ranch can snapshot an Entry in a frame dependency; an unexported field
@@ -58,12 +64,16 @@ func (e Entry) Version() uint64 { return e.Rev }
 
 // bump gives an entry a fresh version, so a changed row never matches a
 // height cached for an earlier state. Unchanged rows keep their version and
-// their cached height.
+// their cached height. It also assigns the entry's ID once, so per-row state
+// keyed by ID survives the revision change.
 func bump(entry *Entry) {
+	if entry.ID == 0 {
+		entry.ID = entryVersion.Add(1)
+	}
 	entry.Rev = entryVersion.Add(1)
 }
 
-// entryVersion numbers entry versions across the process.
+// entryVersion numbers entry identities and versions across the process.
 var entryVersion atomic.Uint64
 
 // Status is the state of the status line and loading indicator: the model,
