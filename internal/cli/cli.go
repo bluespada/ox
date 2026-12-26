@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/bluespada/ox/internal/app"
 )
 
 // DefaultDebugPprofPort is used when --debug-pprof is passed without a value.
@@ -437,7 +439,9 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 			if run != nil {
 				return run(ctx, c, opts, args)
 			}
-			return nil
+			a := app.NewApp()
+			defer a.Shutdown()
+			return a.Run()
 		},
 	}
 	flags := cmd.Flags()
