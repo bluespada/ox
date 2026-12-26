@@ -29,3 +29,17 @@ service Events {
   rpc Subscribe(SubscribeRequest) returns (stream Event);
   rpc Publish(Event) returns (PublishResponse);
 }
+
+message InputRequest {
+  string agent_id = 1;
+  string session_id = 2;
+  string text = 3;
+}
+
+message InputResponse {
+  uint64 seq = 1;
+}
+
+service Actions {
+  rpc SubmitInput(InputRequest) returns (InputResponse);
+}

@@ -1,0 +1,141 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"io"
+	"sync"
+	"sync/atomic"
+
+	"github.com/bluespada/ox/internal/protocol"
+)
+
+// TurnSetup is what one prompt needs from the caller's wiring: the selected
+// model, its stream, and the codemode borrow hook for tools.
+type TurnSetup struct {
+	Model         protocol.Model
+	Effort        string
+	ContextWindow int
+	Stream        StreamFunc
+	Borrow        func(ctx context.Context, out io.Writer) (ModelTool, func(), error)
+	Cost          func(*protocol.Usage) *protocol.Cost
+}
+
+// ServiceOptions wires one agent service.
+type ServiceOptions struct {
+	ID    ID
+	Setup func() (TurnSetup, error)
+	Emit  func(protocol.TurnEvent)
+}
+
+// Service owns one agent's conversation history and runs submitted prompts in
+// order. Wiring supplies Setup and Emit; Service owns the turn loop.
+type Service struct {
+	opts     ServiceOptions
+	ctx      context.Context
+	cancel   context.CancelFunc
+	jobs     chan string
+	nextSeq  atomic.Uint64
+	wg       sync.WaitGroup
+	history  []protocol.Message
+	closeOne sync.Once
+}
+
+// ErrServiceClosed means the agent service is shutting down.
+var ErrServiceClosed = errors.New("agent: service closed")
+
+// NewService starts a service worker on ctx.
+func NewService(ctx context.Context, opts ServiceOptions) *Service {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	s := &Service{opts: opts, ctx: sctx, cancel: cancel, jobs: make(chan string, 16)}
+	logScope.Infof("id=%s service start", opts.ID)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for {
+			select {
+			case text := <-s.jobs:
+				s.runTurn(text)
+			case <-sctx.Done():
+				return
+			}
+		}
+	}()
+	return s
+}
+
+// Submit queues one prompt for the worker and returns its submission
+// sequence. It does not block: a full queue or closed service returns an
+// error so a caller can report the input was not accepted.
+func (s *Service) Submit(text string) (uint64, error) {
+	select {
+	case <-s.ctx.Done():
+		return 0, ErrServiceClosed
+	default:
+	}
+	seq := s.nextSeq.Add(1)
+	select {
+	case s.jobs <- text:
+		return seq, nil
+	case <-s.ctx.Done():
+		return 0, ErrServiceClosed
+	default:
+		return 0, ErrQueueFull
+	}
+}
+
+// Close stops the worker and waits for the current turn to finish.
+func (s *Service) Close() {
+	s.closeOne.Do(func() {
+		logScope.Infof("id=%s service close", s.opts.ID)
+		s.cancel()
+		s.wg.Wait()
+	})
+}
+
+func (s *Service) emit(ev protocol.TurnEvent) {
+	if s.opts.Emit != nil {
+		s.opts.Emit(ev)
+	}
+}
+
+func (s *Service) runTurn(text string) {
+	logScope.Infof("id=%s prompt chars=%d", s.opts.ID, len(text))
+	s.emit(protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnStart, Text: text})
+	setup, err := s.opts.Setup()
+	if err != nil {
+		logScope.Errorf("id=%s setup failed: %v", s.opts.ID, err)
+		s.emit(protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
+		return
+	}
+	messages := append([]protocol.Message(nil), s.history...)
+	messages = append(messages, protocol.Message{Role: protocol.RoleUser, Text: text})
+	turn := Turn{
+		AgentID:       s.opts.ID,
+		Request:       &protocol.Request{Model: setup.Model, Messages: messages, Effort: setup.Effort},
+		Stream:        setup.Stream,
+		Emit:          s.emit,
+		UserText:      text,
+		ContextWindow: setup.ContextWindow,
+		Cost:          setup.Cost,
+		Borrow:        setup.Borrow,
+	}
+	steps, err := RunTurn(s.ctx, turn, DiscardOutput{})
+	if err != nil {
+		logScope.Warnf("id=%s turn failed: %v", s.opts.ID, err)
+		return
+	}
+	s.history = append(messages, stepMessages(steps)...)
+	logScope.Infof("id=%s turn done steps=%d", s.opts.ID, len(steps))
+}
+
+func stepMessages(steps []Step) []protocol.Message {
+	out := make([]protocol.Message, 0, len(steps))
+	for _, step := range steps {
+		out = append(out, step.Message)
+	}
+	return out
+}

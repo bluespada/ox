@@ -6,6 +6,11 @@ import "github.com/bluespada/ox/internal/config"
 type Options struct {
 	// NoDaemon forces the in-process app even when settings enable the daemon.
 	NoDaemon bool
+	// CWD is the workspace directory; empty uses the current directory.
+	CWD string
+	// Model and Effort are the CLI selections; empty leaves them blank.
+	Model  string
+	Effort string
 }
 
 // DaemonEnabled reports whether this run should attach to the daemon. The

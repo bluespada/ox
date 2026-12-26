@@ -7,8 +7,11 @@ package transport
 import (
 	"sync"
 
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/protocol"
 )
+
+var hubLog = logger.NewScope("transport/hub")
 
 // RingSize is how many recent events per channel Subscribe can replay.
 const RingSize = 256
@@ -67,6 +70,7 @@ func New() *Hub {
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
 	}
+	hubLog.Infof("init hub")
 	go h.run()
 	return h
 }
@@ -75,6 +79,7 @@ func New() *Hub {
 // Publish after Close returns zero and Subscribe returns a closed channel.
 func (h *Hub) Close() {
 	h.closeOnce.Do(func() {
+		hubLog.Infof("close hub")
 		close(h.stop)
 		<-h.done
 	})
@@ -107,8 +112,14 @@ func (h *Hub) run() {
 			id := s.next
 			s.next++
 			s.subs[id] = sub
+			from := r.req.FromSeq
+			if from > s.seq {
+				// The sender started over and its sequence is behind ours;
+				// replay what the ring still holds instead of nothing.
+				from = 0
+			}
 			for _, ev := range s.ring {
-				if ev.Seq <= r.req.FromSeq || !matches(r.req, ev) {
+				if ev.Seq <= from || !matches(r.req, ev) {
 					continue
 				}
 				select {

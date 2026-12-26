@@ -103,3 +103,39 @@ func (c *eventsClient) Publish(ctx context.Context, req *Event) (*PublishRespons
 	}
 	return &resp, nil
 }
+
+type ActionsService interface {
+	SubmitInput(context.Context, *InputRequest) (*InputResponse, error)
+}
+
+func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
+	srv.RegisterService("ox.protobuf.v1.Actions", &ttrpc.ServiceDesc{
+		Methods: map[string]ttrpc.Method{
+			"SubmitInput": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req InputRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.SubmitInput(ctx, &req)
+			},
+		},
+	})
+}
+
+type actionsClient struct {
+	client *ttrpc.Client
+}
+
+func NewActionsClient(client *ttrpc.Client) ActionsService {
+	return &actionsClient{
+		client: client,
+	}
+}
+
+func (c *actionsClient) SubmitInput(ctx context.Context, req *InputRequest) (*InputResponse, error) {
+	var resp InputResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "SubmitInput", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}

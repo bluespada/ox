@@ -6,10 +6,13 @@ import (
 
 	"github.com/containerd/ttrpc"
 
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/network"
 	pb "github.com/bluespada/ox/internal/protobuf/v1"
 	"github.com/bluespada/ox/internal/protocol"
 )
+
+var rpcLog = logger.NewScope("transport/rpc")
 
 // Service implements the ttrpc Events service over a Hub.
 type Service struct {
@@ -69,7 +72,10 @@ func NewServer(l net.Listener, hub *Hub) (*Server, error) {
 
 // Serve accepts connections until the server closes.
 func (s *Server) Serve(ctx context.Context) error {
-	return s.srv.Serve(ctx)
+	rpcLog.Infof("serve addr=%s", s.Addr())
+	err := s.srv.Serve(ctx)
+	rpcLog.Infof("serve stopped: %v", err)
+	return err
 }
 
 // Addr reports the listener address.
@@ -78,6 +84,7 @@ func (s *Server) Addr() net.Addr { return s.srv.Addr() }
 // Shutdown drains connections with a bounded wait; a nil context waits up to
 // network.DefaultShutdownTimeout.
 func (s *Server) Shutdown(ctx context.Context) error {
+	rpcLog.Infof("shutdown")
 	return s.srv.Shutdown(ctx)
 }
 
@@ -88,21 +95,23 @@ func (s *Server) Close() error {
 
 // Client is one ttrpc connection to an Events service.
 type Client struct {
-	conn   net.Conn
-	client *ttrpc.Client
-	events pb.EventsClient
+	conn    net.Conn
+	client  *ttrpc.Client
+	events  pb.EventsClient
+	actions pb.ActionsService
 }
 
 // NewClient wraps an established connection.
 func NewClient(conn net.Conn) *Client {
 	tc := ttrpc.NewClient(conn)
-	return &Client{conn: conn, client: tc, events: pb.NewEventsClient(tc)}
+	return &Client{conn: conn, client: tc, events: pb.NewEventsClient(tc), actions: pb.NewActionsClient(tc)}
 }
 
 // Publish sends one event and returns its assigned sequence.
 func (c *Client) Publish(ctx context.Context, ev protocol.Envelope) (uint64, error) {
 	resp, err := c.events.Publish(ctx, ev.Proto())
 	if err != nil {
+		rpcLog.Warnf("publish channel=%s topic=%s: %v", ev.Channel, ev.Topic, err)
 		return 0, err
 	}
 	return resp.Seq, nil
@@ -117,9 +126,11 @@ type Subscription struct {
 // Subscribe opens the stream for req and pumps events into the returned
 // channel until the stream ends or Cancel runs.
 func (c *Client) Subscribe(ctx context.Context, req protocol.SubscribeRequest) (*Subscription, error) {
+	rpcLog.Infof("subscribe channel=%s agent=%s from=%d", req.Channel, req.AgentID, req.FromSeq)
 	ctx, cancel := context.WithCancel(ctx)
 	stream, err := c.events.Subscribe(ctx, req.Proto())
 	if err != nil {
+		rpcLog.Warnf("subscribe channel=%s: %v", req.Channel, err)
 		cancel()
 		return nil, err
 	}
