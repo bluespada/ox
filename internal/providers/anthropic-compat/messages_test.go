@@ -378,7 +378,12 @@ data: {"type":"message_start","message":{"id":"msg_4","model":"claude-x","usage"
 		t.Fatalf("StreamMessages error: %v", err)
 	}
 	defer func() { _ = stream.Close() }()
-	_, err = stream.Next()
+	for {
+		_, err = stream.Next()
+		if err != nil {
+			break
+		}
+	}
 	if !errors.Is(err, protocol.ErrStreamIncomplete) {
 		t.Errorf("Next error = %v, want ErrStreamIncomplete", err)
 	}
@@ -590,5 +595,56 @@ func TestShouldStripV1SuffixWhenBuildingSDKBaseURL(t *testing.T) {
 func TestShouldKeepBaseURLWhenBuildingSDKBaseURLWithoutV1(t *testing.T) {
 	if got := sdkBaseURL("https://example.test/"); got != "https://example.test" {
 		t.Errorf("sdkBaseURL = %q, want https://example.test", got)
+	}
+}
+
+func TestShouldEmitLiveUsageWhenMessagesStreamReportsTokens(t *testing.T) {
+	server := sseServer(t, `event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","model":"claude-x","usage":{"input_tokens":25,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+	defer server.Close()
+
+	stream, err := newTestClient(server.URL).StreamMessages(context.Background(), &protocol.Request{
+		Model:    protocol.Model{ID: "claude-x"},
+		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamMessages error: %v", err)
+	}
+	defer func() { _ = stream.Close() }()
+	var usages []protocol.Usage
+	for {
+		ev, err := stream.Next()
+		if err != nil {
+			break
+		}
+		if ev.Type == protocol.EventUsage && ev.Usage != nil {
+			usages = append(usages, *ev.Usage)
+		}
+	}
+	if len(usages) < 2 {
+		t.Fatalf("usage events = %+v, want an early input usage and an updated output usage", usages)
+	}
+	if usages[0].Input != 25 {
+		t.Fatalf("first usage = %+v, want input 25 from message_start", usages[0])
+	}
+	if last := usages[len(usages)-1]; last.Input != 25 || last.Output != 7 {
+		t.Fatalf("last usage = %+v, want input 25 and output 7", last)
 	}
 }

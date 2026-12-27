@@ -302,6 +302,7 @@ func (s *messagesStream) handle(event *anthropic.MessageStreamEventUnion) {
 			CacheWrite1h: optionalInt(int(usage.CacheCreation.Ephemeral1hInputTokens), usage.CacheCreation.JSON.Ephemeral1hInputTokens.Valid()),
 			Reasoning:    optionalInt(int(usage.OutputTokensDetails.ThinkingTokens), usage.OutputTokensDetails.JSON.ThinkingTokens.Valid()),
 		}
+		s.emitUsage()
 	case "content_block_start":
 		s.startBlock(event.Index, &event.ContentBlock)
 	case "content_block_delta":
@@ -313,6 +314,7 @@ func (s *messagesStream) handle(event *anthropic.MessageStreamEventUnion) {
 			s.msg.StopReason, s.msg.Error = mapStopReason(string(event.Delta.StopReason))
 		}
 		s.applyDeltaUsage(&event.Usage)
+		s.emitUsage()
 	case "message_stop":
 		s.finish()
 	}
@@ -433,6 +435,13 @@ func (s *messagesStream) snapshot() protocol.AssistantMessage {
 	s.msg.ReasoningBlocks = append([]protocol.ReasoningBlock(nil), s.reasoningBlocks...)
 	s.msg.Usage.TotalTokens = s.msg.Usage.Input + s.msg.Usage.Output + s.msg.Usage.CacheRead + s.msg.Usage.CacheWrite
 	return s.msg
+}
+
+// emitUsage queues a live usage event with the running token counts so the
+// UI can show input and output tokens before the step ends.
+func (s *messagesStream) emitUsage() {
+	usage := s.msg.Usage
+	s.pending = append(s.pending, protocol.StreamEvent{Type: protocol.EventUsage, Usage: &usage})
 }
 
 func (s *messagesStream) applyDeltaUsage(usage *anthropic.MessageDeltaUsage) {

@@ -151,6 +151,10 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 				return err
 			}
 			printed = true
+		case protocol.EventUsage:
+			if ev.Usage != nil && hasUsage(ev.Usage) {
+				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: ev.Usage})
+			}
 		case protocol.EventDone, protocol.EventError:
 			done := protocol.TurnEvent{Topic: protocol.Topic(ev.Type), Error: ev.Error}
 			if ev.Message != nil {

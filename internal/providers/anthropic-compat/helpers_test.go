@@ -106,6 +106,11 @@ func collectEvents(t *testing.T, stream protocol.Stream) []protocol.StreamEvent 
 		if err != nil {
 			t.Fatalf("Next error: %v", err)
 		}
+		// Live usage events are covered by their own test; the other tests
+		// assert the content stream sequence.
+		if ev.Type == protocol.EventUsage {
+			continue
+		}
 		events = append(events, ev)
 	}
 }

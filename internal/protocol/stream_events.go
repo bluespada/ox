@@ -6,6 +6,7 @@ package protocol
 const (
 	EventTextDelta        = "app.text_delta"
 	EventReasoningDelta   = "app.reasoning_delta"
+	EventUsage            = "app.usage"
 	EventToolCall         = "app.tool_call"
 	EventToolCallStart    = "app.tool_call_start"
 	EventToolCallEnd      = "app.tool_call_end"

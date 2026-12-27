@@ -155,6 +155,9 @@ type StreamEvent struct {
 	Message    *AssistantMessage
 	Error      string
 	DurationMs int64
+	// Usage carries the running token usage a provider reports mid-stream,
+	// set on EventUsage events so the UI can show tokens before the step ends.
+	Usage *Usage
 }
 
 // Event is the stream chunk alias kept for providers that named the stream
