@@ -4,6 +4,7 @@ package tui
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
@@ -32,6 +33,9 @@ type App struct {
 	conn        clientState
 	restart     chan struct{}
 	completions *completion.Registry
+	skills      *ranch.Store[[]completion.Item]
+	mentions    *ranch.Store[mentionState]
+	mentionSeq  atomic.Uint64
 }
 
 // NewTUI returns a screen over its own local components and the server
@@ -43,6 +47,8 @@ func NewTUI(opts Options) *App {
 	if opts.Config != nil {
 		shellPane.Fullscreen = opts.Config.Settings.FullScreen()
 	}
+	skills := ranch.NewStore([]completion.Item(nil))
+	mentions := ranch.NewStore(mentionState{})
 	app := &App{
 		Client:      opts.Client,
 		Config:      opts.Config,
@@ -54,11 +60,19 @@ func NewTUI(opts Options) *App {
 		resume:      opts.Resume,
 		noSession:   opts.NoSession,
 		restart:     make(chan struct{}, 1),
-		completions: newCompletionRegistry(),
+		completions: newCompletionRegistry(skills, mentions),
+		skills:      skills,
+		mentions:    mentions,
 	}
 	composerPane.OnSubmit = app.submit
 	composerPane.OnKey = app.handleCompletionKey
 	composerPane.OnQuery = app.queryCompletions
+	skills.Subscribe(func() {
+		app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())
+	})
+	mentions.Subscribe(func() {
+		app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())
+	})
 	return app
 }
 

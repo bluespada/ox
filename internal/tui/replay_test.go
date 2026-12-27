@@ -28,6 +28,18 @@ func (a *replayActions) Transcript(context.Context, string) ([]protocol.Transcri
 	return a.transcript, nil
 }
 
+func (a *replayActions) Reload(context.Context) (int, error) {
+	return 0, nil
+}
+
+func (a *replayActions) Skills(context.Context, string) ([]protocol.Skill, error) {
+	return nil, nil
+}
+
+func (a *replayActions) Mentions(context.Context, string, string, int) ([]protocol.MentionFile, error) {
+	return nil, nil
+}
+
 func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	mem, hub, server := startTestServer(t)
 	server.RegisterActions(&replayActions{hub: hub, transcript: []protocol.TranscriptItem{

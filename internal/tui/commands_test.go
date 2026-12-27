@@ -57,3 +57,21 @@ func TestShouldKeepCommandsOutOfTheAgentInput(t *testing.T) {
 		t.Fatalf("accepted input = %v, want the command not sent to the agent", accepted)
 	}
 }
+
+func TestShouldReloadThroughTheServerWithoutTouchingAgentInput(t *testing.T) {
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	server.RegisterActions(fake)
+	app := NewTUI(Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.agent() == "agent-1" })
+
+	app.submit("/reload")
+	waitFor(t, "reload", func() bool { return fake.reloadCount() == 1 })
+	if accepted := fake.acceptedInput(); len(accepted) != 0 {
+		t.Fatalf("accepted input = %v, want the command not sent to the agent", accepted)
+	}
+}

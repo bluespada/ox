@@ -30,6 +30,7 @@ type Invocation struct {
 var All = []Command{
 	{Name: "/quit", Detail: "exit ox", Topic: protocol.TopicClientExit},
 	{Name: "/new", Detail: "start a new agent", Topic: protocol.TopicSessionNew},
+	{Name: "/reload", Detail: "reload prompts and skills", Topic: protocol.TopicReload},
 }
 
 // Lookup finds the command a submitted prompt names. Arguments after the name

@@ -10,14 +10,15 @@ import (
 	"github.com/bluespada/ox/internal/tui/components/statusline"
 )
 
-// newCompletionRegistry builds the sigil sources. Only /command has a real
-// source so far; @mention, $skill, and #channel are stubs until their data is
-// wired from the server.
-func newCompletionRegistry() *completion.Registry {
+// newCompletionRegistry builds the sigil sources. /command is local, $skill
+// reads the per-agent skills cache filled from the server's Skills RPC, @mention
+// asks the server to fuzzy-search workspace paths through the Mentions RPC, and
+// #channel is a stub until its data is wired.
+func newCompletionRegistry(skills *ranch.Store[[]completion.Item], mentions *ranch.Store[mentionState]) *completion.Registry {
 	return completion.NewRegistry(
 		commands.Source(),
-		completion.NewFunc(completion.SigilMention, nil),
-		completion.NewFunc(completion.SigilSkill, nil),
+		mentionSource(mentions),
+		skillSource(skills),
 		completion.NewFunc(completion.SigilChannel, nil),
 	)
 }
@@ -26,8 +27,14 @@ func newCompletionRegistry() *completion.Registry {
 func (a *App) queryCompletions(draft string, cursor ranch.InputCursor) {
 	query, ok := completion.Detect(draft, cursor)
 	if !ok {
+		a.clearMentions()
 		a.closeCompletions()
 		return
+	}
+	if query.Sigil == completion.SigilMention {
+		a.requestMentions(query.Text)
+	} else {
+		a.clearMentions()
 	}
 	items := a.completions.Complete(query)
 	if len(items) == 0 {
@@ -41,7 +48,20 @@ func (a *App) queryCompletions(draft string, cursor ranch.InputCursor) {
 // hint row in place of the status line.
 func (a *App) openCompletions(query completion.Query, items []completion.Item) {
 	a.shell.Completions.Open(query, items)
-	statusline.SetOverlay(commands.Hints())
+	statusline.SetOverlay(completionHints(query))
+}
+
+// completionHints returns the footer hints for the open picker. Slash
+// commands run on Enter, while the other sigils only insert the token, so
+// their footer has no run hint.
+func completionHints(query completion.Query) ranch.Element {
+	if query.Sigil == completion.SigilCommand {
+		return commands.Hints()
+	}
+	return commands.HintRow(
+		commands.Hint{Icon: "↕", Label: "move", Width: 1},
+		commands.Hint{Icon: "⇥", Label: "complete", Width: 2},
+	)
 }
 
 // closeCompletions hides the picker and gives the footer back to the status
@@ -83,7 +103,9 @@ func (a *App) handleCompletionKey(key ranch.Key) bool {
 
 // acceptCompletion replaces the active token with the selected value and
 // leaves a space after it, moving over an existing space instead of doubling
-// it, so the menu stays closed until another sigil is typed.
+// it, so the menu stays closed until another sigil is typed. A folder value
+// ends in "/" and opens the listing of that folder, so it stays glued to the
+// caret and the menu stays open for the next level.
 func (a *App) acceptCompletion() {
 	item, ok := a.shell.Completions.Selected()
 	if !ok {
@@ -92,11 +114,17 @@ func (a *App) acceptCompletion() {
 	query := a.shell.Completions.Query()
 	draft := a.Composer.Draft()
 	end, text := query.End, item.Value+" "
+	folder := strings.HasSuffix(item.Value, "/")
+	if folder {
+		text = item.Value
+	}
 	if end < len(draft) && draft[end] == ' ' {
 		end++
 	}
 	a.Composer.Replace(query.Start, end, text)
-	a.closeCompletions()
+	if !folder {
+		a.closeCompletions()
+	}
 }
 
 // runCompletion replaces the active token with the selected command and runs it

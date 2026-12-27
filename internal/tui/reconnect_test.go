@@ -60,6 +60,14 @@ type poolFake struct {
 	agents   map[string]string // agent ID -> session ID
 	rows     map[string][]protocol.TranscriptItem
 	accepted []string
+	reloads  int
+	skills   []protocol.Skill
+	mentions []protocol.MentionFile
+
+	mentionResults map[string][]protocol.MentionFile
+
+	mentionCalls int
+	mentionQuery string
 }
 
 func newPoolFake() *poolFake {
@@ -118,6 +126,48 @@ func (f *poolFake) Transcript(_ context.Context, agentID string) ([]protocol.Tra
 		return nil, errors.New("app: unknown agent " + agentID)
 	}
 	return append([]protocol.TranscriptItem(nil), f.rows[session]...), nil
+}
+
+func (f *poolFake) Skills(_ context.Context, agentID string) ([]protocol.Skill, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.agents[agentID]; !ok {
+		return nil, errors.New("app: unknown agent " + agentID)
+	}
+	return append([]protocol.Skill(nil), f.skills...), nil
+}
+
+func (f *poolFake) Mentions(_ context.Context, agentID, query string, _ int) ([]protocol.MentionFile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.agents[agentID]; !ok {
+		return nil, errors.New("app: unknown agent " + agentID)
+	}
+	f.mentionCalls++
+	f.mentionQuery = query
+	if files, ok := f.mentionResults[query]; ok {
+		return append([]protocol.MentionFile(nil), files...), nil
+	}
+	return append([]protocol.MentionFile(nil), f.mentions...), nil
+}
+
+func (f *poolFake) mentionState() (int, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mentionCalls, f.mentionQuery
+}
+
+func (f *poolFake) Reload(_ context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reloads++
+	return len(f.agents), nil
+}
+
+func (f *poolFake) reloadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reloads
 }
 
 func (f *poolFake) SubmitInput(_ context.Context, agentID, sessionID, text string) (uint64, error) {

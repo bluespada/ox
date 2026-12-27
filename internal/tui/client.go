@@ -84,6 +84,7 @@ func (a *App) acquireAgent(ctx context.Context) error {
 	}
 	a.setAgentRef(ref)
 	a.setSeq(protocol.ChannelAgent, ref.Seq)
+	a.refreshSkills(ref.ID)
 	return nil
 }
 
@@ -96,6 +97,7 @@ func (a *App) attach(ctx context.Context) error {
 	a.conn.attachMu.Lock()
 	defer a.conn.attachMu.Unlock()
 	if id := a.agent(); id != "" && a.agentAlive(ctx, id) {
+		a.refreshSkills(id)
 		return nil
 	}
 	if err := a.acquireAgent(ctx); err != nil {
@@ -349,6 +351,8 @@ func (a *App) handleEnvelope(ev protocol.Envelope) {
 		}
 	case protocol.TopicError:
 		a.Threads.AppendError(tev.Error)
+	case protocol.TopicReload:
+		a.refreshSkills(a.agent())
 	}
 }
 
@@ -383,7 +387,27 @@ func (a *App) execCommand(topic protocol.Topic, _ string) {
 		ranch.Quit()
 	case protocol.TopicSessionNew:
 		a.newAgent()
+	case protocol.TopicReload:
+		a.reload()
 	}
+}
+
+// reload asks the server to rebuild every agent's prompt snapshot from disk.
+// The daemon publishes the reload topic on each agent channel once the swap is
+// done, so every attached screen sees that derived resources changed.
+func (a *App) reload() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		client := a.currentClient()
+		if client == nil {
+			a.Threads.AppendError("not connected to daemon")
+			return
+		}
+		if _, err := client.Reload(ctx); err != nil {
+			a.Threads.AppendError(err.Error())
+		}
+	}()
 }
 
 // newAgent asks the server for a fresh agent, clears the transcript, and
@@ -418,6 +442,9 @@ func (a *App) startNewAgent(ctx context.Context) error {
 	a.conn.session = ref.SessionID
 	a.conn.seqs = map[protocol.Channel]uint64{protocol.ChannelAgent: ref.Seq}
 	a.conn.mu.Unlock()
+	a.clearSkills()
+	a.clearMentions()
+	a.refreshSkills(ref.ID)
 	a.Threads.SetItems(nil)
 	select {
 	case a.restart <- struct{}{}:
