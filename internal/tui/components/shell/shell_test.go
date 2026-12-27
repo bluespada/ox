@@ -19,7 +19,7 @@ func TestShouldComposeThreadsAndComposerAndSubmitDraft(t *testing.T) {
 	pane := threads.New(
 		threads.Item{Kind: threads.KindUser, Text: "hi"},
 		threads.Item{Kind: threads.KindAssistant, Text: "## response"},
-		threads.Item{Kind: threads.KindTool, Name: "read", Text: "main.go"},
+		threads.Item{Kind: threads.KindTool, Name: "read", Args: "main.go"},
 	)
 	comp := composer.New()
 	var submitted string
@@ -27,7 +27,7 @@ func TestShouldComposeThreadsAndComposerAndSubmitDraft(t *testing.T) {
 	h := rentest.Render(t, New(pane, comp), rentest.Size{Width: 80, Height: 24})
 	defer h.Close()
 
-	if !h.WaitText("hi") || !h.WaitText("read main.go") || !h.WaitText("response") {
+	if !h.WaitText("hi") || !h.WaitText("Ran Read") || !h.WaitText("response") {
 		t.Fatalf("screen = %q, want user, tool, and assistant rows", h.Text())
 	}
 	if !h.WaitText("Message ox") {

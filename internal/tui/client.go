@@ -140,7 +140,7 @@ func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
 		case protocol.TranscriptTool:
 			kind = threads.KindTool
 		}
-		items = append(items, threads.Item{Kind: kind, Name: row.Name, Text: row.Text})
+		items = append(items, threads.Item{Kind: kind, Name: row.Name, Text: row.Text, Args: row.Args})
 	}
 	return items
 }
@@ -322,15 +322,21 @@ func (a *App) handleEnvelope(ev protocol.Envelope) {
 		a.Threads.FinishTool(tev.Name, tev.Result, tev.Error)
 	case protocol.TopicToolCallCanceled:
 	case protocol.TopicUsage:
-		if tev.Usage != nil {
-			indicators.SetUsage(tev.Usage.Input, tev.Usage.Output)
+		usage := tev.Usage
+		if tev.TurnUsage != nil {
+			usage = tev.TurnUsage
+		}
+		if usage != nil {
+			indicators.SetUsage(usage.Input, usage.Output)
 		}
 	case protocol.TopicTurnEnd:
+		a.Threads.FinishReasoning()
 		if tev.Error != "" {
 			a.Threads.AppendError(tev.Error)
 		}
 		indicators.Stop()
 	case protocol.TopicTurnCanceled:
+		a.Threads.FinishReasoning()
 		if tev.Error != "" {
 			a.Threads.AppendError(tev.Error)
 		}

@@ -9,6 +9,8 @@ import (
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/components"
+
+	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 // markdownSpeed is the runes per second the opacity window spreads over, so
@@ -39,6 +41,17 @@ type Item struct {
 	Kind Kind
 	Name string
 	Text string
+	// Args holds a tool row's call arguments as received when the call
+	// started; Text holds its result once Finished.
+	Args string
+	// Running marks a tool row whose call has not finished yet, so its glyph
+	// keeps pulsing until the result arrives.
+	Running bool
+	// Failed marks a tool row whose call ended with an error.
+	Failed bool
+	// DurationMs is how long a finished reasoning row streamed, shown in the
+	// collapsed "Thought for Ns" summary.
+	DurationMs int64
 }
 
 type state struct {
@@ -59,6 +72,9 @@ type Threads struct {
 	// clock ticks while a markdown row settles so the frame redraws the fade.
 	clock *ranch.Store[int64]
 	live  *ranch.Store[liveState]
+	// reasoningStart is the unix millisecond the trailing reasoning row began
+	// streaming, or zero when no reasoning row is open.
+	reasoningStart atomic.Int64
 	// docsLen is the transcript length docs was last trimmed for.
 	docsLen int
 }
@@ -92,7 +108,12 @@ func (t *Threads) touch(index int) {
 	now := time.Now().UnixMilli()
 	start := false
 	t.live.Update(func(s *liveState) {
-		s.Times[index] = now
+		next := make(map[int]int64, len(s.Times)+1)
+		for index, at := range s.Times {
+			next[index] = at
+		}
+		next[index] = now
+		s.Times = next
 		if !s.Ticking {
 			s.Ticking = true
 			start = true
@@ -112,13 +133,14 @@ func (t *Threads) tick() {
 		now := time.Now().UnixMilli()
 		active := false
 		t.live.Update(func(s *liveState) {
+			next := make(map[int]int64, len(s.Times))
 			for index, at := range s.Times {
 				if now-at < settle {
 					active = true
-					continue
+					next[index] = at
 				}
-				delete(s.Times, index)
 			}
+			s.Times = next
 			if !active {
 				s.Ticking = false
 			}
@@ -130,16 +152,15 @@ func (t *Threads) tick() {
 	}
 }
 
+// liveTimes returns the published map. Times is only replaced, never mutated,
+// so a snapshot taken here stays safe to read while the tick worker publishes
+// the next one.
 func (t *Threads) liveTimes() map[int]int64 {
 	s := t.live.Get()
 	if len(s.Times) == 0 {
 		return nil
 	}
-	times := make(map[int]int64, len(s.Times))
-	for index, at := range s.Times {
-		times[index] = at
-	}
-	return times
+	return s.Times
 }
 
 func (t *Threads) resetLive() {
@@ -157,6 +178,7 @@ func (t *Threads) SetViewport(rows int) {
 // SetItems replaces the transcript rows.
 func (t *Threads) SetItems(items []Item) {
 	t.resetLive()
+	t.reasoningStart.Store(0)
 	t.store.Update(func(s *state) { s.Items = append([]Item(nil), items...) })
 }
 
@@ -172,6 +194,7 @@ func (t *Threads) AppendText(delta string) {
 	if delta == "" {
 		return
 	}
+	t.FinishReasoning()
 	touched := -1
 	t.store.Update(func(s *state) {
 		items := cloneItems(s.Items)
@@ -194,6 +217,7 @@ func (t *Threads) AppendReasoning(delta string) {
 		return
 	}
 	touched := -1
+	started := false
 	t.store.Update(func(s *state) {
 		items := cloneItems(s.Items)
 		if n := len(items); n > 0 && items[n-1].Kind == KindReasoning {
@@ -203,15 +227,40 @@ func (t *Threads) AppendReasoning(delta string) {
 			return
 		}
 		touched = len(items)
+		started = true
 		s.Items = append(items, Item{Kind: KindReasoning, Text: delta})
 	})
+	if started {
+		t.reasoningStart.Store(time.Now().UnixMilli())
+	}
 	t.touch(touched)
+}
+
+// FinishReasoning stamps the elapsed streaming time on the trailing reasoning
+// row and closes the reasoning clock, so a settled row can show its summary.
+func (t *Threads) FinishReasoning() {
+	start := t.reasoningStart.Swap(0)
+	if start == 0 {
+		return
+	}
+	elapsed := max(time.Now().UnixMilli()-start, 0)
+	t.store.Update(func(s *state) {
+		items := cloneItems(s.Items)
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Kind == KindReasoning {
+				items[i].DurationMs = elapsed
+				s.Items = items
+				return
+			}
+		}
+	})
 }
 
 // StartTool appends a tool row for a call that just started.
 func (t *Threads) StartTool(name, args string) {
+	t.FinishReasoning()
 	t.store.Update(func(s *state) {
-		s.Items = append(s.Items, Item{Kind: KindTool, Name: name, Text: args})
+		s.Items = append(s.Items, Item{Kind: KindTool, Name: name, Args: args, Running: true})
 	})
 }
 
@@ -226,11 +275,13 @@ func (t *Threads) FinishTool(name, result, errText string) {
 		for i := len(items) - 1; i >= 0; i-- {
 			if items[i].Kind == KindTool && items[i].Name == name {
 				items[i].Text = text
+				items[i].Running = false
+				items[i].Failed = errText != ""
 				s.Items = items
 				return
 			}
 		}
-		s.Items = append(items, Item{Kind: KindTool, Name: name, Text: text})
+		s.Items = append(items, Item{Kind: KindTool, Name: name, Text: text, Failed: errText != ""})
 	})
 }
 
@@ -262,6 +313,8 @@ func (t *Threads) Render() ranch.Element {
 	}, func(a, b []Item) bool {
 		return slices.Equal(a, b)
 	})
+	expanded := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ToolsExpanded })
+	showReasoning := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ShowReasoning })
 	colors := uikit.UseColors()
 	width := max(ranch.TerminalSize().Width, 1)
 	// The clock tick keeps the opacity fade redrawing while a row settles.
@@ -288,7 +341,7 @@ func (t *Threads) Render() ranch.Element {
 			if i < 0 || i >= len(items) {
 				return nil
 			}
-			row := t.row(i, items[i], colors, width, now, live)
+			row := t.row(i, items[i], colors, width, now, live, expanded, showReasoning)
 			if row == nil {
 				return nil
 			}
@@ -315,7 +368,7 @@ func (t *Threads) Render() ranch.Element {
 	}
 }
 
-func (t *Threads) row(i int, item Item, colors uikit.Colors, width int, now int64, live map[int]int64) ranch.Element {
+func (t *Threads) row(i int, item Item, colors uikit.Colors, width int, now int64, live map[int]int64, expanded, showReasoning bool) ranch.Element {
 	sinceMs, streaming := int64(0), false
 	if at, ok := live[i]; ok {
 		sinceMs, streaming = now-at, true
@@ -324,9 +377,9 @@ func (t *Threads) row(i int, item Item, colors uikit.Colors, width int, now int6
 	case KindAssistant:
 		return t.renderAssistant(i, item, colors, width, sinceMs, streaming)
 	case KindReasoning:
-		return t.renderReasoning(i, item, colors, width, sinceMs, streaming)
+		return t.renderReasoning(i, item, colors, width, sinceMs, streaming, showReasoning)
 	case KindTool:
-		return renderTool(item, colors)
+		return renderTool(item, colors, expanded)
 	case KindUser:
 		return t.renderUser(i, item, colors, width)
 	default:

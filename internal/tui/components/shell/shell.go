@@ -74,7 +74,7 @@ func (s *Shell) Render() ranch.Element {
 		children = append(children, statusEl)
 	}
 	return ranch.Box{
-		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Gap: 1},
 		Children: children,
 	}
 }

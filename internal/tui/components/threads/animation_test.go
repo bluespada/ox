@@ -5,6 +5,27 @@ import (
 	"time"
 )
 
+func TestShouldReadLiveTimesWhileTextStreams(t *testing.T) {
+	pane := New(Item{Kind: KindAssistant, Text: "hello"})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			pane.AppendText(" more")
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+			for _, at := range pane.liveTimes() {
+				_ = at
+			}
+		}
+	}
+}
+
 func TestShouldTickTheFadeClockOnlyWhileMarkdownSettles(t *testing.T) {
 	pane := New()
 	pane.AppendText("hello")

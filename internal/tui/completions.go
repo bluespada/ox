@@ -8,6 +8,7 @@ import (
 	"github.com/bluespada/ox/internal/tui/commands"
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
+	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 // newCompletionRegistry builds the sigil sources. /command is local, $skill
@@ -73,10 +74,23 @@ func (a *App) closeCompletions() {
 
 // handleCompletionKey consumes the keys that drive an open menu: Up and Down
 // move the selection, Tab completes it into the prompt, Enter runs the selected
-// command, and Esc closes it. Any other key goes to the Input.
+// command, and Esc closes it. Ctrl+O toggles expanded tool rows and Ctrl+T
+// toggles the settled reasoning text. Any other key goes to the Input.
 func (a *App) handleCompletionKey(key ranch.Key) bool {
 	if key.Kind == ranch.KeyRelease {
 		return false
+	}
+	if key.Mods.Contains(ranch.ModCtrl) {
+		switch key.Code {
+		case ranch.KeyO:
+			tuistate.View.Update(func(s *tuistate.ViewState) { s.ToolsExpanded = !s.ToolsExpanded })
+			ranch.Revalidate()
+			return true
+		case ranch.KeyT:
+			tuistate.View.Update(func(s *tuistate.ViewState) { s.ShowReasoning = !s.ShowReasoning })
+			ranch.Revalidate()
+			return true
+		}
 	}
 	if _, ok := a.shell.Completions.Selected(); !ok {
 		return false
