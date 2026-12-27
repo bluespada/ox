@@ -153,7 +153,8 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			printed = true
 		case protocol.EventUsage:
 			if ev.Usage != nil && hasUsage(ev.Usage) {
-				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: ev.Usage})
+				total := protocol.AddUsage(turnUsage, *ev.Usage)
+				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: ev.Usage, TurnUsage: &total})
 			}
 		case protocol.EventDone, protocol.EventError:
 			done := protocol.TurnEvent{Topic: protocol.Topic(ev.Type), Error: ev.Error}
@@ -206,7 +207,8 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 			}
 			if hasUsage(step.Usage) {
 				turnUsage = protocol.AddUsage(turnUsage, *step.Usage)
-				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: step.Usage, TurnUsage: &turnUsage})
+				total := turnUsage
+				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: step.Usage, TurnUsage: &total})
 			}
 			if t.Hooks.OnUsage != nil {
 				t.Hooks.OnUsage(step.Usage, t.ContextWindow)

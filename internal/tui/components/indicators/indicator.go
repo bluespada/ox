@@ -40,8 +40,8 @@ func SetStatus(status string) {
 	})
 }
 
-// SetUsage records the latest provider response's input and output tokens
-// while a turn is active.
+// SetUsage records the turn's running input and output token totals while a
+// turn is active, so the counter accumulates across every step of the turn.
 func SetUsage(input, output int) {
 	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) {
 		if s.Active {

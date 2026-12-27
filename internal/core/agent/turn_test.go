@@ -426,6 +426,55 @@ func (r *recordingTerm) WriteLine(text string) error {
 
 func (r *recordingTerm) String() string { return strings.Join(r.parts, "|") + "|" }
 
+func TestShouldAccumulateLiveUsageIntoTheTurnTotal(t *testing.T) {
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage("{}")}
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	script := &streamScript{events: [][]protocol.Event{
+		{
+			{Type: protocol.EventUsage, Usage: &protocol.Usage{Input: 10, Output: 2}},
+			doneMessage(&protocol.AssistantMessage{
+				StopReason: protocol.StopReasonToolUse,
+				ToolCalls:  []protocol.ToolCall{call},
+				Usage:      protocol.Usage{Input: 10, Output: 5},
+			}),
+		},
+		{
+			{Type: protocol.EventUsage, Usage: &protocol.Usage{Input: 12, Output: 1}},
+			doneMessage(&protocol.AssistantMessage{
+				Text:       "done",
+				StopReason: protocol.StopReasonStop,
+				Usage:      protocol.Usage{Input: 12, Output: 3},
+			}),
+		},
+	}}
+	var got []protocol.TurnEvent
+	turn := Turn{
+		Request: turnRequest(),
+		Stream:  script.stream,
+		Borrow:  func(context.Context, io.Writer) (ModelTool, func(), error) { return tool, func() {}, nil },
+		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
+	}
+
+	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	var totals [][2]int
+	for _, ev := range got {
+		if ev.Topic == protocol.TopicUsage && ev.TurnUsage != nil {
+			totals = append(totals, [2]int{ev.TurnUsage.Input, ev.TurnUsage.Output})
+		}
+	}
+	want := [][2]int{{10, 2}, {10, 5}, {22, 6}, {22, 8}}
+	if len(totals) != len(want) {
+		t.Fatalf("turn usage totals = %v, want %v", totals, want)
+	}
+	for i := range want {
+		if totals[i] != want[i] {
+			t.Fatalf("turn usage totals = %v, want %v", totals, want)
+		}
+	}
+}
+
 func TestShouldPublishStepAndTurnUsageWithDuration(t *testing.T) {
 	script := &streamScript{events: [][]protocol.Event{{
 		doneMessage(&protocol.AssistantMessage{

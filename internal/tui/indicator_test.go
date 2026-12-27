@@ -97,4 +97,13 @@ func TestShouldUpdateIndicatorUsageFromTheHub(t *testing.T) {
 		state := tuistate.Indicator.Get()
 		return state.Input == 1200 && state.Output == 340
 	})
+	hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicUsage}.Marshal(protocol.TurnEvent{
+		Topic:     protocol.TopicUsage,
+		Usage:     &protocol.Usage{Input: 1200, Output: 340},
+		TurnUsage: &protocol.Usage{Input: 5000, Output: 900},
+	}))
+	waitFor(t, "turn usage total", func() bool {
+		state := tuistate.Indicator.Get()
+		return state.Input == 5000 && state.Output == 900
+	})
 }
