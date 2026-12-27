@@ -41,7 +41,16 @@ func (a *App) Run() error {
 		return err
 	}
 	daemon := a.opts.DaemonEnabled(snapshot.Settings)
-	tuistate.UI.Set(tuistate.UIState{CWD: cwd, Model: a.opts.Model, Effort: a.opts.Effort})
+	model, effort := a.opts.Model, a.opts.Effort
+	if snapshot != nil && snapshot.Settings != nil {
+		if model == "" {
+			model = snapshot.Settings.DefaultModel
+		}
+		if effort == "" {
+			effort = snapshot.Settings.DefaultEffort
+		}
+	}
+	tuistate.UI.Set(tuistate.UIState{CWD: cwd, Model: model, Effort: effort})
 	conn, err := a.wire(ctx, cwd, daemon, snapshot)
 	if err != nil {
 		return err
