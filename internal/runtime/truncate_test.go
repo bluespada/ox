@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -112,5 +114,71 @@ func TestShouldReturnFullToolOutputsWhenCodemodeCallExceedsOutputLimit(t *testin
 	}
 	if strings.Count(got, "x") != 300 || strings.Contains(got, "Output truncated") {
 		t.Fatalf("Call() = %q, want full 300 x chars untruncated", got)
+	}
+}
+
+func TestShouldSpillTruncatedToolOutputToTheCallLog(t *testing.T) {
+	runtimeDir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	full := strings.Repeat("y", 40)
+	messages := []protocol.Message{
+		{Role: protocol.RoleUser, Text: "hi"},
+		{Role: protocol.RoleTool, ToolCallID: "call-7", ToolName: "grep", Text: full},
+	}
+
+	out := LimitToolMessages(messages, 10)
+	got := out[1].Text
+	spill := filepath.Join(runtimeDir, "ox", "tools-call-id", "call-7", "grep.log")
+	if !strings.HasPrefix(got, strings.Repeat("y", 10)) || !strings.Contains(got, "read "+spill+" for the full output") {
+		t.Fatalf("limited text = %q, want 10 y chars and the spill path %s", got, spill)
+	}
+	data, err := os.ReadFile(spill)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) error = %v", spill, err)
+	}
+	if string(data) != full {
+		t.Fatalf("spill content = %q, want the full result", data)
+	}
+	if messages[1].Text != full {
+		t.Fatalf("input message text = %q, want it untouched", messages[1].Text)
+	}
+}
+
+func TestShouldKeepFunctionsOfOneCallInSeparateLogFiles(t *testing.T) {
+	runtimeDir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	messages := []protocol.Message{
+		{Role: protocol.RoleTool, ToolCallID: "call-9", ToolName: "grep", Text: strings.Repeat("a", 30)},
+		{Role: protocol.RoleTool, ToolCallID: "call-9", ToolName: "find", Text: strings.Repeat("b", 30)},
+	}
+
+	LimitToolMessages(messages, 10)
+	for name, want := range map[string]string{"grep.log": strings.Repeat("a", 30), "find.log": strings.Repeat("b", 30)} {
+		path := filepath.Join(runtimeDir, "ox", "tools-call-id", "call-9", name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("ReadFile(%s) error = %v", path, err)
+		}
+		if string(data) != want {
+			t.Fatalf("%s content = %q, want %q", name, data, want)
+		}
+	}
+}
+
+func TestShouldNotSpillToolOutputWhenItFits(t *testing.T) {
+	runtimeDir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	messages := []protocol.Message{{Role: protocol.RoleTool, ToolCallID: "call-1", ToolName: "read", Text: "short"}}
+
+	out := LimitToolMessages(messages, 10)
+	if out[0].Text != "short" {
+		t.Fatalf("limited text = %q, want short", out[0].Text)
+	}
+	entries, err := os.ReadDir(filepath.Join(runtimeDir, "ox"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("ReadDir error = %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("runtime dir entries = %v, want no spill for a fitting output", entries)
 	}
 }

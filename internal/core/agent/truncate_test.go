@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +13,8 @@ import (
 )
 
 func TestShouldTruncateToolMessageWhenSendingToProvider(t *testing.T) {
+	runtimeDir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	long := strings.Repeat("x", 100)
 	call := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
 	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}, results: []string{long}}
@@ -32,11 +36,22 @@ func TestShouldTruncateToolMessageWhenSendingToProvider(t *testing.T) {
 	if sent.Role != protocol.RoleTool {
 		t.Fatalf("sent message role = %q, want tool", sent.Role)
 	}
-	if strings.Count(sent.Text, "x") != 10 || !strings.Contains(sent.Text, "Output truncated") {
+	if !strings.HasPrefix(sent.Text, strings.Repeat("x", 10)) || !strings.Contains(sent.Text, "Output truncated") {
 		t.Fatalf("sent tool text = %q, want 10 x chars and notice", sent.Text)
 	}
 	if steps[1].Message.Text != long {
 		t.Fatalf("step text = %q, want full result", steps[1].Message.Text)
+	}
+	spill := filepath.Join(runtimeDir, "ox", "tools-call-id", "c1", "codemode.log")
+	if !strings.Contains(sent.Text, spill) {
+		t.Fatalf("sent tool text = %q, want the spill path %s", sent.Text, spill)
+	}
+	data, err := os.ReadFile(spill)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) error = %v", spill, err)
+	}
+	if string(data) != long {
+		t.Fatalf("spill content = %q, want the full result", data)
 	}
 	if base.Messages[0].Text != "hi" || len(base.Messages) != 1 {
 		t.Errorf("base request mutated: %#v", base.Messages)
@@ -44,6 +59,7 @@ func TestShouldTruncateToolMessageWhenSendingToProvider(t *testing.T) {
 }
 
 func TestShouldKeepTranscriptFullWhenToolResultTruncated(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	long := strings.Repeat("x", 100)
 	call := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
 	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}, results: []string{long}}
@@ -64,6 +80,7 @@ func TestShouldKeepTranscriptFullWhenToolResultTruncated(t *testing.T) {
 }
 
 func TestShouldTruncateEveryToolMessageWhenSendingToProvider(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	long := strings.Repeat("x", 100)
 	first := protocol.ToolCall{ID: "c1", Name: "codemode", Arguments: json.RawMessage(`{"code":"1","status":"s"}`)}
 	second := protocol.ToolCall{ID: "c2", Name: "codemode", Arguments: json.RawMessage(`{"code":"2","status":"s"}`)}
@@ -82,7 +99,7 @@ func TestShouldTruncateEveryToolMessageWhenSendingToProvider(t *testing.T) {
 		if msg.Role != protocol.RoleTool {
 			continue
 		}
-		if strings.Count(msg.Text, "x") != 10 {
+		if !strings.HasPrefix(msg.Text, strings.Repeat("x", 10)) {
 			t.Fatalf("message %d = %q, want 10 x chars", i, msg.Text)
 		}
 	}

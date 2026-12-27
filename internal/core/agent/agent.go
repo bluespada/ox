@@ -134,7 +134,7 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *protocol.Reque
 		if len(pending) > 0 {
 			messages = append(messages, pending...)
 		}
-		request.Messages = limitToolMessages(messages, a.maxOutputChars)
+		request.Messages = runtime.LimitToolMessages(messages, a.maxOutputChars)
 		response, err := complete(turnCtx, stream, &request, onEvent)
 		if err != nil {
 			if ctx.Err() != nil {

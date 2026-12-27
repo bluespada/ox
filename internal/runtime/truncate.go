@@ -2,8 +2,12 @@ package runtime
 
 import (
 	"fmt"
+	"os"
 	"reflect"
 	"unicode/utf8"
+
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/util/resolve"
 )
 
 // DefaultMaxOutputChars bounds the text of one tool result sent to the
@@ -28,22 +32,24 @@ type Truncation struct {
 // TruncateHead keeps the first maxChars characters of text. It suits outputs
 // where the beginning matters, such as file reads.
 func TruncateHead(text string, maxChars int) Truncation {
-	return truncateText(text, maxChars, true)
+	return truncateText(text, maxChars, true, "")
 }
 
 // TruncateTail keeps the last maxChars characters of text. It suits command
 // output where the final errors and results matter.
 func TruncateTail(text string, maxChars int) Truncation {
-	return truncateText(text, maxChars, false)
+	return truncateText(text, maxChars, false, "")
 }
 
-func truncateText(text string, maxChars int, head bool) Truncation {
+// truncateText cuts text to maxChars runes and appends a notice. When more is
+// non-empty the notice points at that path for the full text.
+func truncateText(text string, maxChars int, head bool, more string) Truncation {
 	total := utf8.RuneCountInString(text)
 	if maxChars <= 0 || total <= maxChars {
 		return Truncation{Content: text, TotalChars: total, OutputChars: total, MaxChars: maxChars}
 	}
 	runes := []rune(text)
-	notice := truncationNotice(maxChars, total, head)
+	notice := truncationNotice(maxChars, total, head, more)
 	var content string
 	if head {
 		content = string(runes[:maxChars]) + notice
@@ -59,12 +65,110 @@ func truncateText(text string, maxChars int, head bool) Truncation {
 	}
 }
 
-func truncationNotice(kept, total int, head bool) string {
-	omitted := total - kept
-	if head {
-		return fmt.Sprintf("\n\n[Output truncated: showing first %d of %d chars, %d omitted]", kept, total, omitted)
+// OutputBudget bounds the total characters returned by tool calls during one
+// codemode invocation. The threshold is split evenly across the estimated
+// number of tool calls using floor division (maxChars / calls), and every call
+// is clamped to what remains, so the retained total never exceeds the limit
+// and the same script always gets the same split.
+type OutputBudget struct {
+	remaining int
+	quota     int
+}
+
+// NewOutputBudget returns a budget for one codemode call split across calls
+// tool calls with floor division. A non-positive maxChars disables the limit.
+func NewOutputBudget(maxChars, calls int) *OutputBudget {
+	if maxChars <= 0 {
+		return &OutputBudget{remaining: -1}
 	}
-	return fmt.Sprintf("[Output truncated: showing last %d of %d chars, %d omitted]\n\n", kept, total, omitted)
+	if calls < 1 {
+		calls = 1
+	}
+	quota := maxChars / calls
+	if quota < 1 {
+		quota = 1
+	}
+	return &OutputBudget{remaining: maxChars, quota: quota}
+}
+
+// Limit limits one tool result against the per-call share and charges the
+// characters kept. Calls made after the budget is spent receive empty strings.
+func (b *OutputBudget) Limit(result any) any {
+	if b == nil || b.remaining < 0 {
+		return result
+	}
+	if b.remaining == 0 {
+		return emptyToolOutput(result)
+	}
+	quota := b.quota
+	if quota > b.remaining {
+		quota = b.remaining
+	}
+	limited, kept := limitToolOutput(result, quota)
+	b.remaining -= kept
+	return limited
+}
+
+func emptyToolOutput(result any) any {
+	if result == nil {
+		return nil
+	}
+	if _, ok := result.(string); ok {
+		return ""
+	}
+	value, changed, _ := limitValue(reflect.ValueOf(result), 0)
+	if !changed {
+		return result
+	}
+	return value.Interface()
+}
+
+func truncationNotice(kept, total int, head bool, more string) string {
+	omitted := total - kept
+	read := ""
+	if more != "" {
+		read = fmt.Sprintf(", read %s for the full output", more)
+	}
+	if head {
+		return fmt.Sprintf("\n\n[Output truncated: showing first %d of %d chars, %d omitted%s]", kept, total, omitted, read)
+	}
+	return fmt.Sprintf("[Output truncated: showing last %d of %d chars, %d omitted%s]\n\n", kept, total, omitted, read)
+}
+
+// LimitToolMessages copies messages with each tool result text capped at
+// maxChars. When a result is cut, the full text is written under the runtime
+// dir at tools-call-id/<call id>/<tool name>.log and the truncation notice
+// points there so the agent can read more. The input slice and its messages
+// are never modified, so the transcript keeps the full result for the next
+// turn.
+func LimitToolMessages(messages []protocol.Message, maxChars int) []protocol.Message {
+	out := make([]protocol.Message, len(messages))
+	copy(out, messages)
+	for i := range out {
+		if out[i].Role != protocol.RoleTool || out[i].Text == "" {
+			continue
+		}
+		if maxChars <= 0 || utf8.RuneCountInString(out[i].Text) <= maxChars {
+			continue
+		}
+		more := spillToolOutput(out[i].ToolCallID, out[i].ToolName, out[i].Text)
+		out[i].Text = truncateText(out[i].Text, maxChars, true, more).Content
+	}
+	return out
+}
+
+// spillToolOutput writes the full tool result to the runtime tool log and
+// returns its path, or "" when the log cannot be written so the truncation
+// notice stays pathless instead of failing the turn.
+func spillToolOutput(callID, toolName, text string) string {
+	path, err := resolve.ToolLogFile(callID, toolName)
+	if err != nil {
+		return ""
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		return ""
+	}
+	return path
 }
 
 // LimitToolOutput limits every string in a tool result to maxChars characters.
