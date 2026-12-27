@@ -6,8 +6,9 @@ import (
 )
 
 // Transcript returns the active session's stored turns as replay rows for a
-// client attaching to the agent. Only committed entries are read, so a turn
-// still in progress stays out of the replay.
+// client attaching to the agent. Committed entries come first, followed by the
+// staged messages of a turn still in progress, so a resume during a tool call
+// replays the rows buffered until CommitTurn.
 func (s *Service) Transcript() []protocol.TranscriptItem {
 	if s.opts.Sessions == nil {
 		return nil
@@ -16,7 +17,7 @@ func (s *Service) Transcript() []protocol.TranscriptItem {
 	if store == nil {
 		return nil
 	}
-	return transcriptRows(store.Entries())
+	return transcriptRows(store.LiveEntries())
 }
 
 // transcriptRows projects stored entries into render rows: user prompts,

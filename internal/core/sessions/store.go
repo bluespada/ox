@@ -88,6 +88,7 @@ type Store struct {
 
 	conversationID ConversationID
 	pending        []pendingMessage
+	pendingMu      spinLock
 }
 
 type pendingMessage struct {
@@ -166,6 +167,7 @@ func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 		lock.release()
 		return nil, err
 	}
+	storeLog.Infof("create session=%s cwd=%s", id, absCWD)
 	return store, nil
 }
 
@@ -212,6 +214,7 @@ func CreateMemoryStore(cwd string, opts StoreOptions) (*Store, error) {
 		_ = store.session.Close(context.Background())
 		return nil, err
 	}
+	storeLog.Infof("create memory session=%s cwd=%s", id, absCWD)
 	return store, nil
 }
 
@@ -276,6 +279,7 @@ func OpenStore(root, sessionID string, opts StoreOptions) (*Store, error) {
 		return nil, newError(msgIDMismatch, ErrCorrupt, meta["id"], sessionID)
 	}
 	store.applyMeta(meta)
+	storeLog.Infof("open session=%s cwd=%s read_only=%t", store.id, store.cwd, opts.ReadOnly)
 	return store, nil
 }
 
@@ -402,6 +406,7 @@ func (s *Store) Close() error {
 		s.lock.release()
 		s.lock = nil
 	}
+	storeLog.Infof("close session=%s err=%v", s.id, err)
 	return err
 }
 
@@ -458,7 +463,10 @@ func (s *Store) StageMessage(message *protocol.Message, meta MessageMeta) (Entry
 	if err := validateTransportMessage(normalized); err != nil {
 		return Entry{}, err
 	}
+	s.pendingMu.Lock()
 	s.pending = append(s.pending, pendingMessage{message: *normalized, meta: meta})
+	s.pendingMu.Unlock()
+	storeLog.Debugf("stage session=%s role=%s", s.id, normalized.Role)
 	copied := cloneMessages([]protocol.Message{*normalized})[0]
 	return Entry{
 		Type:       KindMessage,
@@ -472,9 +480,12 @@ func (s *Store) StageMessage(message *protocol.Message, meta MessageMeta) (Entry
 
 // CommitTurn commits every staged message as one atomic batch.
 func (s *Store) CommitTurn() error {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
 	if len(s.pending) == 0 {
 		return nil
 	}
+	storeLog.Infof("commit turn session=%s messages=%d", s.id, len(s.pending))
 	pending := append([]pendingMessage(nil), s.pending...)
 	if err := s.session.Commit(context.Background(), func(tx *Tx) error {
 		for i := range pending {
@@ -492,16 +503,43 @@ func (s *Store) CommitTurn() error {
 		}
 		return nil
 	}); err != nil {
+		storeLog.Errorf("commit turn session=%s failed: %v", s.id, err)
 		return err
 	}
 	s.pending = nil
+	storeLog.Debugf("commit turn session=%s done", s.id)
 	return nil
 }
 
 // DiscardTurn drops staged messages, restoring the pre-turn state.
 func (s *Store) DiscardTurn() error {
+	s.pendingMu.Lock()
+	dropped := len(s.pending)
 	s.pending = nil
+	s.pendingMu.Unlock()
+	storeLog.Infof("discard turn session=%s messages=%d", s.id, dropped)
 	return nil
+}
+
+// LiveEntries returns the committed entries followed by the staged messages of
+// the turn in progress. A client attaching mid-turn can replay rows that are
+// buffered until CommitTurn without persisting them early.
+func (s *Store) LiveEntries() []Entry {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	entries := s.Entries()
+	for _, pending := range s.pending {
+		copied := cloneMessages([]protocol.Message{pending.message})[0]
+		entries = append(entries, Entry{
+			Type:       KindMessage,
+			Message:    &copied,
+			Model:      pending.meta.Model,
+			StopReason: pending.meta.StopReason,
+			Error:      pending.meta.Error,
+			Usage:      cloneUsagePointer(pending.meta.Usage),
+		})
+	}
+	return entries
 }
 
 // Entries returns all visible committed entries of the active conversation.
@@ -659,7 +697,10 @@ func (s *Store) updateMetaConversation(tx *Tx, conversationID ConversationID) er
 
 // Fork creates a new session with the visible history up to entryID.
 func (s *Store) Fork(entryID string) (*Store, error) {
-	if len(s.pending) > 0 {
+	s.pendingMu.Lock()
+	active := len(s.pending) > 0
+	s.pendingMu.Unlock()
+	if active {
 		return nil, ErrTurnActive
 	}
 	idValue, err := strconv.ParseUint(entryID, 10, 64)

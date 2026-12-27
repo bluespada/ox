@@ -43,9 +43,18 @@ func TestShouldReplayCommittedTurnsAsTranscriptRows(t *testing.T) {
 	svc := NewService(context.Background(), ServiceOptions{ID: "agent-1", Sessions: manager})
 	defer svc.Close()
 
-	pending := protocol.Message{Role: protocol.RoleUser, Text: "in flight"}
-	if _, err := manager.Active().StageMessage(&pending, sessions.MessageMeta{}); err != nil {
-		t.Fatalf("StageMessage(pending) error = %v", err)
+	pending := []protocol.Message{
+		{Role: protocol.RoleUser, Text: "in flight"},
+		{Role: protocol.RoleAssistant, ToolCalls: []protocol.ToolCall{{
+			ID:        "c2",
+			Name:      "codemode",
+			Arguments: json.RawMessage(`{"code":"1","status":"inspect"}`),
+		}}},
+	}
+	for i := range pending {
+		if _, err := manager.Active().StageMessage(&pending[i], sessions.MessageMeta{}); err != nil {
+			t.Fatalf("StageMessage(pending) error = %v", err)
+		}
 	}
 	got := svc.Transcript()
 	want := []protocol.TranscriptItem{
@@ -53,6 +62,8 @@ func TestShouldReplayCommittedTurnsAsTranscriptRows(t *testing.T) {
 		{Kind: protocol.TranscriptTool, Name: "read", Text: "package a"},
 		{Kind: protocol.TranscriptReasoning, Text: "checking"},
 		{Kind: protocol.TranscriptAssistant, Text: "done"},
+		{Kind: protocol.TranscriptUser, Text: "in flight"},
+		{Kind: protocol.TranscriptTool, Name: "codemode", Text: `{"code":"1","status":"inspect"}`},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Transcript() = %+v, want %+v", got, want)
