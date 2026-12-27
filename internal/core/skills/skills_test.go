@@ -323,6 +323,20 @@ func TestShouldRefreshSkillSearchIndexWhenRegistryLoadReplacesSkill(t *testing.T
 	}
 }
 
+func TestShouldFindSkillByFuzzyQueryWhenBm25Misses(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "teach-me", "---\nname: teach-me\ndescription: explain a concept\n---\n")
+	registry := New()
+	registry.Load(dir)
+
+	for _, query := range []string{"tchm", "concpt"} {
+		got := registry.Search(query, 10)
+		if names := skillNames(got); !equalStrings(names, []string{"teach-me"}) {
+			t.Fatalf("Search(%q) = %#v, want teach-me via fuzzy", query, names)
+		}
+	}
+}
+
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

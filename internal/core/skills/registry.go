@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bluespada/butil"
+
 	"github.com/bluespada/ox/internal/util/bm25"
 )
 
@@ -167,28 +169,58 @@ func (r *Registry) Warm() {
 	}
 }
 
-// Search returns skills matching query ordered by BM25 relevance, capped at
-// limit. The name and description are indexed; an empty query or non-positive
-// limit returns nil.
+// Search returns skills matching query ordered by BM25 relevance, then a butil
+// fuzzy pass over the name and description for free-text and partial queries
+// BM25 misses, capped at limit. An empty query or non-positive limit returns
+// nil.
 func (r *Registry) Search(query string, limit int) []Skill {
-	if r == nil || limit <= 0 || len(r.byName) == 0 {
+	if r == nil || limit <= 0 || len(r.byName) == 0 || query == "" {
 		return nil
 	}
 	if r.index == nil {
 		r.rebuildIndex()
 	}
-	if r.index == nil {
-		return nil
-	}
-	results := r.index.Search(query, limit)
-	if len(results) == 0 {
-		return nil
-	}
-	out := make([]Skill, 0, len(results))
-	for _, result := range results {
-		if skill, ok := r.byName[result.ID]; ok {
-			out = append(out, skill)
+	var out []Skill
+	seen := make(map[string]bool)
+	if r.index != nil {
+		for _, result := range r.index.Search(query, limit) {
+			if skill, ok := r.byName[result.ID]; ok && !seen[skill.Name] {
+				seen[skill.Name] = true
+				out = append(out, skill)
+			}
 		}
+	}
+	if len(out) >= limit {
+		return out
+	}
+	fq, err := butil.CompileFuzzy(query, true)
+	if err != nil {
+		return out
+	}
+	type scored struct {
+		skill Skill
+		score int
+	}
+	var fuzzy []scored
+	for _, skill := range r.List() {
+		if seen[skill.Name] {
+			continue
+		}
+		if score, ok := fq.ScoreMatch([]byte(skill.Name + " " + skill.Description)); ok {
+			fuzzy = append(fuzzy, scored{skill: skill, score: score})
+		}
+	}
+	sort.SliceStable(fuzzy, func(i, j int) bool {
+		if fuzzy[i].score != fuzzy[j].score {
+			return fuzzy[i].score > fuzzy[j].score
+		}
+		return fuzzy[i].skill.Name < fuzzy[j].skill.Name
+	})
+	for _, match := range fuzzy {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, match.skill)
 	}
 	if len(out) == 0 {
 		return nil
