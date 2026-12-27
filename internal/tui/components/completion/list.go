@@ -67,19 +67,21 @@ func (l *List) Render() ranch.Element {
 }
 
 // nameColumn reports the width of the name column so every detail starts on
-// the same cell. The column fits the widest name, clipped to leave room for
-// the marker, the gaps, and the widest detail inside total.
+// the same cell. The column fits the widest name, clipped so a detail still
+// gets half the row; a detail too long for the rest is clipped with an
+// ellipsis by its text style.
 func nameColumn(items []Item, total int) int {
 	names, details := 0, 0
 	for _, item := range items {
 		names = max(names, ranch.StringWidth(item.Value))
 		if item.Detail != "" {
-			details = max(details, ranch.StringWidth(item.Detail)+1)
+			details = max(details, ranch.StringWidth(item.Detail))
 		}
 	}
 	room := max(total-2, 1)
 	if details > 0 {
-		room = max(room-details, 1)
+		detailRoom := min(details+1, max(room/2, 1))
+		room = max(room-detailRoom, 1)
 	}
 	return min(names, room)
 }
@@ -106,7 +108,13 @@ func listRow(item Item, selected bool, colors uikit.Colors, nameWidth int) ranch
 		},
 	}
 	if item.Detail != "" {
-		children = append(children, ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: item.Detail})
+		children = append(children, ranch.Text{
+			Style: ranch.TextStyle{
+				Color: colors.Muted,
+				Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis, MaxLine: 1},
+			},
+			Child: item.Detail,
+		})
 	}
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},

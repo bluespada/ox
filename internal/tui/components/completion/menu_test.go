@@ -165,3 +165,17 @@ func TestShouldWindowMenuAroundTheSelection(t *testing.T) {
 		t.Fatalf("screen = %q, want the selected row visible", h.Text())
 	}
 }
+
+func TestShouldKeepTheNameColumnWhenADetailIsLongerThanTheRow(t *testing.T) {
+	menu := NewMenu(nil)
+	menu.Set([]Item{
+		{Value: "$teach-me", Detail: "explain a concept"},
+		{Value: "$terminal-browser", Detail: strings.Repeat("long description ", 20)},
+	})
+	h := rentest.Render(t, menu, rentest.Size{Width: 60, Height: 6})
+	defer h.Close()
+
+	if !h.WaitText("$teach-me") || !h.WaitText("$terminal-browser") {
+		t.Fatalf("screen = %q, want both skill names intact", h.Text())
+	}
+}
