@@ -8,12 +8,12 @@ import (
 
 // cacheTTL is how long a walked directory tree is reused across queries. The
 // completion sends a query per rest window while typing, so one walk serves a
-// burst and new files appear within a couple of seconds.
+// burst and new entries appear within a couple of seconds.
 const cacheTTL = 2 * time.Second
 
 type treeSnapshot struct {
-	at    time.Time
-	files []string
+	at      time.Time
+	entries []treeEntry
 }
 
 type cachedTree struct {
@@ -22,17 +22,18 @@ type cachedTree struct {
 
 var treeCache sync.Map // map[string]*cachedTree
 
-// cachedFiles returns the walked files of dir, reusing the last walk while it
-// is fresh. The slice is immutable after publishing, so readers share it.
-func cachedFiles(dir string, load func() []string) []string {
+// cachedTreeEntries returns the walked files and folders of dir, reusing the
+// last walk while it is fresh. The slice is immutable after publishing, so
+// readers share it.
+func cachedTreeEntries(dir string, load func() []treeEntry) []treeEntry {
 	entry, _ := treeCache.LoadOrStore(dir, &cachedTree{})
 	tree := entry.(*cachedTree)
 	if snap := tree.snap.Load(); snap != nil && time.Since(snap.at) < cacheTTL {
-		return snap.files
+		return snap.entries
 	}
-	files := load()
-	tree.snap.Store(&treeSnapshot{at: time.Now(), files: files})
-	return files
+	entries := load()
+	tree.snap.Store(&treeSnapshot{at: time.Now(), entries: entries})
+	return entries
 }
 
 // resetTreeCache drops every cached walk; tests call it between trees.

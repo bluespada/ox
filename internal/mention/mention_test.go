@@ -67,9 +67,11 @@ func TestShouldHonorGitignoreAndOtherIgnoreFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
-	got := make([]string, len(files))
-	for i, file := range files {
-		got[i] = file.Path
+	var got []string
+	for _, file := range files {
+		if strings.HasSuffix(file.Path, "/") {
+			got = append(got, file.Path)
+		}
 	}
 	want := []string{"exact/", "src/"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
@@ -91,12 +93,18 @@ func TestShouldListFoldersOnlyUpToThreeLevelsDeep(t *testing.T) {
 		t.Fatalf("Search(../shared/) error = %v", err)
 	}
 	want := []string{"../shared/folder/", "../shared/sub/", "../shared/sub/deep/", "../shared/sub/deep/deeper/"}
-	if len(shared) != len(want) {
-		t.Fatalf("Search(../shared/) = %+v, want the folders %v", shared, want)
+	var gotShared []string
+	for _, f := range shared {
+		if strings.HasSuffix(f.Path, "/") {
+			gotShared = append(gotShared, f.Path)
+		}
+	}
+	if len(gotShared) != len(want) {
+		t.Fatalf("Search(../shared/) folders = %+v, want %v", gotShared, want)
 	}
 	for i := range want {
-		if shared[i].Path != want[i] {
-			t.Fatalf("Search(../shared/) = %+v, want the folders %v", shared, want)
+		if gotShared[i] != want[i] {
+			t.Fatalf("Search(../shared/) folders = %+v, want %v", gotShared, want)
 		}
 	}
 
@@ -104,13 +112,19 @@ func TestShouldListFoldersOnlyUpToThreeLevelsDeep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search(../) error = %v", err)
 	}
-	want = []string{"../shared/", "../shared/folder/", "../shared/sub/", "../shared/sub/deep/", "./", "pkg/"}
-	if len(parent) != len(want) {
-		t.Fatalf("Search(../) = %+v, want the folders %v", parent, want)
+	want = []string{"./", "../shared/", "pkg/", "../shared/folder/", "../shared/sub/", "../shared/sub/deep/"}
+	var gotParent []string
+	for _, f := range parent {
+		if strings.HasSuffix(f.Path, "/") {
+			gotParent = append(gotParent, f.Path)
+		}
+	}
+	if len(gotParent) != len(want) {
+		t.Fatalf("Search(../) folders = %+v, want the folders %v", gotParent, want)
 	}
 	for i := range want {
-		if parent[i].Path != want[i] {
-			t.Fatalf("Search(../) = %+v, want the folders %v", parent, want)
+		if gotParent[i] != want[i] {
+			t.Fatalf("Search(../) folders = %+v, want the folders %v", gotParent, want)
 		}
 	}
 
@@ -118,8 +132,8 @@ func TestShouldListFoldersOnlyUpToThreeLevelsDeep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search(empty) error = %v", err)
 	}
-	if len(own) != 1 || own[0].Path != "pkg/" {
-		t.Fatalf("Search(empty) = %+v, want the folder pkg/", own)
+	if len(own) != 2 || own[0].Path != "pkg/" || own[1].Path != "pkg/app.go" {
+		t.Fatalf("Search(empty) = %+v, want pkg/, pkg/app.go", own)
 	}
 }
 
@@ -173,7 +187,49 @@ func TestShouldListLexicallyFirstFoldersForAnEmptyQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
-	if len(files) != 2 || files[0].Path != "a/" || files[1].Path != "m/" {
-		t.Fatalf("Search(empty) = %+v, want the first two lexical folders", files)
+	var got []string
+	for _, f := range files {
+		if strings.HasSuffix(f.Path, "/") {
+			got = append(got, f.Path)
+		}
+	}
+	if len(got) != 2 || got[0] != "a/" || got[1] != "m/" {
+		t.Fatalf("Search(empty) folders = %+v, want the first two lexical folders", got)
+	}
+}
+func TestShouldListFoldersBeforeFilesForADirectoryQuery(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "alpha", "inner.txt"), "x")
+	writeFile(t, filepath.Join(root, "alpha.txt"), "x")
+	writeFile(t, filepath.Join(root, "beta.txt"), "x")
+
+	got, err := Search(root, "", 10)
+	if err != nil {
+		t.Fatalf("Search(empty) error = %v", err)
+	}
+	want := []string{"alpha/", "alpha.txt", "beta.txt", "alpha/inner.txt"}
+	if len(got) != len(want) {
+		t.Fatalf("Search(empty) = %+v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i].Path != want[i] {
+			t.Fatalf("Search(empty) = %+v, want %v", got, want)
+		}
+	}
+}
+
+func TestShouldFuzzyMatchFoldersAheadOfFiles(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "src", "main.go"), "x")
+	writeFile(t, filepath.Join(root, "src.go"), "x")
+	writeFile(t, filepath.Join(root, "other.txt"), "x")
+	resetTreeCache()
+
+	got, err := Search(root, "src", 10)
+	if err != nil {
+		t.Fatalf("Search(src) error = %v", err)
+	}
+	if len(got) != 3 || got[0].Path != "src/" || got[1].Path != "src.go" || got[2].Path != "src/main.go" {
+		t.Fatalf("Search(src) = %+v, want src/, src.go, src/main.go", got)
 	}
 }

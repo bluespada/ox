@@ -36,15 +36,19 @@ type File struct {
 	Score int
 }
 
-// Search returns regular files under root whose displayed path fuzzy-matches
-// query, best score first, capped at limit. Path prefixes in query let the
-// walk leave root: "../shared/file" resolves a sibling directory relative to
-// root and "/abs/file" walks an absolute directory, both returned in the form
-// the user typed. Ignore files are honored and hidden entries are skipped. A
-// query that ends in a path separator ("", "src/", "../") has no fuzzy term:
-// it lists folders only, up to dirListDepth levels below the resolved
-// directory, so browsing a path never walks its files. A query with a term
-// fuzzy-matches files under the resolved directory.
+// Search returns regular files and folders under root whose displayed path
+// fuzzy-matches query, folders ahead of files at equal score, capped at limit.
+// Path prefixes in query let the walk leave root: "../shared/file" resolves a
+// sibling directory relative to root and "/abs/file" walks an absolute
+// directory, both returned in the form the user typed. Ignore files are
+// honored and hidden entries are skipped. A query that ends in a path
+// separator ("", "src/", "../") has no fuzzy term: it lists folders first,
+// then files at each level up to dirListDepth levels below the resolved
+// directory, so browsing a path never walks the whole tree. A query with a
+// term fuzzy-matches files and folders under the resolved directory.
+
+// folderBonus ranks a folder ahead of a file with the same fuzzy score.
+const folderBonus = 8
 func Search(root, query string, limit int) ([]File, error) {
 	if root == "" {
 		return nil, nil
@@ -66,7 +70,7 @@ func Search(root, query string, limit int) ([]File, error) {
 		return listDirs(root, searchDir, absolute, limit), nil
 	}
 
-	files := cachedFiles(searchDir, func() []string {
+	entries := cachedTreeEntries(searchDir, func() []treeEntry {
 		return collect(searchDir, inheritedIgnoreRules(searchDir))
 	})
 	q, err := butil.CompileFuzzy(term, true)
@@ -74,17 +78,26 @@ func Search(root, query string, limit int) ([]File, error) {
 		return nil, err
 	}
 	var matches []File
-	for _, full := range files {
-		p := displayPath(root, full, absolute)
+	for _, entry := range entries {
+		p := displayPath(root, entry.path, absolute)
 		score, ok := q.ScoreMatch([]byte(p))
 		if !ok {
 			continue
+		}
+		if entry.dir {
+			p += "/"
+			score += folderBonus
 		}
 		matches = append(matches, File{Path: p, Score: score})
 	}
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].Score != matches[j].Score {
 			return matches[i].Score > matches[j].Score
+		}
+		di := strings.HasSuffix(matches[i].Path, "/")
+		dj := strings.HasSuffix(matches[j].Path, "/")
+		if di != dj {
+			return di
 		}
 		return matches[i].Path < matches[j].Path
 	})
@@ -112,9 +125,10 @@ func displayPath(root, full string, absolute bool) string {
 // to pick without walking the files of the tree.
 const dirListDepth = 3
 
-// listDirs returns the folders under dir for a query without a fuzzy term, up
-// to dirListDepth levels deep. Each path ends in "/" so accepting one opens
-// that folder next. Hidden folders and ignored subtrees are pruned.
+// listDirs returns folders and files under dir for a query without a fuzzy
+// term, up to dirListDepth levels deep. Folders come first at each level and
+// end in "/" so accepting one opens that folder next. Hidden entries and
+// ignored subtrees are pruned.
 func listDirs(root, dir string, absolute bool, limit int) []File {
 	base := inheritedIgnoreRules(dir)
 	var out []File
@@ -128,6 +142,26 @@ func listDirs(root, dir string, absolute bool, limit int) []File {
 			return
 		}
 		rules := append(append([]ignoreRule(nil), inherited...), ignoreRulesIn(current)...)
+		for _, pass := range []bool{true, false} {
+			for _, entry := range entries {
+				if len(out) >= limit {
+					return
+				}
+				name := entry.Name()
+				if strings.HasPrefix(name, ".") || entry.IsDir() != pass {
+					continue
+				}
+				full := filepath.Join(current, name)
+				if ignored(full, pass, rules) {
+					continue
+				}
+				p := displayPath(root, full, absolute)
+				if pass {
+					p += "/"
+				}
+				out = append(out, File{Path: p})
+			}
+		}
 		for _, entry := range entries {
 			if len(out) >= limit {
 				return
@@ -140,12 +174,10 @@ func listDirs(root, dir string, absolute bool, limit int) []File {
 			if ignored(full, true, rules) {
 				continue
 			}
-			out = append(out, File{Path: displayPath(root, full, absolute) + "/"})
 			walk(full, remaining-1, rules)
 		}
 	}
 	walk(dir, dirListDepth, base)
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
 }
 
@@ -210,11 +242,20 @@ func inheritedIgnoreRules(searchDir string) []ignoreRule {
 	return rules
 }
 
-// collect walks searchDir with butil's parallel walker and returns full paths
-// of regular files that pass the ignore rules, capped at MaxFiles. butil calls
-// the callback from several workers, so one collector goroutine owns the
-// result slice and ignore-file reads are cached in a sync.Map.
-func collect(searchDir string, inherited []ignoreRule) []string {
+// treeEntry is one regular file or folder in a cached walk. Folder paths end
+// in a separator.
+type treeEntry struct {
+	path string
+	dir  bool
+}
+
+// collect walks searchDir with butil's parallel walker and returns regular
+// files plus their parent folders, capped at MaxFiles. butil reports files only
+// and calls the callback from several workers, so one collector goroutine owns
+// the result slice, derives folder entries from the reported paths, and caches
+// ignore-file reads in a sync.Map. Empty folders appear in directory listings
+// but not in fuzzy results.
+func collect(searchDir string, inherited []ignoreRule) []treeEntry {
 	var ruleCache sync.Map
 	loadRules := func(dir string) []ignoreRule {
 		if cached, ok := ruleCache.Load(dir); ok {
@@ -226,12 +267,20 @@ func collect(searchDir string, inherited []ignoreRule) []string {
 	}
 	base := append(append([]ignoreRule(nil), inherited...), loadRules(searchDir)...)
 	excludes := staticExcludes(base)
-	files := make(chan string)
-	var out []string
+	entries := make(chan treeEntry)
+	var out []treeEntry
 	done := make(chan struct{})
+	seenDirs := make(map[string]bool)
 	go func() {
-		for file := range files {
-			out = append(out, file)
+		for entry := range entries {
+			out = append(out, entry)
+			for dir := filepath.Dir(entry.path); dir != searchDir && dir != "." && dir != string(filepath.Separator); dir = filepath.Dir(dir) {
+				if seenDirs[dir] {
+					continue
+				}
+				seenDirs[dir] = true
+				out = append(out, treeEntry{path: dir + string(filepath.Separator), dir: true})
+			}
 		}
 		close(done)
 	}()
@@ -240,15 +289,15 @@ func collect(searchDir string, inherited []ignoreRule) []string {
 		if count.Load() >= MaxFiles {
 			return
 		}
-		if ignoredPath(searchDir, entry.Path, base, loadRules) {
+		if ignoredPath(searchDir, entry.Path, entry.IsDir, base, loadRules) {
 			return
 		}
 		if count.Add(1) > MaxFiles {
 			return
 		}
-		files <- entry.Path
+		entries <- treeEntry{path: entry.Path}
 	})
-	close(files)
+	close(entries)
 	<-done
 	return out
 }
@@ -256,7 +305,7 @@ func collect(searchDir string, inherited []ignoreRule) []string {
 // ignoredPath applies the inherited rules and the ignore files found in each
 // directory between searchDir and full, in order. It also checks each ancestor
 // directory so a directory-only rule prunes every file under it.
-func ignoredPath(searchDir, full string, base []ignoreRule, rulesFor func(string) []ignoreRule) bool {
+func ignoredPath(searchDir, full string, isDir bool, base []ignoreRule, rulesFor func(string) []ignoreRule) bool {
 	active := base
 	dir := searchDir
 	if rel, err := filepath.Rel(searchDir, full); err == nil {
@@ -269,7 +318,7 @@ func ignoredPath(searchDir, full string, base []ignoreRule, rulesFor func(string
 			active = append(append([]ignoreRule(nil), active...), rulesFor(dir)...)
 		}
 	}
-	return ignored(full, false, active)
+	return ignored(full, isDir, active)
 }
 
 // staticExcludes reports literal directory names from the rules that butil's
