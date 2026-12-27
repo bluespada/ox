@@ -67,10 +67,12 @@ type CodemodeTool struct {
 }
 
 // callState is the state of one running codemode call: the context, the
-// cancel func that ends it, and the bound opcode currently running.
+// cancel func that ends it, the output budget shared by its tool calls, and
+// the bound opcode currently running.
 type callState struct {
 	ctx    context.Context
 	cancel context.CancelFunc
+	budget *OutputBudget
 	tool   atomic.Pointer[string]
 }
 
@@ -116,8 +118,17 @@ func NewCodemodeTool(options *Options, out io.Writer, list ...tools.Function) *C
 
 // setCall publishes the state of the running call. The worker goroutine owns
 // the pointer, so the store is the only write.
-func (t *CodemodeTool) setCall(ctx context.Context, cancel context.CancelFunc) {
-	t.state.Store(&callState{ctx: ctx, cancel: cancel})
+func (t *CodemodeTool) setCall(ctx context.Context, cancel context.CancelFunc, budget *OutputBudget) {
+	t.state.Store(&callState{ctx: ctx, cancel: cancel, budget: budget})
+}
+
+// activeBudget returns the output budget of the codemode call currently
+// running on the VM, or nil when no call is active or the limit is disabled.
+func (t *CodemodeTool) activeBudget() *OutputBudget {
+	if state := t.state.Load(); state != nil {
+		return state.budget
+	}
+	return nil
 }
 
 // clearCall retires the running call. A cancel signal that read the old
@@ -219,7 +230,7 @@ func (t *CodemodeTool) takeRuntime(options Options) (*Runtime, context.CancelFun
 		rtCancel()
 		return nil, nil, err
 	}
-	if err := rt.bindTools(func() context.Context { return t.activeContext(context.Background()) }, t.registry, t.middleware, t.setCurrentTool); err != nil {
+	if err := rt.bindTools(func() context.Context { return t.activeContext(context.Background()) }, t.registry, t.middleware, t.setCurrentTool, t.activeBudget); err != nil {
 		codemodeLog.Errorf("vm init failed: %v", err)
 		rt.Close()
 		rtCancel()
@@ -307,7 +318,12 @@ func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (res
 		runCtx, cancel = context.WithTimeout(ctx, time.Duration(args.TimeoutMs)*time.Millisecond)
 	}
 	defer cancel()
-	t.setCall(runCtx, cancel)
+	maxChars := t.options.MaxOutputChars
+	if maxChars == 0 {
+		maxChars = DefaultMaxOutputChars
+	}
+	budget := NewOutputBudget(maxChars, countToolCalls(args.Code, t.registry))
+	t.setCall(runCtx, cancel, budget)
 	defer t.clearCall()
 	// qjs only checks the VM's own context for interruption, so ending this
 	// call cancels the VM: a busy loop stops and the next call starts fresh.
@@ -334,6 +350,7 @@ func (r *Runtime) bindTools(
 	callCtx func() context.Context,
 	registry *FunctionRegistry, middleware *ToolMiddleware,
 	onStart func(name string),
+	budget func() *OutputBudget,
 ) error {
 	for _, tool := range registry.List() {
 		definition := tool.Definition()
@@ -375,6 +392,9 @@ func (r *Runtime) bindTools(
 					value, err := bound.Call(callCtx, arguments)
 					if err != nil {
 						return err
+					}
+					if b := budget(); b != nil {
+						value = b.Limit(value)
 					}
 					out.result = value
 					call.Result = value

@@ -30,6 +30,11 @@ type Options struct {
 	CWD                string
 	DisableFS          bool
 	DisableClock       bool
+	// MaxOutputChars bounds the total text the tool calls of one codemode
+	// invocation return to the script, split evenly (floor division) across
+	// the calls the script makes. Zero uses DefaultMaxOutputChars; negative
+	// disables the limit.
+	MaxOutputChars int
 	// Emitter publishes tool lifecycle events by name; nil disables event
 	// publishing.
 	Emitter EventEmitter
@@ -70,6 +75,9 @@ func (o *Options) withDefaults() Options {
 	}
 	if opts.MaxExecutionTime == 0 {
 		opts.MaxExecutionTime = DefaultMaxExecutionTime
+	}
+	if opts.MaxOutputChars == 0 {
+		opts.MaxOutputChars = DefaultMaxOutputChars
 	}
 	return opts
 }
