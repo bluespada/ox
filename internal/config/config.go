@@ -18,6 +18,8 @@ type Settings struct {
 	DefaultEffort  string      `json:"defaultEffort,omitempty"`
 	DefaultShell   string      `json:"defaultShell,omitempty"`
 	FullScreenMode bool        `json:"fullScreenMode,omitempty"`
+	VisualStyle    VisualStyle `json:"visualStyle,omitempty"`
+	Themes         string      `json:"themes,omitempty"`
 	Runtime        *Runtime    `json:"runtime,omitempty"`
 	Queue          *Queue      `json:"queue,omitempty"`
 	Compaction     *Compaction `json:"compaction,omitempty"`
@@ -36,6 +38,9 @@ func (s Settings) validate() error {
 	}
 	if s.DefaultShell != "" && !filepath.IsAbs(s.DefaultShell) {
 		return fmt.Errorf("%w: defaultShell %q must be an absolute path", ErrInvalidSettings, s.DefaultShell)
+	}
+	if !s.VisualStyle.Valid() {
+		return fmt.Errorf("%w: visualStyle %q must be default, minimalist, or zen", ErrInvalidSettings, s.VisualStyle)
 	}
 	if err := s.Runtime.validate(); err != nil {
 		return err
