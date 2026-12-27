@@ -6,9 +6,18 @@ import (
 	"github.com/bluespada/ranch-ui-kit/components"
 )
 
-// renderUser renders a plain user message row.
-func renderUser(item Item, colors uikit.Colors) ranch.Element {
-	return ranch.Label("> "+item.Text, ranch.TextStyle{Color: colors.Foreground})
+// renderUser renders a user row through the row's markdown renderer so the
+// prompt text keeps markdown formatting. The leading prompt marker is escaped
+// so markdown treats it as literal text rather than a block quote.
+func (t *Threads) renderUser(i int, item Item, colors uikit.Colors, width int) ranch.Element {
+	if item.Text == "" {
+		return nil
+	}
+	style := colors.MarkdownStyle()
+	doc := t.markdown(i)
+	doc.Style = style
+	doc.Content = "\\> " + item.Text
+	return highlightSigils(doc.Static(width), style.Palette.Text, colors.Accent)
 }
 
 // renderAssistant renders an assistant row through the row's markdown renderer.
@@ -18,12 +27,13 @@ func (t *Threads) renderAssistant(i int, item Item, colors uikit.Colors, width i
 	if item.Text == "" {
 		return nil
 	}
+	style := colors.MarkdownStyle()
 	doc := t.markdown(i)
-	doc.Style = colors.MarkdownStyle()
+	doc.Style = style
 	doc.Effect = components.Opacity
 	doc.Content = item.Text
 	if streaming {
-		return doc.Live(width, int(sinceMs), markdownSpeed)
+		return highlightSigils(doc.Live(width, int(sinceMs), markdownSpeed), style.Palette.Text, colors.Accent)
 	}
-	return doc.Static(width)
+	return highlightSigils(doc.Static(width), style.Palette.Text, colors.Accent)
 }

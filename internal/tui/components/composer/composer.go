@@ -7,6 +7,8 @@ import (
 
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
+
+	"github.com/bluespada/ox/internal/tui/components/sigils"
 )
 
 const maxLines = 6
@@ -41,6 +43,28 @@ func New() *Component {
 	}
 }
 
+// highlightSigils splits one draft line into base runs and bold accent $skill
+// and @mention tokens so the composer paints the references in the primary
+// color while they are typed.
+func highlightSigils(line string, color ranch.Color) []ranch.Span {
+	var spans []ranch.Span
+	start := 0
+	for _, token := range sigils.Tokens(line) {
+		if start < token.Start {
+			spans = append(spans, ranch.Span{Text: line[start:token.Start]})
+		}
+		spans = append(spans, ranch.Span{
+			Text:  line[token.Start:token.End],
+			Style: ranch.TextStyle{Color: color, Bold: true},
+		})
+		start = token.End
+	}
+	if start < len(line) {
+		spans = append(spans, ranch.Span{Text: line[start:]})
+	}
+	return spans
+}
+
 // Render implements ranch.Component.
 func (c *Component) Render() ranch.Element {
 	draft := ranch.Use(c.store, func(s *state) string { return s.Draft })
@@ -55,6 +79,9 @@ func (c *Component) Render() ranch.Element {
 			InputType:     ranch.InputTypeMultiLine,
 			MaxLine:       maxLines,
 			CurPosHandler: c.cursorHandler(),
+			Highlight: func(line string) []ranch.Span {
+				return highlightSigils(line, colors.Accent)
+			},
 		},
 		Placeholder: c.Placeholder,
 		Value:       draft,
@@ -90,6 +117,11 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 // Draft returns the current prompt text.
 func (c *Component) Draft() string {
 	return c.store.Get().Draft
+}
+
+// Cursor returns the caret position in the current draft.
+func (c *Component) Cursor() ranch.InputCursor {
+	return c.store.Get().Cursor
 }
 
 // Replace replaces draft bytes [start, end) with text and moves the caret to

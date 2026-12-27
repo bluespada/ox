@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bluespada/ranch"
@@ -19,6 +20,22 @@ func TestShouldRenderUserMessageAssistantMarkdownAndToolRows(t *testing.T) {
 
 	if !h.WaitText("hi") || !h.WaitText("read main.go") || !h.WaitText("response") {
 		t.Fatalf("screen = %q, want user, tool, and assistant rows", h.Text())
+	}
+}
+
+func TestShouldRenderUserMessageAsMarkdownKeepingThePromptMarker(t *testing.T) {
+	pane := New(Item{Kind: KindUser, Text: "**bold** `code`"})
+	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 24})
+	defer h.Close()
+
+	if !h.WaitText("bold") || !h.WaitText("code") {
+		t.Fatalf("screen = %q, want user markdown text", h.Text())
+	}
+	if strings.Contains(h.Text(), "**bold**") || strings.Contains(h.Text(), "`code`") {
+		t.Fatalf("screen = %q, want the markdown markers rendered away", h.Text())
+	}
+	if !strings.Contains(h.Text(), "> bold code") {
+		t.Fatalf("screen = %q, want the literal prompt marker before the message", h.Text())
 	}
 }
 

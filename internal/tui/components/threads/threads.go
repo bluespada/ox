@@ -320,8 +320,10 @@ func (t *Threads) row(i int, item Item, colors uikit.Colors, width int, now int6
 		return t.renderReasoning(i, item, colors, width, sinceMs, streaming)
 	case KindTool:
 		return renderTool(item, colors)
+	case KindUser:
+		return t.renderUser(i, item, colors, width)
 	default:
-		return renderUser(item, colors)
+		return nil
 	}
 }
 
