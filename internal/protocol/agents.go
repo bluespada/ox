@@ -25,4 +25,5 @@ type TranscriptItem struct {
 	Kind string `json:"kind"`
 	Name string `json:"name,omitempty"`
 	Text string `json:"text,omitempty"`
+	Args string `json:"args,omitempty"`
 }

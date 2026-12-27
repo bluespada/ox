@@ -506,6 +506,7 @@ type TranscriptItem struct {
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	Args          string                 `protobuf:"bytes,4,opt,name=args,proto3" json:"args,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -557,6 +558,13 @@ func (x *TranscriptItem) GetName() string {
 func (x *TranscriptItem) GetText() string {
 	if x != nil {
 		return x.Text
+	}
+	return ""
+}
+
+func (x *TranscriptItem) GetArgs() string {
+	if x != nil {
+		return x.Args
 	}
 	return ""
 }
@@ -1015,11 +1023,12 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x10\n" +
 	"\x03seq\x18\x03 \x01(\x04R\x03seq\".\n" +
 	"\x11TranscriptRequest\x12\x19\n" +
-	"\bagent_id\x18\x01 \x01(\tR\aagentId\"L\n" +
+	"\bagent_id\x18\x01 \x01(\tR\aagentId\"`\n" +
 	"\x0eTranscriptItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text\"J\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12\x12\n" +
+	"\x04args\x18\x04 \x01(\tR\x04args\"J\n" +
 	"\x12TranscriptResponse\x124\n" +
 	"\x05items\x18\x01 \x03(\v2\x1e.ox.protobuf.v1.TranscriptItemR\x05items\"*\n" +
 	"\rSkillsRequest\x12\x19\n" +

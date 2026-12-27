@@ -61,6 +61,7 @@ message TranscriptItem {
   string kind = 1;
   string name = 2;
   string text = 3;
+  string args = 4;
 }
 
 message TranscriptResponse {

@@ -59,11 +59,11 @@ func TestShouldReplayCommittedTurnsAsTranscriptRows(t *testing.T) {
 	got := svc.Transcript()
 	want := []protocol.TranscriptItem{
 		{Kind: protocol.TranscriptUser, Text: "list files"},
-		{Kind: protocol.TranscriptTool, Name: "read", Text: "package a"},
+		{Kind: protocol.TranscriptTool, Name: "read", Args: `{"path":"a.go"}`, Text: "package a"},
 		{Kind: protocol.TranscriptReasoning, Text: "checking"},
 		{Kind: protocol.TranscriptAssistant, Text: "done"},
 		{Kind: protocol.TranscriptUser, Text: "in flight"},
-		{Kind: protocol.TranscriptTool, Name: "codemode", Text: `{"code":"1","status":"inspect"}`},
+		{Kind: protocol.TranscriptTool, Name: "codemode", Args: `{"code":"1","status":"inspect"}`},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Transcript() = %+v, want %+v", got, want)

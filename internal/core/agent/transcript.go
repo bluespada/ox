@@ -44,7 +44,7 @@ func transcriptRows(entries []sessions.Entry) []protocol.TranscriptItem {
 			}
 			for _, call := range msg.ToolCalls {
 				toolAt[call.ID] = len(items)
-				items = append(items, protocol.TranscriptItem{Kind: protocol.TranscriptTool, Name: call.Name, Text: string(call.Arguments)})
+				items = append(items, protocol.TranscriptItem{Kind: protocol.TranscriptTool, Name: call.Name, Args: string(call.Arguments)})
 			}
 		case protocol.RoleTool:
 			if i, ok := toolAt[msg.ToolCallID]; ok {

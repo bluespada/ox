@@ -52,7 +52,7 @@ func (s *actionsService) Transcript(ctx context.Context, req *pb.TranscriptReque
 	}
 	out := make([]*pb.TranscriptItem, 0, len(items))
 	for _, item := range items {
-		out = append(out, &pb.TranscriptItem{Kind: item.Kind, Name: item.Name, Text: item.Text})
+		out = append(out, &pb.TranscriptItem{Kind: item.Kind, Name: item.Name, Text: item.Text, Args: item.Args})
 	}
 	return &pb.TranscriptResponse{Items: out}, nil
 }
@@ -134,7 +134,7 @@ func (c *Client) Transcript(ctx context.Context, agentID string) ([]protocol.Tra
 	}
 	items := make([]protocol.TranscriptItem, 0, len(resp.GetItems()))
 	for _, item := range resp.GetItems() {
-		items = append(items, protocol.TranscriptItem{Kind: item.GetKind(), Name: item.GetName(), Text: item.GetText()})
+		items = append(items, protocol.TranscriptItem{Kind: item.GetKind(), Name: item.GetName(), Text: item.GetText(), Args: item.GetArgs()})
 	}
 	return items, nil
 }
