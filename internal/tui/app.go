@@ -5,6 +5,7 @@ package tui
 import (
 	"context"
 	"sync/atomic"
+	"time"
 
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
@@ -15,8 +16,10 @@ import (
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/composer"
+	"github.com/bluespada/ox/internal/tui/components/indicators"
 	"github.com/bluespada/ox/internal/tui/components/shell"
 	"github.com/bluespada/ox/internal/tui/components/threads"
+	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 // App is the ranch component for one ox screen.
@@ -30,12 +33,50 @@ type App struct {
 	redial      func(context.Context) (*transport.Client, error)
 	resume      bool
 	noSession   bool
-	conn        clientState
+	conn        *ranch.Store[tuistate.ClientState]
+	attachToken chan struct{}
 	restart     chan struct{}
 	completions *completion.Registry
 	skills      *ranch.Store[[]completion.Item]
 	mentions    *ranch.Store[mentionState]
 	mentionSeq  atomic.Uint64
+
+	indicatorCancel context.CancelFunc
+}
+
+// indicatorTick is how often the indicator's elapsed clock advances.
+const indicatorTick = time.Second
+
+// OnMount implements ranch.Mounted. The kit provider forwards the root
+// lifecycle, so this starts the indicator clock worker the first time the
+// screen comes up.
+func (a *App) OnMount() {
+	ctx, cancel := context.WithCancel(context.Background())
+	a.indicatorCancel = cancel
+	ranch.Go(func() { a.tickIndicator(ctx) })
+}
+
+// OnUnmount implements ranch.Unmounted and stops the indicator clock worker.
+func (a *App) OnUnmount() {
+	if a.indicatorCancel != nil {
+		a.indicatorCancel()
+		a.indicatorCancel = nil
+	}
+}
+
+// tickIndicator advances the indicator's elapsed field once per second while a
+// turn runs, so Render only formats stored state and never reads the clock.
+func (a *App) tickIndicator(ctx context.Context) {
+	ticker := time.NewTicker(indicatorTick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			indicators.Tick()
+		}
+	}
 }
 
 // NewTUI returns a screen over its own local components and the server
@@ -59,11 +100,14 @@ func NewTUI(opts Options) *App {
 		redial:      opts.Redial,
 		resume:      opts.Resume,
 		noSession:   opts.NoSession,
+		conn:        tuistate.NewClientState(),
+		attachToken: make(chan struct{}, 1),
 		restart:     make(chan struct{}, 1),
 		completions: newCompletionRegistry(skills, mentions),
 		skills:      skills,
 		mentions:    mentions,
 	}
+	app.attachToken <- struct{}{}
 	composerPane.OnSubmit = app.submit
 	composerPane.OnKey = app.handleCompletionKey
 	composerPane.OnQuery = app.queryCompletions

@@ -6,16 +6,19 @@ import (
 
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/composer"
+	"github.com/bluespada/ox/internal/tui/components/indicators"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
 	"github.com/bluespada/ox/internal/tui/components/threads"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
-// Shell is the main layout: transcript above, composer below, status line last.
+// Shell is the main layout: transcript above, indicator above the composer,
+// status line last.
 type Shell struct {
 	Threads     *threads.Threads
 	Composer    *composer.Component
 	Completions *completion.Menu
+	Indicator   *indicators.Component
 	Status      *statusline.Component
 	Fullscreen  bool
 }
@@ -26,21 +29,32 @@ func New(threadsPane *threads.Threads, composerPane *composer.Component) *Shell 
 		Threads:     threadsPane,
 		Composer:    composerPane,
 		Completions: completion.NewMenu(tuistate.Completions),
+		Indicator:   indicators.New(),
 		Status:      statusline.New(),
 	}
 }
 
-// Render implements ranch.Component.
+// Render implements ranch.Component. The indicator alone is mounted through a
+// retained scope and the shell selects only its Active flag, so its per-second
+// clock tick and spinner animation redraw the indicator without rebuilding the
+// shell; transcript deltas still rebuild the shell as usual.
 func (s *Shell) Render() ranch.Element {
-	// colors := uikit.UseColors()
 	width := max(ranch.TerminalSize().Width, 1)
 	constraints := ranch.Constraints{MaxWidth: width}
 	composerEl := s.Composer.Render()
+	active := ranch.Use(tuistate.Indicator, func(state *tuistate.IndicatorState) bool { return state.Active })
+	var indicatorEl ranch.Element
+	if active {
+		indicatorEl = ranch.Mount(s.Indicator)
+	}
 	statusEl := s.Status.Render()
 	menuEl := s.Completions.Render()
 	viewport := 0
 	if s.Fullscreen {
 		chrome := composerEl.Measure(constraints).Height
+		if indicatorEl != nil {
+			chrome += indicatorEl.Measure(constraints).Height
+		}
 		if menuEl != nil {
 			chrome += menuEl.Measure(constraints).Height
 		}
@@ -52,9 +66,11 @@ func (s *Shell) Render() ranch.Element {
 	s.Threads.SetViewport(viewport)
 	children := []ranch.Element{
 		s.Threads.Render(),
-		// ranch.Separator{Color: colors.BorderSubtle},
-		composerEl,
 	}
+	if indicatorEl != nil {
+		children = append(children, indicatorEl)
+	}
+	children = append(children, composerEl)
 	if menuEl != nil {
 		children = append(children, menuEl)
 	}

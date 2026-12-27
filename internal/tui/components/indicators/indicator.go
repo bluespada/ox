@@ -1,0 +1,173 @@
+// Package indicators renders the live turn indicator: a spinner, the phase
+// status, and the token and elapsed counters. The state lives in the TUI's
+// global indicator store; this package consumes it and exposes the updates the
+// event stream and ticker call.
+package indicators
+
+import (
+	"fmt"
+	"strconv"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/bluespada/ranch"
+	uikit "github.com/bluespada/ranch-ui-kit"
+	"github.com/bluespada/ranch-ui-kit/components"
+
+	tuistate "github.com/bluespada/ox/internal/tui/state"
+)
+
+// now returns the clock the elapsed time is read from; tests replace it.
+var now = time.Now
+
+// Start resets the indicator for a new turn: active, working, with the
+// elapsed clock starting now.
+func Start() {
+	tuistate.Indicator.Set(tuistate.IndicatorState{
+		Active:    true,
+		Status:    tuistate.StatusWorking,
+		StartedMs: now().UnixMilli(),
+	})
+}
+
+// SetStatus replaces the status label while a turn is active.
+func SetStatus(status string) {
+	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) {
+		if s.Active {
+			s.Status = status
+		}
+	})
+}
+
+// SetUsage records the latest provider response's input and output tokens
+// while a turn is active.
+func SetUsage(input, output int) {
+	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) {
+		if s.Active {
+			s.Input = input
+			s.Output = output
+		}
+	})
+}
+
+// Stop hides the indicator at the end of a turn.
+func Stop() {
+	tuistate.Indicator.Set(tuistate.IndicatorState{})
+}
+
+// Tick advances the elapsed field from the turn start and the wall clock. The
+// app ticker calls it once per second, off the render path, so Render only
+// formats stored state and never reads the clock.
+func Tick() {
+	state := tuistate.Indicator.Get()
+	if !state.Active || state.StartedMs == 0 {
+		return
+	}
+	elapsed := now().Sub(time.UnixMilli(state.StartedMs))
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) {
+		if s.Active {
+			s.ElapsedMs = elapsed.Milliseconds()
+		}
+	})
+}
+
+// Component draws the indicator row from the global indicator store while a
+// turn is active. It is mounted through a retained scope so status, usage, and
+// elapsed updates redraw only the indicator.
+type Component struct{}
+
+// New returns the turn indicator.
+func New() *Component { return &Component{} }
+
+// Render implements ranch.Component. It only formats the stored state: the
+// elapsed field is advanced by Tick from the app ticker.
+func (c *Component) Render() ranch.Element {
+	active := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) bool { return s.Active })
+	if !active {
+		return nil
+	}
+	status := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) string { return s.Status })
+	input := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) int { return s.Input })
+	output := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) int { return s.Output })
+	elapsedMs := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) int64 { return s.ElapsedMs })
+	colors := uikit.UseColors()
+
+	elapsed := time.Duration(elapsedMs) * time.Millisecond
+	return ranch.Box{
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
+		Children: []ranch.Element{
+			components.Spinner{Style: colors.StreamStyle()},
+			ranch.Box{
+				Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Shrink: 1},
+				Children: []ranch.Element{
+					ranch.Text{
+						Style: ranch.TextStyle{
+							Color: colors.Foreground,
+							Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis, MaxLine: 1},
+						},
+						Child: Capitalize(status),
+					},
+				},
+			},
+			ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: counters(input, output, elapsed)},
+		},
+	}
+}
+
+// Capitalize upper-cases the first rune of text and leaves the rest as is.
+func Capitalize(text string) string {
+	if text == "" {
+		return ""
+	}
+	r, size := utf8.DecodeRuneInString(text)
+	return string(unicode.ToUpper(r)) + text[size:]
+}
+
+// counters formats the token and elapsed column, such as "↑1.2k ↓340 12s".
+func counters(input, output int, elapsed time.Duration) string {
+	return fmt.Sprintf("↑%s ↓%s %s", compact(input), compact(output), elapsedLabel(elapsed))
+}
+
+// compact formats a token count as a short number: 340 stays, 1200 becomes
+// 1.2k, and 2_000_000 becomes 2M.
+func compact(n int) string {
+	if n < 0 {
+		n = 0
+	}
+	switch {
+	case n < 1000:
+		return strconv.Itoa(n)
+	case n < 1_000_000:
+		return scaled(float64(n)/1000, "k")
+	default:
+		return scaled(float64(n)/1_000_000, "M")
+	}
+}
+
+func scaled(value float64, suffix string) string {
+	if value == float64(int64(value)) {
+		return strconv.FormatInt(int64(value), 10) + suffix
+	}
+	return fmt.Sprintf("%.1f%s", value, suffix)
+}
+
+// elapsedLabel formats a duration as seconds, minutes, or hours: "12s",
+// "1m05s", "2h03m".
+func elapsedLabel(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	secs := int(d / time.Second)
+	switch {
+	case secs < 60:
+		return fmt.Sprintf("%ds", secs)
+	case secs < 3600:
+		return fmt.Sprintf("%dm%02ds", secs/60, secs%60)
+	default:
+		return fmt.Sprintf("%dh%02dm", secs/3600, (secs%3600)/60)
+	}
+}

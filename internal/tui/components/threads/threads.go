@@ -130,11 +130,10 @@ func (t *Threads) tick() {
 
 func (t *Threads) liveTimes() map[int]int64 {
 	times := make(map[int]int64)
-	t.live.Update(func(s *liveState) {
-		for index, at := range s.Times {
-			times[index] = at
-		}
-	})
+	s := t.live.Get()
+	for index, at := range s.Times {
+		times[index] = at
+	}
 	return times
 }
 
