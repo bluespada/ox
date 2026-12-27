@@ -76,8 +76,8 @@ func Tick() {
 }
 
 // Component draws the indicator row from the global indicator store while a
-// turn is active. It is mounted through a retained scope so status, usage, and
-// elapsed updates redraw only the indicator.
+// turn is active. It renders inline in the shell scope, so its status, usage,
+// and elapsed updates revalidate the shell.
 type Component struct{}
 
 // New returns the turn indicator.

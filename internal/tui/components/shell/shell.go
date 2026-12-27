@@ -34,19 +34,15 @@ func New(threadsPane *threads.Threads, composerPane *composer.Component) *Shell 
 	}
 }
 
-// Render implements ranch.Component. The indicator alone is mounted through a
-// retained scope and the shell selects only its Active flag, so its per-second
-// clock tick and spinner animation redraw the indicator without rebuilding the
-// shell; transcript deltas still rebuild the shell as usual.
+// Render implements ranch.Component. The indicator renders inline in the shell
+// scope so every indicator update (status, usage, and the per-second elapsed
+// tick) revalidates the shell and its children together. The render path stays
+// formatting only: no loops over the transcript, files, or clock.
 func (s *Shell) Render() ranch.Element {
 	width := max(ranch.TerminalSize().Width, 1)
 	constraints := ranch.Constraints{MaxWidth: width}
 	composerEl := s.Composer.Render()
-	active := ranch.Use(tuistate.Indicator, func(state *tuistate.IndicatorState) bool { return state.Active })
-	var indicatorEl ranch.Element
-	if active {
-		indicatorEl = ranch.Mount(s.Indicator)
-	}
+	indicatorEl := s.Indicator.Render()
 	statusEl := s.Status.Render()
 	menuEl := s.Completions.Render()
 	viewport := 0
