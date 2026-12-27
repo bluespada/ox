@@ -2,8 +2,9 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/bluespada/ranch"
@@ -11,7 +12,9 @@ import (
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/tui/commands"
+	"github.com/bluespada/ox/internal/tui/components/indicators"
 	"github.com/bluespada/ox/internal/tui/components/threads"
+	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 const (
@@ -19,47 +22,28 @@ const (
 	reconnectMax     = 5 * time.Second
 )
 
-// clientState guards the live client pointer, the agent this screen is bound
-// to and its session, and the last sequence seen on each channel so a
-// reconnect resumes where the stream stopped. attachMu serializes attaching an
-// agent from the watcher and from a submit that found the agent gone.
-type clientState struct {
-	mu       sync.Mutex
-	attachMu sync.Mutex
-	client   *transport.Client
-	agentID  string
-	session  string
-	seqs     map[protocol.Channel]uint64
+// lockAttach takes the attach token so the watcher and a submit retry never
+// acquire an agent at the same time.
+func (a *App) lockAttach() func() {
+	<-a.attachToken
+	return func() { a.attachToken <- struct{}{} }
 }
 
-func (a *App) agent() string {
-	a.conn.mu.Lock()
-	defer a.conn.mu.Unlock()
-	return a.conn.agentID
-}
+func (a *App) agent() string { return a.conn.Get().AgentID }
 
-func (a *App) sessionID() string {
-	a.conn.mu.Lock()
-	defer a.conn.mu.Unlock()
-	return a.conn.session
-}
+func (a *App) sessionID() string { return a.conn.Get().Session }
 
 func (a *App) setAgentRef(ref protocol.AgentRef) {
-	a.conn.mu.Lock()
-	defer a.conn.mu.Unlock()
-	a.conn.agentID = ref.ID
-	a.conn.session = ref.SessionID
+	a.conn.Update(func(s *tuistate.ClientState) {
+		s.AgentID = ref.ID
+		s.Session = ref.SessionID
+	})
 }
 
 // setSeq moves the channel's resume point, discarding channel history at or
 // before seq.
 func (a *App) setSeq(channel protocol.Channel, seq uint64) {
-	a.conn.mu.Lock()
-	defer a.conn.mu.Unlock()
-	if a.conn.seqs == nil {
-		a.conn.seqs = map[protocol.Channel]uint64{}
-	}
-	a.conn.seqs[channel] = seq
+	a.conn.Update(func(s *tuistate.ClientState) { s.Seqs.Set(channel, seq) })
 }
 
 // acquireAgent asks the server for an agent: a new one by default, the live
@@ -94,8 +78,8 @@ func (a *App) acquireAgent(ctx context.Context) error {
 // agent is gone (the daemon restarted or swept it idle) the bound session is
 // acquired again and its stored transcript replaces the screen rows.
 func (a *App) attach(ctx context.Context) error {
-	a.conn.attachMu.Lock()
-	defer a.conn.attachMu.Unlock()
+	unlock := a.lockAttach()
+	defer unlock()
 	if id := a.agent(); id != "" && a.agentAlive(ctx, id) {
 		a.refreshSkills(id)
 		return nil
@@ -162,28 +146,25 @@ func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
 }
 
 func (a *App) currentClient() *transport.Client {
-	a.conn.mu.Lock()
-	defer a.conn.mu.Unlock()
-	return a.conn.client
+	return a.conn.Get().Client
 }
 
 func (a *App) setClient(client *transport.Client) {
-	a.conn.mu.Lock()
-	defer a.conn.mu.Unlock()
-	a.conn.client = client
+	a.conn.Update(func(s *tuistate.ClientState) { s.Client = client })
 }
 
 // dropClient closes client when it is still the live one and clears the slot
 // so the watcher dials a fresh connection.
 func (a *App) dropClient(client *transport.Client) {
-	a.conn.mu.Lock()
-	live := a.conn.client
-	if live == client {
-		a.conn.client = nil
-	}
-	a.conn.mu.Unlock()
-	if live == client && live != nil {
-		_ = live.Close()
+	dropped := false
+	a.conn.Update(func(s *tuistate.ClientState) {
+		if s.Client == client {
+			s.Client = nil
+			dropped = true
+		}
+	})
+	if dropped && client != nil {
+		_ = client.Close()
 	}
 }
 
@@ -194,23 +175,18 @@ func (a *App) closeClient() {
 }
 
 func (a *App) lastSeq(channel protocol.Channel) uint64 {
-	a.conn.mu.Lock()
-	defer a.conn.mu.Unlock()
-	return a.conn.seqs[channel]
+	return a.conn.Get().Seqs.At(channel)
 }
 
 func (a *App) noteSeq(ev protocol.Envelope) {
 	if ev.Seq == 0 {
 		return
 	}
-	a.conn.mu.Lock()
-	defer a.conn.mu.Unlock()
-	if a.conn.seqs == nil {
-		a.conn.seqs = map[protocol.Channel]uint64{}
-	}
-	if ev.Seq > a.conn.seqs[ev.Channel] {
-		a.conn.seqs[ev.Channel] = ev.Seq
-	}
+	a.conn.Update(func(s *tuistate.ClientState) {
+		if ev.Seq > s.Seqs.At(ev.Channel) {
+			s.Seqs.Set(ev.Channel, ev.Seq)
+		}
+	})
 }
 
 // subscribe starts the event watcher until ctx ends.
@@ -333,27 +309,60 @@ func (a *App) handleEnvelope(ev protocol.Envelope) {
 	switch topic {
 	case protocol.TopicTurnStart:
 		a.Threads.Append(threads.Item{Kind: threads.KindUser, Text: tev.Text})
+		indicators.Start()
 	case protocol.TopicReasoningDelta:
 		a.Threads.AppendReasoning(tev.Text)
+		indicators.SetStatus(tuistate.StatusReasoning)
 	case protocol.TopicTextDelta:
 		a.Threads.AppendText(tev.Text)
+		indicators.SetStatus(tuistate.StatusWorking)
 	case protocol.TopicToolCallStart:
 		a.Threads.StartTool(tev.Name, string(tev.Arguments))
+		indicators.SetStatus(toolStatus(tev.Name, tev.Arguments))
 	case protocol.TopicToolCallEnd:
 		a.Threads.FinishTool(tev.Name, tev.Result, tev.Error)
+		indicators.SetStatus(tuistate.StatusWorking)
+	case protocol.TopicToolCallCanceled:
+		indicators.SetStatus(tuistate.StatusWorking)
+	case protocol.TopicUsage:
+		if tev.Usage != nil {
+			indicators.SetUsage(tev.Usage.Input, tev.Usage.Output)
+		}
 	case protocol.TopicTurnEnd:
 		if tev.Error != "" {
 			a.Threads.AppendError(tev.Error)
 		}
+		indicators.Stop()
 	case protocol.TopicTurnCanceled:
 		if tev.Error != "" {
 			a.Threads.AppendError(tev.Error)
 		}
+		indicators.Stop()
 	case protocol.TopicError:
 		a.Threads.AppendError(tev.Error)
 	case protocol.TopicReload:
 		a.refreshSkills(a.agent())
 	}
+}
+
+// toolStatus returns the status text a tool call reports. codemode carries a
+// short status argument in its JSON arguments; any other tool falls back to
+// its name, and an anonymous call keeps the working label.
+func toolStatus(name string, arguments json.RawMessage) string {
+	if len(arguments) > 0 {
+		var args struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(arguments, &args); err == nil {
+			if status := strings.TrimSpace(args.Status); status != "" {
+				return status
+			}
+		}
+	}
+	if name != "" {
+		return name
+	}
+	return tuistate.StatusWorking
 }
 
 // submit sends the prompt over the unary Actions RPC. A connected client does
@@ -423,8 +432,8 @@ func (a *App) newAgent() {
 }
 
 func (a *App) startNewAgent(ctx context.Context) error {
-	a.conn.attachMu.Lock()
-	defer a.conn.attachMu.Unlock()
+	unlock := a.lockAttach()
+	defer unlock()
 	client := a.currentClient()
 	if client == nil {
 		if a.dial == nil {
@@ -437,11 +446,11 @@ func (a *App) startNewAgent(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a.conn.mu.Lock()
-	a.conn.agentID = ref.ID
-	a.conn.session = ref.SessionID
-	a.conn.seqs = map[protocol.Channel]uint64{protocol.ChannelAgent: ref.Seq}
-	a.conn.mu.Unlock()
+	a.conn.Update(func(s *tuistate.ClientState) {
+		s.AgentID = ref.ID
+		s.Session = ref.SessionID
+		s.Seqs = tuistate.Seqs{Agent: ref.Seq}
+	})
 	a.clearSkills()
 	a.clearMentions()
 	a.refreshSkills(ref.ID)
