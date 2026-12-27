@@ -46,6 +46,13 @@ type Source interface {
 	Complete(text string) []Item
 }
 
+// Ranked marks a source that returns its candidates already ordered, such as
+// a fuzzy search ranking. The registry keeps that order instead of sorting by
+// value.
+type Ranked interface {
+	Ranked() bool
+}
+
 // Static is a fixed source filtered by prefix.
 type Static struct {
 	sigil Sigil
@@ -77,6 +84,7 @@ func (s *Static) Complete(text string) []Item {
 type Func struct {
 	sigil    Sigil
 	complete func(string) []Item
+	ranked   bool
 }
 
 // NewFunc returns a source backed by complete.
@@ -84,8 +92,17 @@ func NewFunc(sigil Sigil, complete func(string) []Item) *Func {
 	return &Func{sigil: sigil, complete: complete}
 }
 
+// NewRankedFunc returns a source whose candidates are already ranked. The
+// registry keeps their order instead of sorting them by value.
+func NewRankedFunc(sigil Sigil, complete func(string) []Item) *Func {
+	return &Func{sigil: sigil, complete: complete, ranked: true}
+}
+
 // Sigil implements Source.
 func (f *Func) Sigil() Sigil { return f.sigil }
+
+// Ranked reports whether the registry should keep the source order.
+func (f *Func) Ranked() bool { return f.ranked }
 
 // Complete implements Source.
 func (f *Func) Complete(text string) []Item {
@@ -130,13 +147,15 @@ func (r *Registry) Complete(query Query) []Item {
 		return nil
 	}
 	items := source.Complete(query.Text)
-	sort.SliceStable(items, func(i, j int) bool {
-		left, right := strings.ToLower(items[i].Value), strings.ToLower(items[j].Value)
-		if left == right {
-			return items[i].Value < items[j].Value
-		}
-		return left < right
-	})
+	if ranked, ok := source.(Ranked); !ok || !ranked.Ranked() {
+		sort.SliceStable(items, func(i, j int) bool {
+			left, right := strings.ToLower(items[i].Value), strings.ToLower(items[j].Value)
+			if left == right {
+				return items[i].Value < items[j].Value
+			}
+			return left < right
+		})
+	}
 	return items
 }
 

@@ -68,6 +68,23 @@ func TestShouldFilterStaticSourceByPrefixIgnoringCase(t *testing.T) {
 	}
 }
 
+func TestShouldKeepRankedSourceOrder(t *testing.T) {
+	ranked := NewRankedFunc(SigilSkill, func(string) []Item {
+		return []Item{{Value: "$zeta"}, {Value: "$alpha"}}
+	})
+	got := NewRegistry(ranked).Complete(Query{Sigil: SigilSkill, Text: "x"})
+	if len(got) != 2 || got[0].Value != "$zeta" || got[1].Value != "$alpha" {
+		t.Fatalf("Complete() = %+v, want the ranked source order kept", got)
+	}
+	plain := NewFunc(SigilSkill, func(string) []Item {
+		return []Item{{Value: "$zeta"}, {Value: "$alpha"}}
+	})
+	got = NewRegistry(plain).Complete(Query{Sigil: SigilSkill, Text: "x"})
+	if len(got) != 2 || got[0].Value != "$alpha" {
+		t.Fatalf("Complete() = %+v, want an unranked source sorted by value", got)
+	}
+}
+
 func TestShouldReturnNoCandidatesForMissingOrStubSources(t *testing.T) {
 	registry := NewRegistry(NewStatic(SigilSkill, Item{Value: "$commit"}))
 	if got := registry.Complete(Query{Sigil: SigilChannel, Text: "gen"}); len(got) != 0 {
