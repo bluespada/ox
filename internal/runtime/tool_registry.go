@@ -56,6 +56,7 @@ func (r *FunctionRegistry) Register(tool tools.Function) {
 	}
 	r.byName[name] = tool
 	r.index = nil
+	logScope.Debugf("register tool=%s", name)
 }
 
 // List returns every registered tool in registration order.

@@ -101,6 +101,7 @@ func NewSession(storage Storage, options SessionOptions) *Session {
 		writerDone:     make(chan struct{}),
 	}
 	go session.writerLoop()
+	sessionLog.Debugf("kernel init")
 	return session
 }
 
@@ -423,6 +424,7 @@ func (s *Session) Close(ctx context.Context) error {
 	failed := s.failed
 	s.stateMu.Unlock()
 	s.notifyClose(failed)
+	sessionLog.Infof("kernel close")
 	return s.storage.Close(ctx)
 }
 

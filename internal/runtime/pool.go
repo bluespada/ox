@@ -5,7 +5,11 @@ import (
 	"errors"
 	goruntime "runtime"
 	"sync"
+
+	"github.com/bluespada/ox/internal/logger"
 )
+
+var poolLog = logger.NewScope("runtime/pool")
 
 // ErrPoolClosed reports a submit after the pool started closing.
 var ErrPoolClosed = errors.New("runtime: pool closed")
@@ -155,6 +159,7 @@ func NewPool(opts PoolOptions) *Pool {
 	for i := range p.workers {
 		go p.run(i)
 	}
+	poolLog.Infof("init workers=%d reserve=%d", size, reserve)
 	return p
 }
 
@@ -304,8 +309,10 @@ func (p *Pool) Close(ctx context.Context) error {
 	}
 	select {
 	case <-done:
+		poolLog.Infof("close workers=%d", len(p.workers))
 		return nil
 	case <-ctx.Done():
+		poolLog.Warnf("close timeout: %v", ctx.Err())
 		return ctx.Err()
 	}
 }

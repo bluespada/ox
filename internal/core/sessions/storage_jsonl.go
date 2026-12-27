@@ -218,6 +218,7 @@ func OpenJSONL(dir string, options JSONLOptions) (*JSONLStorage, error) {
 		before := fileSize(storage.mainPath)
 		err := storage.recover()
 		if err == nil {
+			storageLog.Infof("open jsonl dir=%s fsync=%t read_only=%t attempt=%d", dir, options.Fsync, options.ReadOnly, attempt)
 			return storage, nil
 		}
 		lastErr = err
@@ -1122,7 +1123,9 @@ func (s *JSONLStorage) Close(context.Context) error {
 		return nil
 	}
 	s.closed = true
-	return s.memory.Close(context.Background())
+	err := s.memory.Close(context.Background())
+	storageLog.Infof("close jsonl dir=%s err=%v", s.dir, err)
+	return err
 }
 
 // PruneCompacted rewrites main.jsonl to the checkpoint marker and the entries

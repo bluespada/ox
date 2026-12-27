@@ -13,9 +13,12 @@ import (
 
 	"github.com/bluespada/qjs"
 
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 )
+
+var codemodeLog = logger.NewScope("runtime/codemode")
 
 // CodemodeName is the sole model-facing tool name.
 // CodemodeCall is the codemode call signature shown in the system prompt.
@@ -91,7 +94,7 @@ func NewCodemodeTool(options *Options, out io.Writer, list ...tools.Function) *C
 		registry.Register(tool)
 	}
 	registry.Register(&toolsSearchFunction{registry: registry})
-	middleware := NewToolMiddleware()
+	middleware := NewToolMiddleware(toolLogHooks())
 	if options.Middleware != nil {
 		middleware.hooks = append(middleware.hooks, options.Middleware.hooks...)
 	}
@@ -107,6 +110,7 @@ func NewCodemodeTool(options *Options, out io.Writer, list ...tools.Function) *C
 			codemode.vm.Store(&vmState{unsub: remove})
 		}
 	}
+	codemodeLog.Infof("init tools=%d emitter=%t", len(registry.List()), options.Emitter != nil)
 	return codemode
 }
 
@@ -216,6 +220,7 @@ func (t *CodemodeTool) takeRuntime(options Options) (*Runtime, context.CancelFun
 		return nil, nil, err
 	}
 	if err := rt.bindTools(func() context.Context { return t.activeContext(context.Background()) }, t.registry, t.middleware, t.setCurrentTool); err != nil {
+		codemodeLog.Errorf("vm init failed: %v", err)
 		rt.Close()
 		rtCancel()
 		return nil, nil, err
@@ -225,6 +230,7 @@ func (t *CodemodeTool) takeRuntime(options Options) (*Runtime, context.CancelFun
 		unsub = vm.unsub
 	}
 	t.vm.Store(&vmState{rt: rt, rtCancel: rtCancel, unsub: unsub})
+	codemodeLog.Infof("vm init tools=%d", len(t.registry.List()))
 	return rt, rtCancel, nil
 }
 
@@ -236,6 +242,7 @@ func (t *CodemodeTool) dropRuntime(rt *Runtime, rtCancel context.CancelFunc) {
 		t.vm.Store(kept)
 	}
 	if rt != nil {
+		codemodeLog.Warnf("vm drop")
 		rt.Close()
 	}
 	if rtCancel != nil {
@@ -254,7 +261,7 @@ func (t *CodemodeTool) Definition() protocol.ToolDefinition {
 
 // Call prints the arguments, validates them, and evaluates the code in the
 // tool's reused VM bounded by the call timeout and context.
-func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (string, error) {
+func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (result string, err error) {
 	if !t.claimRun() {
 		return "", ErrClosed
 	}
@@ -280,6 +287,15 @@ func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (str
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	started := time.Now()
+	codemodeLog.Infof("call start status=%q code=%d bytes timeout=%dms", args.Status, len(args.Code), args.TimeoutMs)
+	defer func() {
+		if err != nil {
+			codemodeLog.Warnf("call failed status=%q duration=%s err=%v", args.Status, time.Since(started).Round(time.Millisecond), err)
+			return
+		}
+		codemodeLog.Infof("call done status=%q duration=%s result=%d bytes", args.Status, time.Since(started).Round(time.Millisecond), len(result))
+	}()
 	options := t.options
 	rt, rtCancel, err := t.takeRuntime(options)
 	if err != nil {
@@ -297,7 +313,7 @@ func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (str
 	// call cancels the VM: a busy loop stops and the next call starts fresh.
 	stop := context.AfterFunc(runCtx, rtCancel)
 	defer stop()
-	result, err := rt.Eval("codemode.js", args.Code)
+	result, err = rt.Eval("codemode.js", args.Code)
 	if err != nil && args.TimeoutMs > 0 && errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 		err = fmt.Errorf("JavaScript execution exceeded %dms: %w", args.TimeoutMs, qjs.ErrExecutionTimeout)
 	}

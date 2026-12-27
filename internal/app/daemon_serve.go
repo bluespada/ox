@@ -26,6 +26,12 @@ func serveDaemon(ctx context.Context, opts DaemonOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if opts.LogLevel == "" {
+		opts.LogLevel = logger.LevelWarn.String()
+	}
+	if err := logger.SetLevelString(opts.LogLevel); err != nil {
+		return err
+	}
 	resolver, err := resolve.Default()
 	if err != nil {
 		return err

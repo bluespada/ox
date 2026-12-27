@@ -10,6 +10,9 @@ import (
 )
 
 func TestShouldStreamLogRecordsOnLogsChannel(t *testing.T) {
+	previous := logger.GetLevel()
+	logger.SetLevel(logger.LevelInfo)
+	t.Cleanup(func() { logger.SetLevel(previous) })
 	hub := transport.New()
 	defer hub.Close()
 	stop := streamLogsToHub(hub)

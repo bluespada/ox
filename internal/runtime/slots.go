@@ -139,6 +139,7 @@ func (m *Manager) Borrow(ctx context.Context, build func() *CodemodeTool) (*Leas
 	case slot.lease <- ready:
 	}
 	var once atomic.Bool
+	logScope.Debugf("borrow slot")
 	release := func() {
 		if !once.CompareAndSwap(false, true) {
 			return
@@ -148,6 +149,7 @@ func (m *Manager) Borrow(ctx context.Context, build func() *CodemodeTool) (*Leas
 		case <-slot.done:
 		}
 		m.free <- slot
+		logScope.Debugf("release slot")
 	}
 	return &Lease{slot: slot}, release, nil
 }
@@ -159,6 +161,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		for _, slot := range m.slots {
 			close(slot.closed)
 		}
+		logScope.Infof("close slot manager slots=%d", len(m.slots))
 	}
 	done := make(chan struct{})
 	go func() {

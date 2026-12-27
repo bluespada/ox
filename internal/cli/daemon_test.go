@@ -51,6 +51,16 @@ func TestShouldParseDaemonModeAndPortFlags(t *testing.T) {
 	}
 }
 
+func TestShouldParseDaemonLogLevelFlag(t *testing.T) {
+	_, opts, called, err := runDaemonCommand(t, []string{"daemon", "start", "--log-level", "debug"})
+	if err != nil || !called {
+		t.Fatalf("daemon start error: %v called=%v", err, called)
+	}
+	if opts.LogLevel != "debug" {
+		t.Fatalf("LogLevel = %q, want debug", opts.LogLevel)
+	}
+}
+
 func TestShouldHideDaemonServeFromHelp(t *testing.T) {
 	root := &Command{Use: "ox", Short: "root"}
 	root.AddCommand(NewDaemonCommand(nil))

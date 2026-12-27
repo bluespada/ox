@@ -3,10 +3,52 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/protocol"
 )
+
+var toolLog = logger.NewScope("runtime/tool")
+
+// toolLogHooks logs each tool call lifecycle: before the call starts, its
+// outcome (done, error, or canceled), and after all hooks finish. The inner
+// tools codemode calls go through the same chain as model tools.
+func toolLogHooks() ToolHooks {
+	return ToolHooks{
+		Before: func(_ context.Context, call *ToolCall) (context.Context, error) {
+			toolLog.Infof("before tool=%s args=%d bytes", call.Name, len(call.Arguments))
+			return nil, nil
+		},
+		Start: func(_ context.Context, call *ToolCall) {
+			toolLog.Debugf("start tool=%s", call.Name)
+		},
+		End: func(_ context.Context, call *ToolCall) {
+			toolLog.Infof("after tool=%s duration=%s result=%d bytes", call.Name, call.Duration.Round(time.Millisecond), resultBytes(call.Result))
+		},
+		Error: func(_ context.Context, call *ToolCall) {
+			toolLog.Errorf("after tool=%s duration=%s error=%v", call.Name, call.Duration.Round(time.Millisecond), call.Err)
+		},
+		Canceled: func(_ context.Context, call *ToolCall) {
+			toolLog.Warnf("after tool=%s duration=%s canceled err=%v", call.Name, call.Duration.Round(time.Millisecond), call.Err)
+		},
+		After: func(_ context.Context, call *ToolCall) {
+			toolLog.Debugf("post tool=%s duration=%s canceled=%t", call.Name, call.Duration.Round(time.Millisecond), call.Canceled)
+		},
+	}
+}
+
+func resultBytes(result any) int {
+	switch value := result.(type) {
+	case nil:
+		return 0
+	case string:
+		return len(value)
+	default:
+		return len(fmt.Sprint(value))
+	}
+}
 
 // ToolCall is one tool invocation observed by middleware hooks.
 type ToolCall struct {
