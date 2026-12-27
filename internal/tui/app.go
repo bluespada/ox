@@ -7,10 +7,12 @@ import (
 
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
+	"github.com/bluespada/ranch-ui-kit/themes"
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/transport"
+	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/composer"
 	"github.com/bluespada/ox/internal/tui/components/shell"
 	"github.com/bluespada/ox/internal/tui/components/threads"
@@ -18,16 +20,18 @@ import (
 
 // App is the ranch component for one ox screen.
 type App struct {
-	Client    *transport.Client
-	Config    *config.Snapshot
-	Threads   *threads.Threads
-	Composer  *composer.Component
-	shell     *shell.Shell
-	dial      func(context.Context) (*transport.Client, error)
-	redial    func(context.Context) (*transport.Client, error)
-	resume    bool
-	noSession bool
-	conn      clientState
+	Client      *transport.Client
+	Config      *config.Snapshot
+	Threads     *threads.Threads
+	Composer    *composer.Component
+	shell       *shell.Shell
+	dial        func(context.Context) (*transport.Client, error)
+	redial      func(context.Context) (*transport.Client, error)
+	resume      bool
+	noSession   bool
+	conn        clientState
+	restart     chan struct{}
+	completions *completion.Registry
 }
 
 // NewTUI returns a screen over its own local components and the server
@@ -35,18 +39,26 @@ type App struct {
 func NewTUI(opts Options) *App {
 	threadsPane := threads.New()
 	composerPane := composer.New()
+	shellPane := shell.New(threadsPane, composerPane)
+	if opts.Config != nil {
+		shellPane.Fullscreen = opts.Config.Settings.FullScreen()
+	}
 	app := &App{
-		Client:    opts.Client,
-		Config:    opts.Config,
-		Threads:   threadsPane,
-		Composer:  composerPane,
-		shell:     shell.New(threadsPane, composerPane),
-		dial:      opts.Dial,
-		redial:    opts.Redial,
-		resume:    opts.Resume,
-		noSession: opts.NoSession,
+		Client:      opts.Client,
+		Config:      opts.Config,
+		Threads:     threadsPane,
+		Composer:    composerPane,
+		shell:       shellPane,
+		dial:        opts.Dial,
+		redial:      opts.Redial,
+		resume:      opts.Resume,
+		noSession:   opts.NoSession,
+		restart:     make(chan struct{}, 1),
+		completions: newCompletionRegistry(),
 	}
 	composerPane.OnSubmit = app.submit
+	composerPane.OnKey = app.handleCompletionKey
+	composerPane.OnQuery = app.queryCompletions
 	return app
 }
 
@@ -72,7 +84,7 @@ func (a *App) Run() error {
 		return err
 	}
 	defer func() { _ = runtime.Close() }()
-	provider, err := uikit.MaterialKit(a, uikit.Options{})
+	provider, err := uikit.MaterialKit(a, uikit.Options{Themes: themes.All(), DefaultTheme: a.theme()})
 	if err != nil {
 		return err
 	}
@@ -97,6 +109,14 @@ func (a *App) Run() error {
 	restoreLogs := logger.Disable()
 	defer restoreLogs()
 	return runtime.Render(provider)
+}
+
+// theme returns the configured default theme name, or "" for the kit default.
+func (a *App) theme() string {
+	if a.Config == nil {
+		return ""
+	}
+	return a.Config.Settings.Theme()
 }
 
 // renderOptions maps the screen mode to ranch options. Inline drawing sits in

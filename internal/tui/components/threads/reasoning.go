@@ -7,21 +7,21 @@ import (
 	"github.com/bluespada/ranch-ui-kit/components/markdown"
 )
 
-// reasoningRow is a reasoning row that owns its markdown renderer as local
-// state, like the assistant row, but paints every markdown color muted.
-type reasoningRow struct {
-	doc components.Markdown
-}
-
-func (*reasoningRow) kind() Kind { return KindReasoning }
-
-func (r *reasoningRow) render(item Item, colors uikit.Colors, width int) ranch.Element {
+// renderReasoning renders a reasoning row through the row's markdown renderer,
+// like the assistant row, but paints every markdown color muted. A freshly
+// streamed row fades its newest runes in with the opacity effect.
+func (t *Threads) renderReasoning(i int, item Item, colors uikit.Colors, width int, sinceMs int64, streaming bool) ranch.Element {
 	if item.Text == "" {
 		return nil
 	}
-	r.doc.Style = mutedMarkdownStyle(colors)
-	r.doc.Content = item.Text
-	return r.doc.Static(width)
+	doc := t.markdown(i)
+	doc.Style = mutedMarkdownStyle(colors)
+	doc.Effect = components.Opacity
+	doc.Content = item.Text
+	if streaming {
+		return doc.Live(width, int(sinceMs), markdownSpeed)
+	}
+	return doc.Static(width)
 }
 
 // mutedMarkdownStyle returns the theme's markdown style with every text,

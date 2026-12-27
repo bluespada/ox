@@ -7,12 +7,8 @@ import (
 	uikit "github.com/bluespada/ranch-ui-kit"
 )
 
-// toolRow is a tool call row. It keeps the row's local display state.
-type toolRow struct{}
-
-func (*toolRow) kind() Kind { return KindTool }
-
-func (*toolRow) render(item Item, colors uikit.Colors, _ int) ranch.Element {
+// renderTool renders one tool call row.
+func renderTool(item Item, colors uikit.Colors) ranch.Element {
 	label := item.Name
 	if item.Text != "" {
 		label = fmt.Sprintf("%s %s", item.Name, item.Text)

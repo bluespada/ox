@@ -3,39 +3,63 @@ package shell
 
 import (
 	"github.com/bluespada/ranch"
-	uikit "github.com/bluespada/ranch-ui-kit"
 
+	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/composer"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
 	"github.com/bluespada/ox/internal/tui/components/threads"
+	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 // Shell is the main layout: transcript above, composer below, status line last.
 type Shell struct {
-	Threads  *threads.Threads
-	Composer *composer.Component
-	Status   *statusline.Component
+	Threads     *threads.Threads
+	Composer    *composer.Component
+	Completions *completion.Menu
+	Status      *statusline.Component
+	Fullscreen  bool
 }
 
 // New returns a shell over the given panes.
 func New(threadsPane *threads.Threads, composerPane *composer.Component) *Shell {
 	return &Shell{
-		Threads:  threadsPane,
-		Composer: composerPane,
-		Status:   statusline.New(),
+		Threads:     threadsPane,
+		Composer:    composerPane,
+		Completions: completion.NewMenu(tuistate.Completions),
+		Status:      statusline.New(),
 	}
 }
 
 // Render implements ranch.Component.
 func (s *Shell) Render() ranch.Element {
-	colors := uikit.UseColors()
+	// colors := uikit.UseColors()
+	width := max(ranch.TerminalSize().Width, 1)
+	constraints := ranch.Constraints{MaxWidth: width}
+	composerEl := s.Composer.Render()
+	statusEl := s.Status.Render()
+	menuEl := s.Completions.Render()
+	viewport := 0
+	if s.Fullscreen {
+		chrome := composerEl.Measure(constraints).Height
+		if menuEl != nil {
+			chrome += menuEl.Measure(constraints).Height
+		}
+		if statusEl != nil {
+			chrome += statusEl.Measure(constraints).Height
+		}
+		viewport = max(ranch.TerminalSize().Height-chrome, 0)
+	}
+	s.Threads.SetViewport(viewport)
 	children := []ranch.Element{
 		s.Threads.Render(),
-		ranch.Separator{Color: colors.BorderSubtle},
-		s.Composer.Render(),
+		// ranch.Separator{Color: colors.BorderSubtle},
+		composerEl,
 	}
-	if status := s.Status.Render(); status != nil {
-		children = append(children, status)
+	if menuEl != nil {
+		children = append(children, menuEl)
+	}
+	if statusEl != nil {
+		children = append(children, statusEl)
 	}
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},

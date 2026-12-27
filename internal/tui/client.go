@@ -6,8 +6,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bluespada/ranch"
+
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
+	"github.com/bluespada/ox/internal/tui/commands"
 	"github.com/bluespada/ox/internal/tui/components/threads"
 )
 
@@ -253,13 +256,30 @@ func (a *App) watch(ctx context.Context) {
 			continue
 		}
 		backoff = reconnectInitial
-		for ev := range sub.C {
-			a.noteSeq(ev)
-			a.handleEnvelope(ev)
+		restarted := false
+	events:
+		for {
+			select {
+			case <-ctx.Done():
+				sub.Cancel()
+				return
+			case <-a.restart:
+				restarted = true
+				break events
+			case ev, ok := <-sub.C:
+				if !ok {
+					break events
+				}
+				a.noteSeq(ev)
+				a.handleEnvelope(ev)
+			}
 		}
 		sub.Cancel()
 		if ctx.Err() != nil {
 			return
+		}
+		if restarted {
+			continue
 		}
 		a.dropClient(client)
 		if !waitBackoff(ctx, &backoff) {
@@ -337,6 +357,10 @@ func (a *App) handleEnvelope(ev protocol.Envelope) {
 // subscriber, so each screen shows the same user transcript. Without a
 // connection the row is recorded locally so the UI still works offline.
 func (a *App) submit(text string) {
+	if invocation, ok := commands.Lookup(text); ok {
+		a.execCommand(invocation.Command.Topic, invocation.Args)
+		return
+	}
 	if a.currentClient() == nil && a.dial == nil {
 		a.Threads.Append(threads.Item{Kind: threads.KindUser, Text: text})
 		return
@@ -348,6 +372,58 @@ func (a *App) submit(text string) {
 			a.Threads.AppendError(err.Error())
 		}
 	}()
+}
+
+// execCommand runs a slash command in this client. Commands are local to the
+// screen that issued them, so they never travel over the transport: /quit ends
+// this screen's runtime and /new asks the server for this client's next agent.
+func (a *App) execCommand(topic protocol.Topic, _ string) {
+	switch topic {
+	case protocol.TopicClientExit:
+		ranch.Quit()
+	case protocol.TopicSessionNew:
+		a.newAgent()
+	}
+}
+
+// newAgent asks the server for a fresh agent, clears the transcript, and
+// restarts the watcher on the new agent channel.
+func (a *App) newAgent() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := a.startNewAgent(ctx); err != nil {
+			a.Threads.AppendError(err.Error())
+		}
+	}()
+}
+
+func (a *App) startNewAgent(ctx context.Context) error {
+	a.conn.attachMu.Lock()
+	defer a.conn.attachMu.Unlock()
+	client := a.currentClient()
+	if client == nil {
+		if a.dial == nil {
+			a.Threads.SetItems(nil)
+			return nil
+		}
+		return errors.New("not connected to daemon")
+	}
+	ref, err := client.NewAgent(ctx, "", "", false, a.noSession)
+	if err != nil {
+		return err
+	}
+	a.conn.mu.Lock()
+	a.conn.agentID = ref.ID
+	a.conn.session = ref.SessionID
+	a.conn.seqs = map[protocol.Channel]uint64{protocol.ChannelAgent: ref.Seq}
+	a.conn.mu.Unlock()
+	a.Threads.SetItems(nil)
+	select {
+	case a.restart <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 // send submits text to the bound agent. A submit rejected because the server

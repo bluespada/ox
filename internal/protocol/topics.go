@@ -59,6 +59,7 @@ const (
 	TopicSessionsPicker Topic = "app.sessions_picker"
 	TopicSessionNew     Topic = "app.session_new"
 	TopicAgentClose     Topic = "app.agent_close"
+	TopicClientExit     Topic = "app.client_exit"
 
 	TopicCWDSet     Topic = "app.cwd_set"
 	TopicCWDChanged Topic = "app.cwd_changed"

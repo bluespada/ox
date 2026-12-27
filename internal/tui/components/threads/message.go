@@ -6,28 +6,24 @@ import (
 	"github.com/bluespada/ranch-ui-kit/components"
 )
 
-// userRow is a plain user message row.
-type userRow struct{}
-
-func (*userRow) kind() Kind { return KindUser }
-
-func (*userRow) render(item Item, colors uikit.Colors, _ int) ranch.Element {
+// renderUser renders a plain user message row.
+func renderUser(item Item, colors uikit.Colors) ranch.Element {
 	return ranch.Label("> "+item.Text, ranch.TextStyle{Color: colors.Foreground})
 }
 
-// messageRow is an assistant row that owns its markdown renderer as local
-// state so the document worker survives across frames.
-type messageRow struct {
-	doc components.Markdown
-}
-
-func (*messageRow) kind() Kind { return KindAssistant }
-
-func (m *messageRow) render(item Item, colors uikit.Colors, width int) ranch.Element {
+// renderAssistant renders an assistant row through the row's markdown renderer.
+// A freshly streamed row fades its newest runes in with the opacity effect;
+// once the settle window passes Live returns the still document.
+func (t *Threads) renderAssistant(i int, item Item, colors uikit.Colors, width int, sinceMs int64, streaming bool) ranch.Element {
 	if item.Text == "" {
 		return nil
 	}
-	m.doc.Style = colors.MarkdownStyle()
-	m.doc.Content = item.Text
-	return m.doc.Static(width)
+	doc := t.markdown(i)
+	doc.Style = colors.MarkdownStyle()
+	doc.Effect = components.Opacity
+	doc.Content = item.Text
+	if streaming {
+		return doc.Live(width, int(sinceMs), markdownSpeed)
+	}
+	return doc.Static(width)
 }

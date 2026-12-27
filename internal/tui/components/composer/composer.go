@@ -21,12 +21,16 @@ type state struct {
 // Component is the prompt input. Draft and cursor live in its local store;
 // OnSubmit receives each trimmed submitted text. cursor is the caret the input
 // writes through, owned by the component so the pointer stays valid across
-// frames the way ranch's nvim-keybind example keeps it.
+// frames the way ranch's nvim-keybind example keeps it. OnKey asks the app
+// before built-in editing, so an open menu can take navigation and accept
+// keys. OnQuery reports every draft or caret change so completions update.
 type Component struct {
 	store       *ranch.Store[state]
 	cursor      ranch.InputCursor
 	Placeholder string
 	OnSubmit    func(string)
+	OnKey       func(ranch.Key) bool
+	OnQuery     func(draft string, cursor ranch.InputCursor)
 }
 
 // New returns an empty composer.
@@ -58,9 +62,11 @@ func (c *Component) Render() ranch.Element {
 		Focused:     true,
 		OnChange: func(value string) {
 			c.store.Update(func(s *state) { s.Draft = value })
+			c.notifyQuery()
 		},
 		OnCursorChange: func(next ranch.InputCursor) {
 			c.store.Update(func(s *state) { s.Cursor = next })
+			c.notifyQuery()
 		},
 	}
 }
@@ -70,11 +76,49 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 		if key.Kind == ranch.KeyRelease {
 			return 0, 0, errNotCursorKey
 		}
+		if c.OnKey != nil && c.OnKey(key) {
+			return x, y, nil
+		}
 		if key.Mods == 0 && key.Code == ranch.KeyEnter {
 			c.submit()
 			return x, y, nil
 		}
 		return 0, 0, errNotCursorKey
+	}
+}
+
+// Draft returns the current prompt text.
+func (c *Component) Draft() string {
+	return c.store.Get().Draft
+}
+
+// Replace replaces draft bytes [start, end) with text and moves the caret to
+// the end of text.
+func (c *Component) Replace(start, end int, text string) {
+	current := c.store.Get()
+	start = min(max(start, 0), len(current.Draft))
+	end = min(max(end, start), len(current.Draft))
+	next := current.Draft[:start] + text + current.Draft[end:]
+	cursor := cursorAtOffset(next, start+len(text))
+	c.cursor = cursor
+	c.store.Set(state{Draft: next, Cursor: cursor})
+	c.notifyQuery()
+}
+
+func (c *Component) notifyQuery() {
+	if c.OnQuery == nil {
+		return
+	}
+	current := c.store.Get()
+	c.OnQuery(current.Draft, current.Cursor)
+}
+
+func cursorAtOffset(draft string, offset int) ranch.InputCursor {
+	offset = min(max(offset, 0), len(draft))
+	lineStart := strings.LastIndexByte(draft[:offset], '\n') + 1
+	return ranch.InputCursor{
+		X: max(ranch.StringWidth(draft[lineStart:offset]), 0),
+		Y: strings.Count(draft[:offset], "\n"),
 	}
 }
 
@@ -88,6 +132,7 @@ func (c *Component) submit() {
 		s.Draft = ""
 		s.Cursor = ranch.InputCursor{}
 	})
+	c.notifyQuery()
 	if c.OnSubmit != nil {
 		c.OnSubmit(text)
 	}
