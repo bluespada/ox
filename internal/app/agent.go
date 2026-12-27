@@ -11,7 +11,6 @@ import (
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/providers"
 	"github.com/bluespada/ox/internal/transport"
-	"github.com/bluespada/ox/internal/util/resolve"
 )
 
 // agentService wires one agent.Service to the transport: turn events go out
@@ -54,11 +53,7 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 		}
 	}
 	s := &agentService{id: id, parent: parentID, sessions: sessionsMgr, hub: hub, cancel: cancel}
-	home := ""
-	if resolver, err := resolve.Default(); err == nil {
-		home = resolver.HomeDir()
-	}
-	prompt, err := buildPromptSnapshot(home, rt.cwd)
+	prompt, err := buildPromptSnapshot(userHome(), rt.cwd)
 	if err != nil {
 		cancel()
 		return nil, err

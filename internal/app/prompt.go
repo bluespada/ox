@@ -9,6 +9,7 @@ import (
 	"github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/core/system_prompt"
 	oxruntime "github.com/bluespada/ox/internal/runtime"
+	"github.com/bluespada/ox/internal/util/resolve"
 )
 
 // promptSnapshot holds the disk-derived prompt inputs for one agent. It is
@@ -19,6 +20,16 @@ type promptSnapshot struct {
 	global  []system_prompt.File
 	project []system_prompt.File
 	skills  []skills.Skill
+}
+
+// userHome resolves the home directory that holds global instructions and
+// skills, or "" when it cannot be resolved.
+func userHome() string {
+	resolver, err := resolve.Default()
+	if err != nil {
+		return ""
+	}
+	return resolver.HomeDir()
 }
 
 func buildPromptSnapshot(home, cwd string) (*promptSnapshot, error) {

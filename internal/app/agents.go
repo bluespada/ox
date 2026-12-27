@@ -9,6 +9,7 @@ import (
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/logger"
+	"github.com/bluespada/ox/internal/mention"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 )
@@ -112,6 +113,92 @@ func (p *agentPool) Transcript(_ context.Context, agentID string) ([]protocol.Tr
 		return nil, errors.New("app: unknown agent " + agentID)
 	}
 	return svc.service.Transcript(), nil
+}
+
+// Skills implements transport.Actions: it returns the invocable skills from
+// the agent's current prompt snapshot, the same list the model sees.
+func (p *agentPool) Skills(_ context.Context, agentID string) ([]protocol.Skill, error) {
+	p.mu.RLock()
+	svc := p.byID[agent.ID(agentID)]
+	p.mu.RUnlock()
+	if svc == nil {
+		return nil, errors.New("app: unknown agent " + agentID)
+	}
+	prompt := svc.prompts.Load()
+	if prompt == nil || len(prompt.skills) == 0 {
+		return nil, nil
+	}
+	out := make([]protocol.Skill, 0, len(prompt.skills))
+	for _, skill := range prompt.skills {
+		out = append(out, protocol.Skill{Name: skill.Name, Description: skill.Description})
+	}
+	return out, nil
+}
+
+// Mentions implements transport.Actions: it fuzzy-searches the files under the
+// agent's working directory for @mention completion.
+func (p *agentPool) Mentions(_ context.Context, agentID, query string, limit int) ([]protocol.MentionFile, error) {
+	p.mu.RLock()
+	svc := p.byID[agent.ID(agentID)]
+	p.mu.RUnlock()
+	if svc == nil {
+		return nil, errors.New("app: unknown agent " + agentID)
+	}
+	cwd := p.rt.cwd
+	if prompt := svc.prompts.Load(); prompt != nil && prompt.cwd != "" {
+		cwd = prompt.cwd
+	}
+	files, err := mention.Search(cwd, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]protocol.MentionFile, 0, len(files))
+	for _, file := range files {
+		out = append(out, protocol.MentionFile{Path: file.Path})
+	}
+	return out, nil
+}
+
+// Reload implements transport.Actions: it rebuilds every live agent's prompt
+// snapshot from disk, swaps the pointer so in-flight turns keep the old
+// snapshot and the next turn uses the new one, and publishes the reload topic
+// on each agent channel. Connections, sessions, and provider clients stay
+// alive. Every snapshot is built before any agent is swapped, so a failure
+// leaves all agents on their old snapshot.
+func (p *agentPool) Reload(_ context.Context) (int, error) {
+	p.mu.RLock()
+	agents := make([]*agentService, 0, len(p.order))
+	for _, id := range p.order {
+		if svc := p.byID[id]; svc != nil {
+			agents = append(agents, svc)
+		}
+	}
+	p.mu.RUnlock()
+
+	home := userHome()
+	snapshots := make([]*promptSnapshot, len(agents))
+	for i, svc := range agents {
+		cwd := p.rt.cwd
+		if old := svc.prompts.Load(); old != nil && old.cwd != "" {
+			cwd = old.cwd
+		}
+		prompt, err := buildPromptSnapshot(home, cwd)
+		if err != nil {
+			return 0, err
+		}
+		snapshots[i] = prompt
+	}
+	for i, svc := range agents {
+		svc.prompts.Store(snapshots[i])
+		if p.hub != nil {
+			p.hub.Publish(protocol.Envelope{
+				Channel: protocol.ChannelAgent,
+				AgentID: svc.id.String(),
+				Topic:   protocol.TopicReload,
+			})
+		}
+	}
+	return len(agents), nil
 }
 
 // latestSessionLocked returns the newest stored session ID with at least one

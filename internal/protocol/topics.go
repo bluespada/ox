@@ -37,6 +37,7 @@ const (
 	TopicSettingWrite      Topic = "app.setting_write"
 	TopicSettingLoad       Topic = "app.setting_load"
 	TopicResourceDiscovery Topic = "app.resource_discovery"
+	TopicReload            Topic = "app.reload"
 
 	TopicQueueEnqueued  Topic = "app.queue_enqueued"
 	TopicQueueDelivered Topic = "app.queue_delivered"

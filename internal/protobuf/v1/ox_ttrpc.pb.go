@@ -108,6 +108,9 @@ type ActionsService interface {
 	SubmitInput(context.Context, *InputRequest) (*InputResponse, error)
 	NewAgent(context.Context, *NewAgentRequest) (*NewAgentResponse, error)
 	Transcript(context.Context, *TranscriptRequest) (*TranscriptResponse, error)
+	Skills(context.Context, *SkillsRequest) (*SkillsResponse, error)
+	Mentions(context.Context, *MentionsRequest) (*MentionsResponse, error)
+	Reload(context.Context, *ReloadRequest) (*ReloadResponse, error)
 }
 
 func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
@@ -133,6 +136,27 @@ func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
 					return nil, err
 				}
 				return svc.Transcript(ctx, &req)
+			},
+			"Skills": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req SkillsRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.Skills(ctx, &req)
+			},
+			"Mentions": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req MentionsRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.Mentions(ctx, &req)
+			},
+			"Reload": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req ReloadRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.Reload(ctx, &req)
 			},
 		},
 	})
@@ -167,6 +191,30 @@ func (c *actionsClient) NewAgent(ctx context.Context, req *NewAgentRequest) (*Ne
 func (c *actionsClient) Transcript(ctx context.Context, req *TranscriptRequest) (*TranscriptResponse, error) {
 	var resp TranscriptResponse
 	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Transcript", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) Skills(ctx context.Context, req *SkillsRequest) (*SkillsResponse, error) {
+	var resp SkillsResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Skills", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) Mentions(ctx context.Context, req *MentionsRequest) (*MentionsResponse, error) {
+	var resp MentionsResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Mentions", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) Reload(ctx context.Context, req *ReloadRequest) (*ReloadResponse, error) {
+	var resp ReloadResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Reload", req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

@@ -67,8 +67,44 @@ message TranscriptResponse {
   repeated TranscriptItem items = 1;
 }
 
+message SkillsRequest {
+  string agent_id = 1;
+}
+
+message Skill {
+  string name = 1;
+  string description = 2;
+}
+
+message SkillsResponse {
+  repeated Skill skills = 1;
+}
+
+message MentionsRequest {
+  string agent_id = 1;
+  string query = 2;
+  int32 limit = 3;
+}
+
+message MentionFile {
+  string path = 1;
+}
+
+message MentionsResponse {
+  repeated MentionFile files = 1;
+}
+
+message ReloadRequest {}
+
+message ReloadResponse {
+  uint64 agents = 1;
+}
+
 service Actions {
   rpc SubmitInput(InputRequest) returns (InputResponse);
   rpc NewAgent(NewAgentRequest) returns (NewAgentResponse);
   rpc Transcript(TranscriptRequest) returns (TranscriptResponse);
+  rpc Skills(SkillsRequest) returns (SkillsResponse);
+  rpc Mentions(MentionsRequest) returns (MentionsResponse);
+  rpc Reload(ReloadRequest) returns (ReloadResponse);
 }
