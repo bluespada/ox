@@ -42,8 +42,13 @@ func TestShouldTrackTurnIndicatorFromTurnEvents(t *testing.T) {
 	}
 
 	send(protocol.TopicToolCallEnd, protocol.TurnEvent{Topic: protocol.TopicToolCallEnd, Name: "codemode"})
-	if got := tuistate.Indicator.Get().Status; got != tuistate.StatusWorking {
-		t.Fatalf("status after tool end = %q, want working", got)
+	if got := tuistate.Indicator.Get().Status; got != "grep files" {
+		t.Fatalf("status after tool end = %q, want the tool status kept", got)
+	}
+
+	send(protocol.TopicTextDelta, protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: "hi"})
+	if got := tuistate.Indicator.Get().Status; got != "grep files" {
+		t.Fatalf("status after text delta = %q, want Working only at turn start", got)
 	}
 
 	send(protocol.TopicUsage, protocol.TurnEvent{

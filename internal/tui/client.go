@@ -315,15 +315,12 @@ func (a *App) handleEnvelope(ev protocol.Envelope) {
 		indicators.SetStatus(tuistate.StatusReasoning)
 	case protocol.TopicTextDelta:
 		a.Threads.AppendText(tev.Text)
-		indicators.SetStatus(tuistate.StatusWorking)
 	case protocol.TopicToolCallStart:
 		a.Threads.StartTool(tev.Name, string(tev.Arguments))
 		indicators.SetStatus(toolStatus(tev.Name, tev.Arguments))
 	case protocol.TopicToolCallEnd:
 		a.Threads.FinishTool(tev.Name, tev.Result, tev.Error)
-		indicators.SetStatus(tuistate.StatusWorking)
 	case protocol.TopicToolCallCanceled:
-		indicators.SetStatus(tuistate.StatusWorking)
 	case protocol.TopicUsage:
 		if tev.Usage != nil {
 			indicators.SetUsage(tev.Usage.Input, tev.Usage.Output)
