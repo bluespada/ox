@@ -59,6 +59,8 @@ type Threads struct {
 	// clock ticks while a markdown row settles so the frame redraws the fade.
 	clock *ranch.Store[int64]
 	live  *ranch.Store[liveState]
+	// docsLen is the transcript length docs was last trimmed for.
+	docsLen int
 }
 
 // liveState records when each row last received stream text and whether the
@@ -129,8 +131,11 @@ func (t *Threads) tick() {
 }
 
 func (t *Threads) liveTimes() map[int]int64 {
-	times := make(map[int]int64)
 	s := t.live.Get()
+	if len(s.Times) == 0 {
+		return nil
+	}
+	times := make(map[int]int64, len(s.Times))
 	for index, at := range s.Times {
 		times[index] = at
 	}
@@ -263,12 +268,15 @@ func (t *Threads) Render() ranch.Element {
 	_ = ranch.Use(t.clock, func(v *int64) int64 { return *v })
 	now := time.Now().UnixMilli()
 	live := t.liveTimes()
-	if len(t.docs) > len(items) {
-		clear(t.docs[len(items):])
-		t.docs = t.docs[:len(items)]
-	}
-	if base := max(len(items)-docRetain, 0); len(t.docs) > base {
-		clear(t.docs[:base])
+	if len(t.docs) != t.docsLen {
+		t.docsLen = len(items)
+		if len(t.docs) > len(items) {
+			clear(t.docs[len(items):])
+			t.docs = t.docs[:len(items)]
+		}
+		if base := max(len(items)-docRetain, 0); len(t.docs) > base {
+			clear(t.docs[:base])
+		}
 	}
 	clip := int(t.clip.Load())
 	list := ranch.ListView{
