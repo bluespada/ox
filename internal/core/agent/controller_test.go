@@ -73,7 +73,7 @@ func newTestController(t *testing.T) (*Controller, *recordingObserver, *eventLog
 	t.Helper()
 	obs := &recordingObserver{}
 	events := &eventLog{}
-	c := NewController(ControllerOptions{
+	c := NewController(&ControllerOptions{
 		Context: context.Background(),
 		Observe: obs,
 		Emit:    events.emit,
@@ -82,19 +82,19 @@ func newTestController(t *testing.T) (*Controller, *recordingObserver, *eventLog
 	return c, obs, events
 }
 
-func newLimitedController(t *testing.T, maxItems, maxItemBytes int) (*Controller, *recordingObserver, *eventLog) {
+func newLimitedController(t *testing.T, maxItems, maxItemBytes int) (*Controller, *recordingObserver) {
 	t.Helper()
 	obs := &recordingObserver{}
 	events := &eventLog{}
 	queue := NewOrderedQueue(QueueOneAtATime, QueueOneAtATime, maxItems, maxItemBytes, 0)
-	c := NewController(ControllerOptions{
+	c := NewController(&ControllerOptions{
 		Context: context.Background(),
 		Queue:   queue,
 		Observe: obs,
 		Emit:    events.emit,
 	})
 	t.Cleanup(c.Close)
-	return c, obs, events
+	return c, obs
 }
 
 func TestShouldStartTurnWhenSubmittedWhileIdle(t *testing.T) {
@@ -161,7 +161,7 @@ func TestShouldQueueSteerWhenSubmittedWhileBusy(t *testing.T) {
 }
 
 func TestShouldNoteReasonWhenQueueRejectsMessage(t *testing.T) {
-	c, obs, _ := newLimitedController(t, 1, 0)
+	c, obs := newLimitedController(t, 1, 0)
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var once sync.Once
@@ -188,7 +188,7 @@ func TestShouldNoteReasonWhenQueueRejectsMessage(t *testing.T) {
 }
 
 func TestShouldNoteReasonWhenQueueRejectsOversizeMessage(t *testing.T) {
-	c, obs, _ := newLimitedController(t, 4, 2)
+	c, obs := newLimitedController(t, 4, 2)
 
 	c.Enqueue("too long", ModeSteer)
 	settle(c)
@@ -257,7 +257,7 @@ func TestShouldCancelCurrentAgentWhenCancelCalled(t *testing.T) {
 	c, _, _ := newTestController(t)
 	started := make(chan struct{}, 1)
 	c.setTurn(func(ctx context.Context, _ string, hooks Hooks) error {
-		a := New("a", Options{})
+		a := New("a", &Options{})
 		hooks.OnAgent(a)
 		stream := func(sctx context.Context, _ *protocol.Request) (protocol.Stream, error) {
 			started <- struct{}{}
@@ -359,7 +359,7 @@ func TestShouldKeepTurnBusyWhileMessagesArriveConcurrently(t *testing.T) {
 }
 
 func TestShouldStopOwnerGoroutineWhenClosed(t *testing.T) {
-	c := NewController(ControllerOptions{Context: context.Background()})
+	c := NewController(&ControllerOptions{Context: context.Background()})
 	done := make(chan struct{})
 	go func() {
 		_ = c.Run(context.Background())

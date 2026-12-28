@@ -65,11 +65,13 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 		Sessions: sessionsMgr,
 		Emit: func(ev protocol.TurnEvent) {
 			ev.Agent = id.String()
-			hub.Publish(protocol.Envelope{
+			envelope := protocol.Envelope{
 				Channel: protocol.ChannelAgent,
 				AgentID: id.String(),
 				Topic:   ev.Topic,
-			}.Marshal(ev))
+			}
+			message := envelope.Marshal(ev)
+			hub.Publish(&message)
 		},
 		Setup: turnSetup(rt, opts, &s.prompts),
 	})
@@ -96,7 +98,7 @@ func turnSetup(rt *runtimeService, opts Options, prompts *atomic.Pointer[promptS
 		}
 		system := ""
 		if prompt := prompts.Load(); prompt != nil {
-			system = prompt.build(sel, snapshot.Settings.Shell(), time.Now())
+			system = prompt.build(&sel, snapshot.Settings.Shell(), time.Now())
 		}
 		reasoning := sel.Model.Reasoning != nil && *sel.Model.Reasoning
 		return agent.TurnSetup{

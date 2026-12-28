@@ -28,14 +28,15 @@ func Search(q SessionQuery) ([]Summary, error) {
 	}
 	needle := strings.ToLower(strings.TrimSpace(q.Query))
 	out := make([]Summary, 0, len(summaries))
-	for _, summary := range summaries {
+	for i := range summaries {
+		summary := &summaries[i]
 		if q.CWD != "" && summary.CWD != q.CWD {
 			continue
 		}
 		if needle != "" && !matches(summary, needle) {
 			continue
 		}
-		out = append(out, summary)
+		out = append(out, *summary)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return newer(out[i].UpdatedAt, out[j].UpdatedAt) })
 
@@ -54,7 +55,7 @@ func newer(a, b string) bool {
 	return at.After(bt)
 }
 
-func matches(summary Summary, needle string) bool {
+func matches(summary *Summary, needle string) bool {
 	for _, field := range []string{summary.ID, summary.CWD, summary.Preview} {
 		if strings.Contains(strings.ToLower(field), needle) {
 			return true

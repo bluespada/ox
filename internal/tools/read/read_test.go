@@ -11,18 +11,17 @@ import (
 	"github.com/bluespada/ox/internal/tools"
 )
 
-func writeTestFile(t *testing.T, dir, name, content string) string {
+func writeTestFile(t *testing.T, dir, content string) {
 	t.Helper()
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, "note.txt")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	return path
 }
 
 func TestShouldReadWholeFileWhenOffsetAndLimitOmitted(t *testing.T) {
 	dir := t.TempDir()
-	writeTestFile(t, dir, "note.txt", "alpha\nbeta\ngamma\n")
+	writeTestFile(t, dir, "alpha\nbeta\ngamma\n")
 	tool := New(dir)[0]
 
 	got, err := tool.Call(context.Background(), json.RawMessage(`{"path":"note.txt"}`))
@@ -36,7 +35,7 @@ func TestShouldReadWholeFileWhenOffsetAndLimitOmitted(t *testing.T) {
 
 func TestShouldReadSelectedLinesWhenOffsetAndLimitSet(t *testing.T) {
 	dir := t.TempDir()
-	writeTestFile(t, dir, "note.txt", "alpha\nbeta\ngamma\ndelta\n")
+	writeTestFile(t, dir, "alpha\nbeta\ngamma\ndelta\n")
 	tool := New(dir)[0]
 
 	got, err := tool.Call(context.Background(), json.RawMessage(`{"path":"note.txt","offset":2,"limit":2}`))
@@ -50,7 +49,7 @@ func TestShouldReadSelectedLinesWhenOffsetAndLimitSet(t *testing.T) {
 
 func TestShouldReturnEmptyWhenOffsetIsPastEnd(t *testing.T) {
 	dir := t.TempDir()
-	writeTestFile(t, dir, "note.txt", "alpha\n")
+	writeTestFile(t, dir, "alpha\n")
 	tool := New(dir)[0]
 
 	got, err := tool.Call(context.Background(), json.RawMessage(`{"path":"note.txt","offset":5}`))

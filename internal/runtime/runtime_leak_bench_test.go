@@ -8,7 +8,7 @@ import (
 	"github.com/bluespada/ox/internal/core/bus"
 )
 
-func leakMetrics(tool *CodemodeTool) (uint64, uint32) {
+func leakMetrics(tool *CodemodeTool) (heap uint64, vm uint32) {
 	runtime.GC()
 	runtime.GC()
 	var m runtime.MemStats

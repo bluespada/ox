@@ -135,12 +135,13 @@ func (h *Hub) run() {
 				// replay what the ring still holds instead of nothing.
 				from = 0
 			}
-			for _, ev := range s.ring {
+			for i := range s.ring {
+				ev := &s.ring[i]
 				if ev.Seq <= from || !matches(r.req, ev) {
 					continue
 				}
 				select {
-				case sub.ch <- ev:
+				case sub.ch <- *ev:
 				default:
 				}
 			}
@@ -179,7 +180,7 @@ func (h *Hub) run() {
 				s.ring = append(s.ring[1:], r.ev)
 			}
 			for _, sub := range s.subs {
-				if !matches(sub.req, r.ev) {
+				if !matches(sub.req, &r.ev) {
 					continue
 				}
 				select {
@@ -198,7 +199,7 @@ func (h *Hub) run() {
 
 // Subscribe registers a subscriber for req and returns its queue plus a cancel.
 // After Close it returns a closed channel and a no-op cancel.
-func (h *Hub) Subscribe(req protocol.SubscribeRequest) (<-chan protocol.Envelope, func()) {
+func (h *Hub) Subscribe(req protocol.SubscribeRequest) (events <-chan protocol.Envelope, cancel func()) {
 	reply := make(chan subscriptionReply, 1)
 	select {
 	case h.subscribe <- subscribeRequest{req: req, reply: reply}:
@@ -239,17 +240,17 @@ func (h *Hub) Subscribers(channel protocol.Channel, agentID string) int {
 // Publish assigns the next sequence on the event's channel, records and fans
 // out the event, and returns its sequence. A slow subscriber drops the event
 // instead of blocking the publisher. Publish after Close returns zero.
-func (h *Hub) Publish(ev protocol.Envelope) uint64 {
+func (h *Hub) Publish(ev *protocol.Envelope) uint64 {
 	reply := make(chan uint64, 1)
 	select {
-	case h.publish <- publishRequest{ev: ev, reply: reply}:
+	case h.publish <- publishRequest{ev: *ev, reply: reply}:
 	case <-h.stop:
 		return 0
 	}
 	return <-reply
 }
 
-func matches(req protocol.SubscribeRequest, ev protocol.Envelope) bool {
+func matches(req protocol.SubscribeRequest, ev *protocol.Envelope) bool {
 	if req.AgentID != "" && ev.AgentID != req.AgentID {
 		return false
 	}

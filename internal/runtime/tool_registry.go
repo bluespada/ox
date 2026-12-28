@@ -103,7 +103,7 @@ func (r *FunctionRegistry) Search(query string, limit int) []FunctionInfo {
 		out = append(out, FunctionInfo{
 			Name:        definition.Name,
 			Description: definition.Description,
-			Call:        FunctionSignature(definition),
+			Call:        FunctionSignature(&definition),
 			Example:     example,
 		})
 	}
@@ -114,7 +114,7 @@ func (r *FunctionRegistry) rebuildIndex() {
 	docs := make([]bm25.Document, 0, len(r.list))
 	for _, tool := range r.list {
 		definition := tool.Definition()
-		docs = append(docs, bm25.Document{ID: definition.Name, Text: searchableText(definition)})
+		docs = append(docs, bm25.Document{ID: definition.Name, Text: searchableText(&definition)})
 	}
 	index, err := bm25.New(docs, bm25.DefaultOptions())
 	if err != nil {
@@ -124,12 +124,13 @@ func (r *FunctionRegistry) rebuildIndex() {
 	r.index = index
 }
 
-func searchableText(definition tools.FunctionDefinition) string {
+func searchableText(definition *tools.FunctionDefinition) string {
 	var builder strings.Builder
 	builder.WriteString(definition.Name)
 	builder.WriteByte(' ')
 	builder.WriteString(definition.Description)
-	for _, parameter := range definition.Parameters {
+	for i := range definition.Parameters {
+		parameter := &definition.Parameters[i]
 		builder.WriteByte(' ')
 		builder.WriteString(parameter.Name)
 		builder.WriteByte(' ')

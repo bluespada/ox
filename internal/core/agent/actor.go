@@ -8,12 +8,12 @@ const DefaultCapacity = 1024
 
 // NewActor builds the actor that owns one agent's State. apply is the state
 // machine: every message passes through it on the owner goroutine.
-func NewActor(initial State, capacity int, apply func(*State, Message)) (*state.Actor[State, Message], error) {
+func NewActor(initial *State, capacity int, apply func(*State, Message)) (*state.Actor[State, Message], error) {
 	if initial.Queue == nil {
 		initial.Queue = NewOrderedQueue(QueueOneAtATime, QueueOneAtATime, 0, 0, 0)
 	}
 	initial.Status = StatusIdle
-	return state.New(initial, capacity, apply)
+	return state.New(*initial, capacity, apply)
 }
 
 // read runs fn against the live state through the actor.

@@ -4,9 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/bluespada/ox/internal/protocol"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/param"
+
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // GenerateImages sends one image generation request through the OpenAI
@@ -30,7 +31,8 @@ func (c *Client) GenerateImages(ctx context.Context, req protocol.ImageRequest) 
 		return protocol.ImageResponse{}, err
 	}
 	out := protocol.ImageResponse{Images: make([]protocol.GeneratedImage, 0, len(res.Data))}
-	for _, img := range res.Data {
+	for i := range res.Data {
+		img := &res.Data[i]
 		out.Images = append(out.Images, protocol.GeneratedImage{
 			Data:          img.B64JSON,
 			MediaType:     imageMediaType(string(res.OutputFormat)),

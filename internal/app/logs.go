@@ -19,12 +19,13 @@ import (
 func streamLogsToHub(hub *transport.Hub) func() {
 	return logger.Observe(func(level, scope, message string) {
 		ev := protocol.Envelope{Channel: protocol.ChannelLogs, Topic: protocol.TopicLogLine}
-		hub.Publish(ev.Marshal(protocol.LogLine{
+		marshaled := ev.Marshal(protocol.LogLine{
 			Time:    time.Now(),
 			Level:   level,
 			Scope:   scope,
 			Message: message,
-		}))
+		})
+		hub.Publish(&marshaled)
 	})
 }
 

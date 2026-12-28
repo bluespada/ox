@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/qjs"
+
+	"github.com/bluespada/ox/internal/logger"
 )
 
 var logScope = logger.NewScope("runtime")

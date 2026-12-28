@@ -10,7 +10,7 @@ func TestShouldRejectUnknownDefaultEffortWhenDecodingSettings(t *testing.T) {
 }
 
 func TestShouldFitEffortToOfferedLevels(t *testing.T) {
-	model := Model{Efforts: []string{"low", "high"}}
+	model := &Model{Efforts: []string{"low", "high"}}
 	cases := []struct {
 		wish string
 		want string
@@ -31,14 +31,14 @@ func TestShouldFitEffortToOfferedLevels(t *testing.T) {
 }
 
 func TestShouldOfferEveryLevelWhenModelEffortsEmpty(t *testing.T) {
-	model := Model{}
+	model := &Model{}
 	if got := model.ModelEfforts(); len(got) != len(EffortLevels) {
 		t.Fatalf("ModelEfforts() = %v, want every level", got)
 	}
 	if !EffortOffered(model, "max") {
 		t.Fatal("EffortOffered(max) = false, want true for default model")
 	}
-	if EffortOffered(Model{Efforts: []string{"low"}}, "high") {
+	if EffortOffered(&Model{Efforts: []string{"low"}}, "high") {
 		t.Fatal("EffortOffered(high) = true, want false when only low is offered")
 	}
 }

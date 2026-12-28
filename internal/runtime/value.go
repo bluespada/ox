@@ -13,16 +13,16 @@ import (
 const maxValueDepth = 64
 
 // ValidateValue checks the value against the default kind registry.
-func ValidateValue(value protocol.Value) error {
+func ValidateValue(value *protocol.Value) error {
 	return defaultRegistry.ValidateValue(value)
 }
 
 // ValidateValue checks the value against a specific kind registry.
-func (r *Registry) ValidateValue(value protocol.Value) error {
+func (r *Registry) ValidateValue(value *protocol.Value) error {
 	return r.validateValue(value, 0)
 }
 
-func (r *Registry) validateValue(value protocol.Value, depth int) error {
+func (r *Registry) validateValue(value *protocol.Value, depth int) error {
 	if depth > maxValueDepth {
 		return newError(ErrInvalidValue, msgDepthExceeded, maxValueDepth)
 	}
@@ -56,7 +56,7 @@ func (r *Registry) validateValue(value protocol.Value, depth int) error {
 		if value.Values != nil {
 			return newError(ErrInvalidValue, msgUnexpectedValues, value.Kind)
 		}
-		return r.validateValue(*value.Items, depth+1)
+		return r.validateValue(value.Items, depth+1)
 	case protocol.KindObject:
 		if value.Items != nil {
 			return newError(ErrInvalidValue, msgUnexpectedItems, value.Kind)
@@ -65,7 +65,8 @@ func (r *Registry) validateValue(value protocol.Value, depth int) error {
 			return newError(ErrInvalidValue, msgUnexpectedValues, value.Kind)
 		}
 		seen := make(map[string]struct{}, len(value.Properties))
-		for _, property := range value.Properties {
+		for i := range value.Properties {
+			property := &value.Properties[i]
 			if property.Name == "" {
 				return newError(ErrInvalidValue, msgPropertyName)
 			}
@@ -73,7 +74,7 @@ func (r *Registry) validateValue(value protocol.Value, depth int) error {
 				return newError(ErrInvalidValue, msgDuplicateProperty, property.Name)
 			}
 			seen[property.Name] = struct{}{}
-			if err := r.validateValue(property.Value, depth+1); err != nil {
+			if err := r.validateValue(&property.Value, depth+1); err != nil {
 				return newError(ErrInvalidValue, msgPropertyValue, property.Name, err)
 			}
 		}
@@ -88,7 +89,7 @@ func (r *Registry) validateValue(value protocol.Value, depth int) error {
 		if len(value.Properties) > 0 {
 			return newError(ErrInvalidValue, msgUnexpectedProps, value.Kind)
 		}
-		return r.validateValue(*value.Values, depth+1)
+		return r.validateValue(value.Values, depth+1)
 	default:
 		// A custom non-scalar kind defines its own nested semantics.
 		return nil
@@ -97,13 +98,13 @@ func (r *Registry) validateValue(value protocol.Value, depth int) error {
 
 // TypeScript renders the value as a TypeScript type using the default kind
 // registry. Unknown kinds render as unknown.
-func TypeScript(value protocol.Value) string {
+func TypeScript(value *protocol.Value) string {
 	return TypeScriptWith(defaultRegistry, value)
 }
 
 // TypeScriptWith renders the value as a TypeScript type using a specific kind
 // registry.
-func TypeScriptWith(registry *Registry, value protocol.Value) string {
+func TypeScriptWith(registry *Registry, value *protocol.Value) string {
 	if len(value.Enum) > 0 {
 		parts := make([]string, 0, len(value.Enum))
 		for _, item := range value.Enum {
@@ -121,7 +122,7 @@ func TypeScriptWith(registry *Registry, value protocol.Value) string {
 	case protocol.KindArray:
 		item := "unknown"
 		if value.Items != nil {
-			item = TypeScriptWith(registry, *value.Items)
+			item = TypeScriptWith(registry, value.Items)
 		}
 		return "Array<" + item + ">"
 	case protocol.KindObject:
@@ -129,7 +130,8 @@ func TypeScriptWith(registry *Registry, value protocol.Value) string {
 			return "{}"
 		}
 		parts := make([]string, 0, len(value.Properties))
-		for _, property := range value.Properties {
+		for i := range value.Properties {
+			property := &value.Properties[i]
 			name := property.Name
 			if !isIdentifier(name) {
 				encoded, err := json.Marshal(name)
@@ -141,13 +143,13 @@ func TypeScriptWith(registry *Registry, value protocol.Value) string {
 			if !property.Required {
 				optional = "?"
 			}
-			parts = append(parts, name+optional+": "+TypeScriptWith(registry, property.Value))
+			parts = append(parts, name+optional+": "+TypeScriptWith(registry, &property.Value))
 		}
 		return "{ " + strings.Join(parts, "; ") + " }"
 	case protocol.KindMap:
 		values := "unknown"
 		if value.Values != nil {
-			values = TypeScriptWith(registry, *value.Values)
+			values = TypeScriptWith(registry, value.Values)
 		}
 		return "Record<string, " + values + ">"
 	}

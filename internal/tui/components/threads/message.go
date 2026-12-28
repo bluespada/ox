@@ -12,14 +12,14 @@ const gutterWidth = 2
 
 // assistantGutter is the dim bullet drawn in front of an assistant row, the
 // same agent gutter the kit's codex example uses.
-func assistantGutter(colors uikit.Colors) ranch.Element {
+func assistantGutter(colors *uikit.Colors) ranch.Element {
 	return ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground, Dim: true}, Child: "•"}
 }
 
 // renderUser renders a user row through the row's markdown renderer so the
 // prompt text keeps markdown formatting. A heavy bar on the left spans every
 // line the markdown wraps to, so the prompt reads as one block.
-func (t *Threads) renderUser(i int, item Item, colors uikit.Colors, width int) ranch.Element {
+func (t *Threads) renderUser(i int, item Item, colors *uikit.Colors, width int) ranch.Element {
 	if item.Text == "" {
 		return nil
 	}
@@ -43,7 +43,7 @@ func (t *Threads) renderUser(i int, item Item, colors uikit.Colors, width int) r
 // behind the agent bullet. A freshly streamed row fades its newest runes in
 // with the opacity effect; once the settle window passes Live returns the still
 // document.
-func (t *Threads) renderAssistant(i int, item Item, colors uikit.Colors, width int, sinceMs int64, streaming bool) ranch.Element {
+func (t *Threads) renderAssistant(i int, item Item, colors *uikit.Colors, width int, sinceMs int64, streaming bool) ranch.Element {
 	if item.Text == "" {
 		return nil
 	}

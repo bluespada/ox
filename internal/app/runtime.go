@@ -27,7 +27,7 @@ func newRuntimeService(cwd string) *runtimeService {
 }
 
 func (r *runtimeService) shutdown() {
-	_ = r.manager.Shutdown(nil)
+	_ = r.manager.Shutdown(nil) //nolint:staticcheck // nil waits on the runtime's bounded shutdown timeout
 }
 
 func (r *runtimeService) functions() []tools.Function {

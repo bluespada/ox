@@ -89,7 +89,6 @@ const (
 
 	// JSON and document deltas.
 	msgTrailingJSON             = "trailing JSON data"
-	msgJSONNotObject            = "JSON value is not an object"
 	msgInvalidPathIndexQ        = "invalid path index %q"
 	msgInvalidPathIndexV        = "invalid path index %v"
 	msgInvalidPathSegment       = "invalid path segment %v"

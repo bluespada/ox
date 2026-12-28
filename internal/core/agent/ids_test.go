@@ -127,7 +127,7 @@ func TestShouldFailWhenReaderIsEmpty(t *testing.T) {
 }
 
 func TestShouldKeepIDWhenAgentIsBuilt(t *testing.T) {
-	a := New("agent-1", Options{})
+	a := New("agent-1", &Options{})
 
 	if got := a.ID(); got != "agent-1" {
 		t.Errorf("ID() = %q, want agent-1", got)

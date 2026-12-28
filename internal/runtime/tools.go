@@ -8,7 +8,7 @@ import (
 
 // ValidateFunction checks the function name, parameters, return type, and
 // examples.
-func ValidateFunction(tool tools.FunctionDefinition) error {
+func ValidateFunction(tool *tools.FunctionDefinition) error {
 	if tool.Name == "" {
 		return newError(ErrInvalidTool, msgNameRequired)
 	}
@@ -18,7 +18,8 @@ func ValidateFunction(tool tools.FunctionDefinition) error {
 		}
 	}
 	seen := make(map[string]struct{}, len(tool.Parameters))
-	for _, parameter := range tool.Parameters {
+	for i := range tool.Parameters {
+		parameter := &tool.Parameters[i]
 		if parameter.Name == "" {
 			return newError(ErrInvalidParameter, msgParameterName)
 		}
@@ -29,11 +30,11 @@ func ValidateFunction(tool tools.FunctionDefinition) error {
 			return newError(ErrInvalidParameter, msgDuplicateParam, parameter.Name)
 		}
 		seen[parameter.Name] = struct{}{}
-		if err := ValidateValue(parameter.Value); err != nil {
+		if err := ValidateValue(&parameter.Value); err != nil {
 			return newError(ErrInvalidParameter, msgParameterValue, parameter.Name, err)
 		}
 	}
-	if err := ValidateValue(tool.Returns); err != nil {
+	if err := ValidateValue(&tool.Returns); err != nil {
 		return newError(ErrInvalidTool, msgReturnValue, err)
 	}
 	for index, example := range tool.Examples {
@@ -47,22 +48,23 @@ func ValidateFunction(tool tools.FunctionDefinition) error {
 // FunctionSignature renders the function as a TypeScript-like call signature
 // with an async return type, for example
 // "search(query: string, limit?: number): Promise<Array<string>>".
-func FunctionSignature(tool tools.FunctionDefinition) string {
+func FunctionSignature(tool *tools.FunctionDefinition) string {
 	parameters := make([]string, 0, len(tool.Parameters))
-	for _, parameter := range tool.Parameters {
+	for i := range tool.Parameters {
+		parameter := &tool.Parameters[i]
 		optional := ""
 		if !parameter.Required {
 			optional = "?"
 		}
-		parameters = append(parameters, parameter.Name+optional+": "+TypeScript(parameter.Value))
+		parameters = append(parameters, parameter.Name+optional+": "+TypeScript(&parameter.Value))
 	}
-	return tool.Name + "(" + strings.Join(parameters, ", ") + "): Promise<" + TypeScript(tool.Returns) + ">"
+	return tool.Name + "(" + strings.Join(parameters, ", ") + "): Promise<" + TypeScript(&tool.Returns) + ">"
 }
 
 // FunctionDeclaration renders the description as a doc comment followed by
 // the call signature. It returns the signature alone when the function has no
 // description.
-func FunctionDeclaration(tool tools.FunctionDefinition) string {
+func FunctionDeclaration(tool *tools.FunctionDefinition) string {
 	signature := FunctionSignature(tool)
 	if tool.Description == "" {
 		return signature

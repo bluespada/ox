@@ -25,7 +25,7 @@ type connection struct {
 // dialDaemon attaches to the ipc daemon. When allowStart is set it starts the
 // daemon in its own detached foreground serve process if none is listening;
 // reconnect dials pass false.
-func dialDaemon(ctx context.Context, opts DaemonOptions, allowStart bool) (*transport.Client, error) {
+func dialDaemon(ctx context.Context, opts *DaemonOptions, allowStart bool) (*transport.Client, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

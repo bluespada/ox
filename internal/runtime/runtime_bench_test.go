@@ -69,7 +69,7 @@ func BenchmarkBindTools(b *testing.B) {
 		b.Fatal(err)
 	}
 	rt := tool.currentRuntime()
-	callCtx := func() context.Context { return context.Background() }
+	callCtx := context.Background
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

@@ -16,7 +16,7 @@ func TestShouldStopAfterResponseWhenToolUseHasNoToolCalls(t *testing.T) {
 	}}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{Tools: []ModelTool{&fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}}}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{Tools: []ModelTool{&fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}}}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -39,7 +39,7 @@ func TestShouldRunConsecutiveToolRoundsWhenModelCallsToolsTwice(t *testing.T) {
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -80,7 +80,7 @@ func TestShouldReturnCallbackErrorBeforeRunningToolWhenStartEventFails(t *testin
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	stopErr := errors.New("stop")
 
-	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
+	steps, err := New("", &Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		if ev.Type == protocol.EventToolCallStart {
 			return stopErr
 		}

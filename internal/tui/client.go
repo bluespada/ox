@@ -178,7 +178,7 @@ func (a *App) lastSeq(channel protocol.Channel) uint64 {
 	return a.conn.Get().Seqs.At(channel)
 }
 
-func (a *App) noteSeq(ev protocol.Envelope) {
+func (a *App) noteSeq(ev *protocol.Envelope) {
 	if ev.Seq == 0 {
 		return
 	}
@@ -248,8 +248,8 @@ func (a *App) watch(ctx context.Context) {
 				if !ok {
 					break events
 				}
-				a.noteSeq(ev)
-				a.handleEnvelope(ev)
+				a.noteSeq(&ev)
+				a.handleEnvelope(&ev)
 			}
 		}
 		sub.Cancel()
@@ -297,7 +297,7 @@ func waitBackoff(ctx context.Context, backoff *time.Duration) bool {
 	return true
 }
 
-func (a *App) handleEnvelope(ev protocol.Envelope) {
+func (a *App) handleEnvelope(ev *protocol.Envelope) {
 	var tev protocol.TurnEvent
 	if err := ev.Decode(&tev); err != nil {
 		return

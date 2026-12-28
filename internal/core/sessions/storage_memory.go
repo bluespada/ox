@@ -177,19 +177,15 @@ func addressKey(address DocumentAddress) string {
 	return fmt.Sprintf("[%q,%s,%s]", address.Kind, scope, key)
 }
 
-func recordAddressKey(record DocumentCreate) string {
+func recordAddressKey(record *DocumentCreate) string {
 	return addressKey(DocumentAddress{Kind: record.Kind, Scope: record.Scope, Key: record.Key})
 }
 
-func recordScopeKey(record DocumentRecord) string {
-	return recordAddressKey(record.Create())
-}
-
-func isCurrentOnly(record DocumentRecord) bool {
+func isCurrentOnly(record *DocumentRecord) bool {
 	return record.Scope.Kind != "conversation" || record.History == "latest"
 }
 
-func isAliveAt(record DocumentRecord, at DocumentPoint) bool {
+func isAliveAt(record *DocumentRecord, at DocumentPoint) bool {
 	if at.Current {
 		return record.RetiredAt == nil
 	}
@@ -258,13 +254,13 @@ func (s *MemoryStorage) PrepareCommit(writes []StorageWrite, seq Seq) (*Prepared
 	}
 	detached := make([]StorageWrite, len(writes))
 	for i := range writes {
-		detached[i] = cloneStorageWrite(writes[i])
+		detached[i] = *cloneStorageWrite(&writes[i])
 	}
 	resolved := make([]StorageWrite, 0, len(detached))
 	for i := range detached {
 		write := detached[i]
 		if write.Type == WriteDocumentCopy {
-			resolvedWrite, err := s.resolveDocumentCopy(write, detached)
+			resolvedWrite, err := s.resolveDocumentCopy(&write, detached)
 			if err != nil {
 				return nil, err
 			}
@@ -285,7 +281,7 @@ func (s *MemoryStorage) PrepareCommit(writes []StorageWrite, seq Seq) (*Prepared
 	return &PreparedCommit{storage: s, writes: resolved, actions: actions, seq: seq}, nil
 }
 
-func (s *MemoryStorage) resolveDocumentCopy(write StorageWrite, batch []StorageWrite) (StorageWrite, error) {
+func (s *MemoryStorage) resolveDocumentCopy(write *StorageWrite, batch []StorageWrite) (StorageWrite, error) {
 	changed := map[DocumentID]bool{}
 	for _, candidate := range batch {
 		switch candidate.Type {
@@ -460,7 +456,7 @@ func (s *MemoryStorage) applyDocumentActions(actions map[DocumentID]documentActi
 			stored = &storedDocumentState{record: record, revisions: []documentRevision{{content: *action.content, seq: seq}}}
 			s.state.recordTypes[ID(id)] = "document"
 			s.state.documents[id] = stored
-			key := recordAddressKey(*action.create)
+			key := recordAddressKey(action.create)
 			address := s.state.documentAddresses[key]
 			if address == nil {
 				address = &documentAddressIndex{}
@@ -473,7 +469,7 @@ func (s *MemoryStorage) applyDocumentActions(actions map[DocumentID]documentActi
 			s.state.documentIDsByScope[scope] = scopeIDs
 			s.raiseID(ID(id))
 		} else if action.content != nil && stored != nil {
-			if action.content.Kind == "base" && isCurrentOnly(stored.record) {
+			if action.content.Kind == "base" && isCurrentOnly(&stored.record) {
 				stored.revisions = []documentRevision{{content: *action.content, seq: seq}}
 			} else {
 				stored.revisions = append(stored.revisions, documentRevision{content: *action.content, seq: seq})
@@ -484,12 +480,13 @@ func (s *MemoryStorage) applyDocumentActions(actions map[DocumentID]documentActi
 				retired := seq
 				stored.record.RetiredAt = &retired
 			}
-			if stored != nil && isCurrentOnly(stored.record) {
+			if stored != nil && isCurrentOnly(&stored.record) {
 				stored.revisions = nil
 			}
 		}
 		if stored != nil && (action.create != nil || action.retire) {
-			address := s.state.documentAddresses[recordAddressKey(stored.record.Create())]
+			create := stored.record.Create()
+			address := s.state.documentAddresses[recordAddressKey(&create)]
 			if address != nil {
 				if action.retire && address.currentID != nil && *address.currentID == id {
 					address.currentID = nil
@@ -649,9 +646,10 @@ func (s *MemoryStorage) checkDocumentActions(actions map[DocumentID]documentActi
 		}
 		var key string
 		if action.create == nil {
-			key = recordAddressKey(existing.record.Create())
+			create := existing.record.Create()
+			key = recordAddressKey(&create)
 		} else {
-			key = recordAddressKey(*action.create)
+			key = recordAddressKey(action.create)
 		}
 		currentID := s.state.documentAddresses[key]
 		live, set := liveCounts[key]
@@ -692,10 +690,10 @@ func (s *MemoryStorage) Conversation(_ context.Context, id ConversationID) (*Con
 	}
 	record, ok := s.state.conversations[id]
 	if !ok {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil result means not found
 	}
-	copy := cloneConversation(record)
-	return &copy, nil
+	cloned := cloneConversation(record)
+	return &cloned, nil
 }
 
 func (s *MemoryStorage) ScanConversations(_ context.Context, query ConversationQuery, limit int, cursor *Cursor) (Page[ConversationRecord], error) {
@@ -746,10 +744,9 @@ func (s *MemoryStorage) Entry(_ context.Context, id EntryID) (*StoredEntry, erro
 	}
 	entry, ok := s.state.entries[id]
 	if !ok {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil result means not found
 	}
-	copy := cloneEntry(entry)
-	return &StoredEntry{Entry: copy, CommitSeq: s.state.entryCommitSeq[id]}, nil
+	return &StoredEntry{Entry: *cloneEntry(&entry), CommitSeq: s.state.entryCommitSeq[id]}, nil
 }
 
 func (s *MemoryStorage) VisibleEntry(_ context.Context, conversationID ConversationID, id EntryID) (*StoredEntry, error) {
@@ -761,11 +758,10 @@ func (s *MemoryStorage) VisibleEntry(_ context.Context, conversationID Conversat
 	}
 	for _, entry := range s.visibleEntries(conversationID, id, id) {
 		if entry.ID == id {
-			copy := cloneEntry(entry)
-			return &StoredEntry{Entry: copy, CommitSeq: s.state.entryCommitSeq[id]}, nil
+			return &StoredEntry{Entry: *cloneEntry(&entry), CommitSeq: s.state.entryCommitSeq[id]}, nil
 		}
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // nil result means not found
 }
 
 func (s *MemoryStorage) FindLatestHeadMarker(_ context.Context, conversationID ConversationID, atOrBefore *EntryID) (*EntryRecord, error) {
@@ -776,7 +772,7 @@ func (s *MemoryStorage) FindLatestHeadMarker(_ context.Context, conversationID C
 		return nil, requestError(msgUnknownConversation, conversationID)
 	}
 	currentID := conversationID
-	var upperEntryID uint64 = ^uint64(0)
+	upperEntryID := ^uint64(0)
 	if atOrBefore != nil {
 		upperEntryID = uint64(*atOrBefore)
 	}
@@ -785,12 +781,11 @@ func (s *MemoryStorage) FindLatestHeadMarker(_ context.Context, conversationID C
 		index := upperBound(ids, EntryID(upperEntryID)) - 1
 		if index >= 0 {
 			entry := s.state.entries[ids[index]]
-			copy := cloneEntry(entry)
-			return &copy, nil
+			return cloneEntry(&entry), nil
 		}
 		conversation := s.state.conversations[currentID]
 		if conversation.Parent == nil {
-			return nil, nil
+			return nil, nil //nolint:nilnil // nil result means not found
 		}
 		if uint64(conversation.Parent.At) < upperEntryID {
 			upperEntryID = uint64(conversation.Parent.At)
@@ -826,15 +821,17 @@ func (s *MemoryStorage) ScanEntries(_ context.Context, query EntryQuery, limit i
 	}
 	var values []EntryRecord
 	if order == Descending {
-		for _, entry := range s.visibleEntries(query.ConversationID, minID, maxID) {
-			values = append(values, cloneEntry(entry))
+		entries := s.visibleEntries(query.ConversationID, minID, maxID)
+		for i := range entries {
+			values = append(values, *cloneEntry(&entries[i]))
 			if len(values) > limit {
 				break
 			}
 		}
 	} else {
-		for _, entry := range s.visibleEntriesAscending(query.ConversationID, minID, maxID) {
-			values = append(values, cloneEntry(entry))
+		entries := s.visibleEntriesAscending(query.ConversationID, minID, maxID)
+		for i := range entries {
+			values = append(values, *cloneEntry(&entries[i]))
 			if len(values) > limit {
 				break
 			}
@@ -920,10 +917,9 @@ func (s *MemoryStorage) Task(_ context.Context, id TaskID) (*TaskRecord, error) 
 	}
 	record, ok := s.state.tasks[id]
 	if !ok {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil result means not found
 	}
-	copy := cloneTask(record)
-	return &copy, nil
+	return cloneTask(&record), nil
 }
 
 func (s *MemoryStorage) ScanTasks(_ context.Context, query TaskQuery, limit int, cursor *Cursor) (Page[TaskRecord], error) {
@@ -961,7 +957,7 @@ func (s *MemoryStorage) ScanTasks(_ context.Context, query TaskQuery, limit int,
 		if query.Background != nil && record.Background != *query.Background {
 			continue
 		}
-		values = append(values, cloneTask(record))
+		values = append(values, *cloneTask(&record))
 		if len(values) > limit {
 			break
 		}
@@ -975,10 +971,9 @@ func (s *MemoryStorage) Submission(_ context.Context, id SubmissionID) (*Submiss
 	}
 	record, ok := s.state.submissions[id]
 	if !ok {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil result means not found
 	}
-	copy := cloneSubmission(record)
-	return &copy, nil
+	return cloneSubmission(&record), nil
 }
 
 func (s *MemoryStorage) ScanSubmissions(_ context.Context, query SubmissionQuery, limit int, cursor *Cursor) (Page[SubmissionRecord], error) {
@@ -1007,7 +1002,7 @@ func (s *MemoryStorage) ScanSubmissions(_ context.Context, query SubmissionQuery
 		if query.ConversationID != nil && record.ConversationID != *query.ConversationID {
 			continue
 		}
-		values = append(values, cloneSubmission(record))
+		values = append(values, *cloneSubmission(&record))
 		if len(values) > limit {
 			break
 		}
@@ -1021,15 +1016,14 @@ func (s *MemoryStorage) SubmissionByRequest(_ context.Context, conversationID Co
 	}
 	requests := s.state.submissionIDsByRequest[conversationID]
 	if requests == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil result means not found
 	}
 	id, ok := requests[requestID]
 	if !ok {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil result means not found
 	}
 	record := s.state.submissions[id]
-	copy := cloneSubmission(record)
-	return &copy, nil
+	return cloneSubmission(&record), nil
 }
 
 func (s *MemoryStorage) FindDocument(_ context.Context, address DocumentAddress, at DocumentPoint) (*DocumentRecord, error) {
@@ -1038,24 +1032,22 @@ func (s *MemoryStorage) FindDocument(_ context.Context, address DocumentAddress,
 	}
 	index := s.state.documentAddresses[addressKey(address)]
 	if index == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil result means not found
 	}
 	if at.Current {
 		if index.currentID == nil {
-			return nil, nil
+			return nil, nil //nolint:nilnil // nil result means not found
 		}
 		record := s.state.documents[*index.currentID].record
-		copy := cloneDocumentRecord(record)
-		return &copy, nil
+		return cloneDocumentRecord(&record), nil
 	}
 	for _, id := range index.ids {
 		record := s.state.documents[id].record
-		if isAliveAt(record, at) {
-			copy := cloneDocumentRecord(record)
-			return &copy, nil
+		if isAliveAt(&record, at) {
+			return cloneDocumentRecord(&record), nil
 		}
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // nil result means not found
 }
 
 func (s *MemoryStorage) Document(_ context.Context, id DocumentID, at DocumentPoint) (*StoredDocument, error) {
@@ -1064,10 +1056,10 @@ func (s *MemoryStorage) Document(_ context.Context, id DocumentID, at DocumentPo
 	}
 	stored := s.materializeDocument(id, at)
 	if stored == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil result means not found
 	}
 	return &StoredDocument{
-		Record:          cloneDocumentRecord(stored.Record),
+		Record:          *cloneDocumentRecord(&stored.Record),
 		Version:         stored.Version,
 		Value:           cloneJSONObject(stored.Value),
 		DeltasSinceBase: stored.DeltasSinceBase,
@@ -1079,10 +1071,10 @@ func (s *MemoryStorage) materializeDocument(id DocumentID, at DocumentPoint) *St
 	if !ok {
 		return nil
 	}
-	if !at.Current && isCurrentOnly(stored.record) {
+	if !at.Current && isCurrentOnly(&stored.record) {
 		return nil
 	}
-	if !isAliveAt(stored.record, at) {
+	if !isAliveAt(&stored.record, at) {
 		return nil
 	}
 	revisions := stored.revisions
@@ -1156,8 +1148,8 @@ func (s *MemoryStorage) ScanDocuments(_ context.Context, query DocumentQuery, li
 		if query.Kind != "" && record.Kind != query.Kind {
 			continue
 		}
-		if isAliveAt(record, query.At) {
-			values = append(values, cloneDocumentRecord(record))
+		if isAliveAt(&record, query.At) {
+			values = append(values, *cloneDocumentRecord(&record))
 		}
 		if len(values) > limit {
 			break

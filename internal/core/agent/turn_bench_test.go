@@ -30,7 +30,7 @@ func BenchmarkRunTurn(b *testing.B) {
 	turn := benchTurn(statelessStream())
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+		if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 			b.Fatalf("RunTurn() error = %v", err)
 		}
 	}
@@ -40,7 +40,7 @@ func BenchmarkRunTurnWithOutput(b *testing.B) {
 	turn := benchTurn(statelessStream())
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := RunTurn(context.Background(), turn, &discardOutput{writer: io.Discard}); err != nil {
+		if _, err := RunTurn(context.Background(), &turn, &discardOutput{writer: io.Discard}); err != nil {
 			b.Fatalf("RunTurn() error = %v", err)
 		}
 	}

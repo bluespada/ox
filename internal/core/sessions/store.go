@@ -339,7 +339,7 @@ func sessionDirName(timestamp, sessionID string) string {
 	return "session-" + fileTimestamp + "_" + sessionID
 }
 
-func findSessionDir(root, sessionID string) (dir string, legacyPath string, err error) {
+func findSessionDir(root, sessionID string) (dir, legacyPath string, err error) {
 	dirMatches, err := filepath.Glob(filepath.Join(root, "*", "session-*_"+sessionID))
 	if err != nil {
 		return "", "", newError(msgFindSession, err)
@@ -416,24 +416,21 @@ func (s *Store) AppendMessage(message *protocol.Message, meta MessageMeta) (Entr
 	if err != nil {
 		return Entry{}, err
 	}
-	return entryProjection(entry), nil
+	return entryProjection(&entry), nil
 }
 
 func (s *Store) appendMessage(message *protocol.Message, meta MessageMeta) (EntryRecord, error) {
 	if message == nil {
 		return EntryRecord{}, newError(msgMessageRequired)
 	}
-	normalized, err := normalizeMessage(message)
-	if err != nil {
-		return EntryRecord{}, err
-	}
+	normalized := normalizeMessage(message)
 	if err := validateTransportMessage(normalized); err != nil {
 		return EntryRecord{}, err
 	}
 	data := s.encodeMessageData(meta)
 	var record EntryRecord
-	err = s.session.Commit(context.Background(), func(tx *Tx) error {
-		appended, err := tx.AppendEntry(s.conversationID, EntryDraft{
+	err := s.session.Commit(context.Background(), func(tx *Tx) error {
+		appended, err := tx.AppendEntry(s.conversationID, &EntryDraft{
 			Kind:  "message",
 			Model: []protocol.Message{*normalized},
 			Data:  data,
@@ -456,10 +453,7 @@ func (s *Store) StageMessage(message *protocol.Message, meta MessageMeta) (Entry
 	if message == nil {
 		return Entry{}, newError(msgMessageRequired)
 	}
-	normalized, err := normalizeMessage(message)
-	if err != nil {
-		return Entry{}, err
-	}
+	normalized := normalizeMessage(message)
 	if err := validateTransportMessage(normalized); err != nil {
 		return Entry{}, err
 	}
@@ -493,7 +487,7 @@ func (s *Store) CommitTurn() error {
 			if err := validateTransportMessage(&message); err != nil {
 				return err
 			}
-			if _, err := tx.AppendEntry(s.conversationID, EntryDraft{
+			if _, err := tx.AppendEntry(s.conversationID, &EntryDraft{
 				Kind:  "message",
 				Model: []protocol.Message{message},
 				Data:  s.encodeMessageData(pending[i].meta),
@@ -528,15 +522,17 @@ func (s *Store) LiveEntries() []Entry {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
 	entries := s.Entries()
-	for _, pending := range s.pending {
-		copied := cloneMessages([]protocol.Message{pending.message})[0]
+	for i := range s.pending {
+		message := s.pending[i].message
+		meta := s.pending[i].meta
+		copied := cloneMessages([]protocol.Message{message})[0]
 		entries = append(entries, Entry{
 			Type:       KindMessage,
 			Message:    &copied,
-			Model:      pending.meta.Model,
-			StopReason: pending.meta.StopReason,
-			Error:      pending.meta.Error,
-			Usage:      cloneUsagePointer(pending.meta.Usage),
+			Model:      meta.Model,
+			StopReason: meta.StopReason,
+			Error:      meta.Error,
+			Usage:      cloneUsagePointer(meta.Usage),
 		})
 	}
 	return entries
@@ -550,7 +546,7 @@ func (s *Store) Entries() []Entry {
 	}
 	entries := make([]Entry, 0, len(records))
 	for _, record := range records {
-		entries = append(entries, entryProjection(record))
+		entries = append(entries, entryProjection(&record))
 	}
 	return entries
 }
@@ -797,7 +793,7 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 					}
 				}
 			}
-			appended, err := tx.AppendEntry(RootConversationID, draft)
+			appended, err := tx.AppendEntry(RootConversationID, &draft)
 			if err != nil {
 				return err
 			}
@@ -949,7 +945,7 @@ func OpenStoreReadOnly(dir, sessionID string) (*Store, error) {
 	return store, nil
 }
 
-func entryProjection(record EntryRecord) Entry {
+func entryProjection(record *EntryRecord) Entry {
 	var message *protocol.Message
 	if len(record.Model) > 0 {
 		copied := cloneMessages(record.Model[:1])[0]
@@ -1019,7 +1015,7 @@ func cloneUsagePointer(usage *protocol.Usage) *protocol.Usage {
 	return &copied
 }
 
-func normalizeMessage(message *protocol.Message) (*protocol.Message, error) {
+func normalizeMessage(message *protocol.Message) *protocol.Message {
 	copied := *message
 	if len(message.ToolCalls) > 0 {
 		copied.ToolCalls = make([]protocol.ToolCall, len(message.ToolCalls))
@@ -1038,7 +1034,7 @@ func normalizeMessage(message *protocol.Message) (*protocol.Message, error) {
 			copied.ToolCalls[i] = call
 		}
 	}
-	return &copied, nil
+	return &copied
 }
 
 func validateTransportMessage(message *protocol.Message) error {
@@ -1170,7 +1166,7 @@ func migrateLegacySession(root, legacyPath string, opts StoreOptions) (string, e
 			if err := validateTransportMessage(&message); err != nil {
 				return err
 			}
-			if _, err := tx.AppendEntry(RootConversationID, EntryDraft{
+			if _, err := tx.AppendEntry(RootConversationID, &EntryDraft{
 				Kind:  "message",
 				Model: []protocol.Message{message},
 				Data: encodeMessageDataAt(MessageMeta{

@@ -33,7 +33,7 @@ func TestShouldBuildSystemPromptWithContextAndSkills(t *testing.T) {
 		t.Fatalf("buildPromptSnapshot() error = %v", err)
 	}
 	sel := config.Selection{ProviderID: "openai", ModelID: "gpt-5"}
-	got := snapshot.build(sel, "/bin/zsh", time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC))
+	got := snapshot.build(&sel, "/bin/zsh", time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC))
 	for _, want := range []string{
 		"<system>",
 		"codemode",

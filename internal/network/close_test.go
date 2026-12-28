@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -20,16 +21,16 @@ func TestShouldCloseListenersAndRejectOpsWhenMemoryCloses(t *testing.T) {
 	}()
 	select {
 	case err := <-accepted:
-		if err != ErrClosed {
+		if !errors.Is(err, ErrClosed) {
 			t.Fatalf("Accept() error = %v, want ErrClosed", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Accept did not return after Close")
 	}
-	if _, err := mem.Listen("after-close"); err != ErrClosed {
+	if _, err := mem.Listen("after-close"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Listen() after Close error = %v, want ErrClosed", err)
 	}
-	if _, err := mem.Dial(context.Background(), "close-test"); err != ErrClosed {
+	if _, err := mem.Dial(context.Background(), "close-test"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Dial() after Close error = %v, want ErrClosed", err)
 	}
 	mem.Close()

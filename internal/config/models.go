@@ -45,14 +45,14 @@ type ModelCost struct {
 	CacheWrite float64 `json:"cacheWrite"`
 }
 
-func (c ModelCost) validate() error {
+func (c *ModelCost) validate() error {
 	if c.Input < 0 || c.Output < 0 || c.CacheRead < 0 || c.CacheWrite < 0 {
 		return fmt.Errorf("%w: negative cost", ErrInvalidModels)
 	}
 	return nil
 }
 
-func (m Model) validate() error {
+func (m *Model) validate() error {
 	if m.MaxContext < 0 || m.MaxOutput < 0 {
 		return fmt.Errorf("%w: negative token limit", ErrInvalidModels)
 	}

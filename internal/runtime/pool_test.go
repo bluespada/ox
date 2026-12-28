@@ -200,9 +200,7 @@ func TestShouldLetOnePoolWorkerStealQueuedJobsFromAnother(t *testing.T) {
 			t.Fatalf("Submit() error = %v", err)
 		}
 	}
-	select {
-	case <-time.After(50 * time.Millisecond):
-	}
+	time.Sleep(50 * time.Millisecond)
 	if got := started.Load(); got != 2 {
 		t.Errorf("jobs running at once = %d, want 2 (both workers busy)", got)
 	}

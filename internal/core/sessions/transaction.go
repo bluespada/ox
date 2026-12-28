@@ -66,13 +66,9 @@ func (t *Tx) guardRead(operation string) error {
 	return nil
 }
 
-func (t *Tx) addWrite(write StorageWrite) {
-	t.writes = append(t.writes, write)
-}
-
-func (t *Tx) addTableWrite(write StorageWrite) {
+func (t *Tx) addTableWrite(write *StorageWrite) {
 	t.hasTableWrite = true
-	t.writes = append(t.writes, write)
+	t.writes = append(t.writes, *write)
 }
 
 // Conversation returns one committed conversation.
@@ -92,8 +88,7 @@ func (t *Tx) Entry(id EntryID) (*EntryRecord, error) {
 	if err != nil || stored == nil {
 		return nil, err
 	}
-	copy := cloneEntry(stored.Entry)
-	return &copy, nil
+	return cloneEntry(&stored.Entry), nil
 }
 
 // Task returns one committed task.
@@ -102,8 +97,7 @@ func (t *Tx) Task(id TaskID) (*TaskRecord, error) {
 		return nil, err
 	}
 	if staged, ok := t.tasks[id]; ok {
-		copy := cloneTask(*staged)
-		return &copy, nil
+		return cloneTask(staged), nil
 	}
 	return t.storage().Task(t.ctx, id)
 }
@@ -142,7 +136,7 @@ func (t *Tx) LatestEntryID(conversationID ConversationID) (*EntryID, error) {
 		return nil, err
 	}
 	if len(page.Items) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // no marker means the conversation has no head entry
 	}
 	id := page.Items[0].ID
 	return &id, nil
@@ -162,8 +156,7 @@ func (t *Tx) Submission(id SubmissionID) (*SubmissionRecord, error) {
 		return nil, err
 	}
 	if staged, ok := t.submissions[id]; ok {
-		copy := cloneSubmission(*staged)
-		return &copy, nil
+		return cloneSubmission(staged), nil
 	}
 	return t.storage().Submission(t.ctx, id)
 }
@@ -191,10 +184,10 @@ func (t *Tx) CreateRootConversation() (*ConversationRecord, error) {
 	if existing != nil {
 		return nil, newError(msgIDBelongsToConversation, RootConversationID)
 	}
-	t.addTableWrite(StorageWrite{Type: WriteConversation, Conversation: &record})
-	copy := record
-	t.createdConversations[record.ID] = &copy
-	return &copy, nil
+	t.addTableWrite(&StorageWrite{Type: WriteConversation, Conversation: &record})
+	cloned := record
+	t.createdConversations[record.ID] = &cloned
+	return &cloned, nil
 }
 
 func (t *Tx) createConversation(ownership ConversationOwnership, parent *ConversationParent) (*ConversationRecord, error) {
@@ -222,10 +215,10 @@ func (t *Tx) createConversation(ownership ConversationOwnership, parent *Convers
 		return nil, err
 	}
 	record := ConversationRecord{ID: ConversationID(idValue), Parent: parent, Owner: owner}
-	t.addTableWrite(StorageWrite{Type: WriteConversation, Conversation: &record})
-	copy := cloneConversation(record)
-	t.createdConversations[record.ID] = &copy
-	return &copy, nil
+	t.addTableWrite(&StorageWrite{Type: WriteConversation, Conversation: &record})
+	cloned := cloneConversation(record)
+	t.createdConversations[record.ID] = &cloned
+	return &cloned, nil
 }
 
 // ForkConversation creates a history fork at one concrete visible entry.
@@ -288,7 +281,7 @@ func (t *Tx) prepareForkCopies(entryConversationID, parentConversationID Convers
 					History: source.History,
 					Fork:    source.Fork,
 				}
-				t.forkCopies[addressKey(recordAddress(record))] = &forkCopy{
+				t.forkCopies[addressKey(recordAddress(&record))] = &forkCopy{
 					record: record,
 					source: DocumentCopySource{ID: source.ID, At: at},
 				}
@@ -324,14 +317,13 @@ func (t *Tx) requireConversation(id ConversationID) error {
 // committed state without applying the public ReadAfterWrite rule.
 func (t *Tx) latestTask(id TaskID) (*TaskRecord, error) {
 	if staged, ok := t.tasks[id]; ok {
-		copy := cloneTask(*staged)
-		return &copy, nil
+		return cloneTask(staged), nil
 	}
 	return t.storage().Task(t.ctx, id)
 }
 
 // AppendEntry appends one immutable entry to a conversation.
-func (t *Tx) AppendEntry(conversationID ConversationID, draft EntryDraft) (*EntryRecord, error) {
+func (t *Tx) AppendEntry(conversationID ConversationID, draft *EntryDraft) (*EntryRecord, error) {
 	if draft.Kind == "" {
 		return nil, newError(msgEntryKindRequired)
 	}
@@ -356,11 +348,11 @@ func (t *Tx) AppendEntry(conversationID ConversationID, draft EntryDraft) (*Entr
 		head := id
 		record.Head = &head
 	}
-	t.addTableWrite(StorageWrite{Type: WriteEntry, Entry: &record})
+	t.addTableWrite(&StorageWrite{Type: WriteEntry, Entry: &record})
 	return &record, nil
 }
 
-func recordAddress(record DocumentCreate) DocumentAddress {
+func recordAddress(record *DocumentCreate) DocumentAddress {
 	return DocumentAddress{Kind: record.Kind, Scope: record.Scope, Key: record.Key}
 }
 
@@ -382,7 +374,8 @@ func (t *Tx) CreateTask(spec TaskSpec, options TaskOptions) (TaskID, error) {
 	}
 	var owner *TaskID
 	var conversationID ConversationID
-	if options.Ownership.Kind == "task" {
+	switch options.Ownership.Kind {
+	case "task":
 		ownerTask, err := t.latestTask(options.Ownership.TaskID)
 		if err != nil {
 			return 0, err
@@ -405,12 +398,12 @@ func (t *Tx) CreateTask(spec TaskSpec, options TaskOptions) (TaskID, error) {
 		conversationID = ownerTask.ConversationID
 		id := options.Ownership.TaskID
 		owner = &id
-	} else if options.Ownership.Kind == "ownerless" || options.Ownership.Kind == "" {
+	case "ownerless", "":
 		if options.ConversationID == nil {
 			return 0, newError(msgCreateTaskConversation)
 		}
 		conversationID = *options.ConversationID
-	} else {
+	default:
 		return 0, newError(msgUnknownTaskOwnership, options.Ownership.Kind)
 	}
 	if err := t.requireConversation(conversationID); err != nil {
@@ -437,7 +430,7 @@ func (t *Tx) CreateTask(spec TaskSpec, options TaskOptions) (TaskID, error) {
 }
 
 // CreateSubmission creates one raw submission record with a fresh ID.
-func (t *Tx) CreateSubmission(create SubmissionCreate) (*SubmissionRecord, error) {
+func (t *Tx) CreateSubmission(create *SubmissionCreate) (*SubmissionRecord, error) {
 	if err := t.requireConversation(create.ConversationID); err != nil {
 		return nil, err
 	}
@@ -460,8 +453,7 @@ func (t *Tx) CreateSubmission(create SubmissionCreate) (*SubmissionRecord, error
 		Detail:         cloneRaw(create.Detail),
 	}
 	t.submissions[id] = &record
-	copy := cloneSubmission(record)
-	return &copy, nil
+	return cloneSubmission(&record), nil
 }
 
 func cloneSubmissionNotify(notify *SubmissionNotify) *SubmissionNotify {
@@ -474,8 +466,7 @@ func cloneSubmissionNotify(notify *SubmissionNotify) *SubmissionNotify {
 
 func (t *Tx) currentSubmission(id SubmissionID) (*SubmissionRecord, error) {
 	if staged, ok := t.submissions[id]; ok {
-		copy := cloneSubmission(*staged)
-		return &copy, nil
+		return cloneSubmission(staged), nil
 	}
 	committed, err := t.storage().Submission(t.ctx, id)
 	if err != nil {
@@ -493,7 +484,9 @@ func submissionSettled(record *SubmissionRecord) bool {
 
 // SetTask replaces one task record in this transaction. Tasks change their own
 // state through it; a live replacement keeps memos staged earlier.
-func (t *Tx) SetTask(record TaskRecord) error {
+func (t *Tx) SetTask(record *TaskRecord) error {
+	copied := *record
+	record = &copied
 	if record.ID == 0 || record.Kind == "" || record.Version < 1 {
 		return newError(msgTaskIdentityRequired)
 	}
@@ -532,8 +525,7 @@ func (t *Tx) SetTask(record TaskRecord) error {
 	if record.EndedAt == nil && record.State.Status == TaskTerminal {
 		record.EndedAt = &now
 	}
-	record = cloneTask(record)
-	t.tasks[record.ID] = &record
+	t.tasks[record.ID] = cloneTask(record)
 	return nil
 }
 
@@ -762,11 +754,11 @@ func (t *Tx) finalize() error {
 	sort.Slice(taskIDs, func(i, j int) bool { return taskIDs[i] < taskIDs[j] })
 	terminalTasks := map[TaskID]bool{}
 	for _, id := range taskIDs {
-		record := cloneTask(*t.tasks[id])
+		record := cloneTask(t.tasks[id])
 		if record.State.Status == TaskTerminal {
 			terminalTasks[id] = true
 		}
-		t.writes = append(t.writes, StorageWrite{Type: WriteTask, Task: &record})
+		t.writes = append(t.writes, StorageWrite{Type: WriteTask, Task: record})
 	}
 	if len(terminalTasks) > 0 {
 		retiring := map[DocumentID]bool{}
@@ -809,8 +801,7 @@ func (t *Tx) finalize() error {
 	}
 	sort.Slice(submissionIDs, func(i, j int) bool { return submissionIDs[i] < submissionIDs[j] })
 	for _, id := range submissionIDs {
-		record := cloneSubmission(*t.submissions[id])
-		t.writes = append(t.writes, StorageWrite{Type: WriteSubmission, Submission: &record})
+		t.writes = append(t.writes, StorageWrite{Type: WriteSubmission, Submission: cloneSubmission(t.submissions[id])})
 	}
 	copyKeys := make([]string, 0, len(t.forkCopies))
 	for key := range t.forkCopies {

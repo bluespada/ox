@@ -54,9 +54,7 @@ func (s *Shell) Render() ranch.Element {
 		if menuEl != nil {
 			chrome += menuEl.Measure(constraints).Height
 		}
-		if statusEl != nil {
-			chrome += statusEl.Measure(constraints).Height
-		}
+		chrome += statusEl.Measure(constraints).Height
 		viewport = max(ranch.TerminalSize().Height-chrome, 0)
 	}
 	s.Threads.SetViewport(viewport)
@@ -70,9 +68,7 @@ func (s *Shell) Render() ranch.Element {
 	if menuEl != nil {
 		children = append(children, menuEl)
 	}
-	if statusEl != nil {
-		children = append(children, statusEl)
-	}
+	children = append(children, statusEl)
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Gap: 1},
 		Children: children,

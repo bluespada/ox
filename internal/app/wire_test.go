@@ -55,7 +55,7 @@ func TestShouldMapDaemonSettingsIntoStartOptions(t *testing.T) {
 }
 
 func TestShouldRejectUDPBeforeSpawningDaemon(t *testing.T) {
-	err := startDaemon(context.Background(), DaemonOptions{Mode: config.DaemonUDP})
+	err := startDaemon(context.Background(), &DaemonOptions{Mode: config.DaemonUDP})
 	if !errors.Is(err, ErrDaemonUDPUnimplemented) {
 		t.Fatalf("startDaemon(udp) error = %v, want ErrDaemonUDPUnimplemented", err)
 	}

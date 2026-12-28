@@ -48,7 +48,7 @@ type ControllerOptions struct {
 }
 
 // NewController builds a controller and starts its owner loop on opts.Context.
-func NewController(opts ControllerOptions) *Controller {
+func NewController(opts *ControllerOptions) *Controller {
 	ctx := opts.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -68,7 +68,7 @@ func NewController(opts ControllerOptions) *Controller {
 	c.setTurn(opts.Turn)
 	c.setGate(opts.Gate)
 	initial := State{ID: opts.ID, ParentID: opts.ParentID, Queue: queue}
-	actor, err := NewActor(initial, opts.Capacity, func(s *State, m Message) {
+	actor, err := NewActor(&initial, opts.Capacity, func(s *State, m Message) {
 		c.exec(Apply(s, m))
 	})
 	if err != nil {

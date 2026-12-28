@@ -46,7 +46,7 @@ func TestShouldStampAgentAndSequenceOnPublishedEventsWhenTurnRuns(t *testing.T) 
 	var got []protocol.TurnEvent
 	turn := Turn{AgentID: "agent-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	if len(got) != 3 {
@@ -80,7 +80,7 @@ func TestShouldContinueSequenceWhenTurnGivenSeq(t *testing.T) {
 	var got []protocol.TurnEvent
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Seq: seq, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	if len(got) == 0 || got[0].Seq != 2 {
@@ -99,7 +99,7 @@ func TestShouldPublishReasoningEventWithTextWhenReasoningDeltaArrives(t *testing
 	var got []protocol.TurnEvent
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	if got[0].Topic != protocol.EventReasoningDelta || got[0].Text != "think" {
@@ -115,7 +115,7 @@ func TestShouldSkipEmptyReasoningDeltaWhenDeltaEmpty(t *testing.T) {
 	var got []protocol.TurnEvent
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	for _, ev := range got {
@@ -133,7 +133,7 @@ func TestShouldPublishTextAndNewlineOnceWhenTextDeltaThenDone(t *testing.T) {
 	out := &recordingOutput{}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
 
-	if _, err := RunTurn(context.Background(), turn, out); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, out); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	if strings.Join(out.text, "") != "hi" {
@@ -151,7 +151,7 @@ func TestShouldNotWriteNewlineWhenNoTextPrinted(t *testing.T) {
 	out := &recordingOutput{}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
 
-	if _, err := RunTurn(context.Background(), turn, out); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, out); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	if len(out.lines) != 0 {
@@ -175,7 +175,7 @@ func TestShouldPublishToolEventsAndLinesWhenToolRuns(t *testing.T) {
 		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
-	if _, err := RunTurn(context.Background(), turn, out); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, out); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	if len(got) != 5 {
@@ -197,7 +197,7 @@ func TestShouldPublishTurnEndWithErrorWhenStreamFails(t *testing.T) {
 	var got []protocol.TurnEvent
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err == nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err == nil {
 		t.Fatal("RunTurn() error = nil, want boom")
 	}
 	last := got[len(got)-1]
@@ -219,7 +219,7 @@ func TestShouldPublishTurnCanceledWhenAgentCanceled(t *testing.T) {
 		Emit:  func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
-	if _, err := RunTurn(context.Background(), turn, nil); !errors.Is(err, ErrCanceled) {
+	if _, err := RunTurn(context.Background(), &turn, nil); !errors.Is(err, ErrCanceled) {
 		t.Fatalf("RunTurn() error = %v, want ErrCanceled", err)
 	}
 	last := got[len(got)-1]
@@ -236,7 +236,7 @@ func TestShouldAppendNewlineWhenPrintedTextThenStreamFails(t *testing.T) {
 	out := &recordingOutput{}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
 
-	if _, err := RunTurn(context.Background(), turn, out); err == nil {
+	if _, err := RunTurn(context.Background(), &turn, out); err == nil {
 		t.Fatal("RunTurn() error = nil, want boom")
 	}
 	if len(out.lines) != 1 {
@@ -266,7 +266,7 @@ func TestShouldApplyCostAndReportUsageToHookWhenStepHasUsage(t *testing.T) {
 		}},
 	}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	if gotUsage == nil || gotUsage.Cost != cost {
@@ -290,7 +290,7 @@ func TestShouldReturnBorrowErrorBeforeRunningWhenBorrowFails(t *testing.T) {
 		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
-	if _, err := RunTurn(context.Background(), turn, nil); !errors.Is(err, borrowErr) {
+	if _, err := RunTurn(context.Background(), &turn, nil); !errors.Is(err, borrowErr) {
 		t.Fatalf("RunTurn() error = %v, want no slot", err)
 	}
 	if len(script.requests) != 0 {
@@ -312,7 +312,7 @@ func TestShouldReleaseBorrowedToolWhenTurnFails(t *testing.T) {
 		},
 	}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err == nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err == nil {
 		t.Fatal("RunTurn() error = nil, want boom")
 	}
 	if released != 1 {
@@ -331,7 +331,7 @@ func TestShouldAppendUserAndStepsToStoreWhenStoreSet(t *testing.T) {
 	}}}
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Store: store, UserText: "hi"}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	entries := store.Entries()
@@ -359,7 +359,7 @@ func TestShouldReturnStepErrorAndPublishTurnEndWhenOnStepFails(t *testing.T) {
 		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
-	if _, err := RunTurn(context.Background(), turn, nil); !errors.Is(err, stopErr) {
+	if _, err := RunTurn(context.Background(), &turn, nil); !errors.Is(err, stopErr) {
 		t.Fatalf("RunTurn() error = %v, want stop", err)
 	}
 	last := got[len(got)-1]
@@ -375,7 +375,7 @@ func TestShouldUseDiscardOutputWhenOutputNil(t *testing.T) {
 	}}}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v, want nil with default discard output", err)
 	}
 }
@@ -455,7 +455,7 @@ func TestShouldAccumulateLiveUsageIntoTheTurnTotal(t *testing.T) {
 		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
 
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	var totals [][2]int
@@ -485,7 +485,7 @@ func TestShouldPublishStepAndTurnUsageWithDuration(t *testing.T) {
 	}}}
 	var got []protocol.TurnEvent
 	turn := Turn{AgentID: "agent-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	var usage *protocol.TurnEvent

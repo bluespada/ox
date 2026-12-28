@@ -7,12 +7,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bluespada/ox/internal/protocol"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/packages/respjson"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/shared"
+
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 type completionsCall struct {

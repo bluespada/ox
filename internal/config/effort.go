@@ -12,7 +12,7 @@ func ValidEffort(level string) bool { return protocol.ValidEffort(level) }
 
 // ModelEfforts returns the levels model offers. A model with none configured
 // offers every accepted level.
-func (m Model) ModelEfforts() []string {
+func (m *Model) ModelEfforts() []string {
 	if len(m.Efforts) == 0 {
 		return EffortLevels
 	}
@@ -22,7 +22,7 @@ func (m Model) ModelEfforts() []string {
 // FitEffort maps a saved or flag effort onto the levels model offers: the
 // level itself when offered, else the highest offered level at or below it on
 // EffortLevels, else the lowest offered level. An empty wish returns empty.
-func FitEffort(model Model, wish string) string {
+func FitEffort(model *Model, wish string) string {
 	levels := model.ModelEfforts()
 	if wish == "" || len(levels) == 0 {
 		return wish
@@ -67,7 +67,7 @@ func FitEffort(model Model, wish string) string {
 }
 
 // EffortOffered reports whether model offers level.
-func EffortOffered(model Model, level string) bool {
+func EffortOffered(model *Model, level string) bool {
 	for _, offered := range model.ModelEfforts() {
 		if offered == level {
 			return true

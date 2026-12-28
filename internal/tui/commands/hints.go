@@ -19,7 +19,7 @@ func HintRow(hints ...Hint) ranch.Element {
 	colors := uikit.UseColors()
 	children := make([]ranch.Element, 0, len(hints))
 	for _, item := range hints {
-		children = append(children, hint(item.Icon, item.Label, max(item.Width, 1), colors))
+		children = append(children, hint(item.Icon, item.Label, max(item.Width, 1), &colors))
 	}
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
@@ -40,7 +40,7 @@ func Hints() ranch.Element {
 	)
 }
 
-func hint(icon, label string, width int, colors uikit.Colors) ranch.Element {
+func hint(icon, label string, width int, colors *uikit.Colors) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
 		Children: []ranch.Element{

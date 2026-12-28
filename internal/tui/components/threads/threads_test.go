@@ -75,14 +75,14 @@ func TestShouldPulseTheToolGlyphWhileRunningAndColorItByResult(t *testing.T) {
 		Danger:     ranch.ColorHex("FF0000"),
 		Success:    ranch.ColorHex("00FF00"),
 	}
-	running, ok := renderTool(Item{Kind: KindTool, Name: "shell", Running: true}, colors, false).(components.MessageContent)
+	running, ok := renderTool(Item{Kind: KindTool, Name: "shell", Running: true}, &colors, false).(components.MessageContent)
 	if !ok {
 		t.Fatal("renderTool = not a MessageContent")
 	}
 	if running.Finished || running.PrefixStyle != components.PrefixPulsating {
 		t.Fatalf("running tool = %+v, want a pulsing prefix", running)
 	}
-	failed, ok := renderTool(Item{Kind: KindTool, Name: "shell", Failed: true}, colors, false).(components.MessageContent)
+	failed, ok := renderTool(Item{Kind: KindTool, Name: "shell", Failed: true}, &colors, false).(components.MessageContent)
 	if !ok {
 		t.Fatal("renderTool = not a MessageContent")
 	}
@@ -165,6 +165,27 @@ func TestShouldShowReasoningMarkdownWhenExpanded(t *testing.T) {
 	}
 }
 
+func TestShouldHideStreamingReasoningUntilExpanded(t *testing.T) {
+	previous := tuistate.View.Get()
+	t.Cleanup(func() { tuistate.View.Set(previous) })
+	tuistate.View.Update(func(s *tuistate.ViewState) { s.ShowReasoning = false })
+	pane := New()
+	h := rentest.Render(t, pane, rentest.Size{Width: 60, Height: 12})
+	defer h.Close()
+
+	pane.AppendReasoning("secret thought")
+	if !h.WaitText("Thought") {
+		t.Fatalf("screen = %q, want the collapsed reasoning row while streaming", h.Text())
+	}
+	if strings.Contains(h.Text(), "secret thought") {
+		t.Fatalf("screen = %q, want streaming reasoning hidden while collapsed", h.Text())
+	}
+	tuistate.View.Update(func(s *tuistate.ViewState) { s.ShowReasoning = true })
+	if !h.WaitText("secret thought") {
+		t.Fatalf("screen = %q, want streaming reasoning shown after Ctrl+T", h.Text())
+	}
+}
+
 func TestShouldRoundThoughtDurationUpToSeconds(t *testing.T) {
 	if got := formatThoughtDuration(200); got != "1s" {
 		t.Fatalf("formatThoughtDuration(200) = %q, want 1s", got)
@@ -176,7 +197,7 @@ func TestShouldRoundThoughtDurationUpToSeconds(t *testing.T) {
 
 func TestShouldPaintEveryReasoningMarkdownColorMuted(t *testing.T) {
 	muted := ranch.ColorHex("808080")
-	pal := mutedMarkdownStyle(uikit.Colors{Muted: muted}).Palette
+	pal := mutedMarkdownStyle(&uikit.Colors{Muted: muted}).Palette
 	for i, heading := range pal.Headings {
 		if heading != muted {
 			t.Fatalf("heading %d = %v, want muted", i, heading)

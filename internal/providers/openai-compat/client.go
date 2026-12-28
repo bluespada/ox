@@ -7,9 +7,10 @@ import (
 	"io"
 	"strings"
 
-	"github.com/bluespada/ox/internal/protocol"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 const noToolOutput = "(no tool output)"

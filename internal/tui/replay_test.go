@@ -48,7 +48,8 @@ func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 		{Kind: protocol.TranscriptAssistant, Text: "old answer"},
 	}})
 	stale := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTextDelta}
-	hub.Publish(stale.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " stale"}))
+	staleEvent := stale.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " stale"})
+	hub.Publish(&staleEvent)
 
 	app := NewTUI(Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -67,7 +68,8 @@ func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	app.subscribe(ctx)
 
 	fresh := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTextDelta}
-	hub.Publish(fresh.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " fresh"}))
+	freshEvent := fresh.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " fresh"})
+	hub.Publish(&freshEvent)
 	waitFor(t, "fresh delta", func() bool { return strings.Contains(transcriptText(app), "fresh") })
 
 	want := []threads.Item{

@@ -22,27 +22,6 @@ func decodeJSON(data []byte, out any) error {
 	return nil
 }
 
-// decodeJSONValue decodes one JSON value with exact numbers.
-func decodeJSONValue(data []byte) (any, error) {
-	var value any
-	if err := decodeJSON(data, &value); err != nil {
-		return nil, err
-	}
-	return value, nil
-}
-
-// decodeJSONObject decodes one JSON object.
-func decodeJSONObject(data []byte) (JSONObject, error) {
-	var object JSONObject
-	if err := decodeJSON(data, &object); err != nil {
-		return nil, err
-	}
-	if object == nil {
-		return nil, newError(msgJSONNotObject)
-	}
-	return object, nil
-}
-
 // cloneJSON deep-copies a decoded JSON value.
 func cloneJSON(value any) any {
 	switch typed := value.(type) {
@@ -86,8 +65,8 @@ func cloneRaw(raw json.RawMessage) json.RawMessage {
 }
 
 // cloneEntry copies an entry record and all its referenced data.
-func cloneEntry(entry EntryRecord) EntryRecord {
-	out := entry
+func cloneEntry(entry *EntryRecord) *EntryRecord {
+	out := *entry
 	out.Model = cloneMessages(entry.Model)
 	out.Data = cloneRaw(entry.Data)
 	out.Head = cloneEntryID(entry.Head)
@@ -98,7 +77,7 @@ func cloneEntry(entry EntryRecord) EntryRecord {
 			out.Edits[i] = ContextEdit{Target: edit.Target, Action: edit.Action, Messages: cloneMessages(edit.Messages)}
 		}
 	}
-	return out
+	return &out
 }
 
 func cloneMessages(messages []protocol.Message) []protocol.Message {
@@ -149,8 +128,8 @@ func cloneConversation(record ConversationRecord) ConversationRecord {
 	return out
 }
 
-func cloneTask(record TaskRecord) TaskRecord {
-	out := record
+func cloneTask(record *TaskRecord) *TaskRecord {
+	out := *record
 	out.Trace = cloneRaw(record.Trace)
 	out.Input = cloneRaw(record.Input)
 	out.State.Checkpoint = cloneRaw(record.State.Checkpoint)
@@ -189,11 +168,11 @@ func cloneTask(record TaskRecord) TaskRecord {
 		value := *record.Restarts
 		out.Restarts = &value
 	}
-	return out
+	return &out
 }
 
-func cloneSubmission(record SubmissionRecord) SubmissionRecord {
-	out := record
+func cloneSubmission(record *SubmissionRecord) *SubmissionRecord {
+	out := *record
 	out.Trace = cloneRaw(record.Trace)
 	out.Detail = cloneRaw(record.Detail)
 	if record.Notify != nil {
@@ -208,7 +187,7 @@ func cloneSubmission(record SubmissionRecord) SubmissionRecord {
 		answer := *record.Answer
 		out.Answer = &answer
 	}
-	return out
+	return &out
 }
 
 func cloneDocumentContent(content DocumentContent) DocumentContent {
@@ -223,21 +202,22 @@ func cloneDocumentContent(content DocumentContent) DocumentContent {
 	return out
 }
 
-func cloneDocumentRecord(record DocumentRecord) DocumentRecord {
-	out := record
+func cloneDocumentRecord(record *DocumentRecord) *DocumentRecord {
+	out := *record
 	if record.RetiredAt != nil {
 		value := *record.RetiredAt
 		out.RetiredAt = &value
 	}
-	return out
+	return &out
 }
 
-func cloneDocumentCreate(record DocumentCreate) DocumentCreate {
-	return record
+func cloneDocumentCreate(record *DocumentCreate) *DocumentCreate {
+	cloned := *record
+	return &cloned
 }
 
-func cloneStorageWrite(write StorageWrite) StorageWrite {
-	out := write
+func cloneStorageWrite(write *StorageWrite) *StorageWrite {
+	out := *write
 	switch write.Type {
 	case WriteConversation:
 		if write.Conversation != nil {
@@ -246,23 +226,19 @@ func cloneStorageWrite(write StorageWrite) StorageWrite {
 		}
 	case WriteEntry:
 		if write.Entry != nil {
-			value := cloneEntry(*write.Entry)
-			out.Entry = &value
+			out.Entry = cloneEntry(write.Entry)
 		}
 	case WriteTask:
 		if write.Task != nil {
-			value := cloneTask(*write.Task)
-			out.Task = &value
+			out.Task = cloneTask(write.Task)
 		}
 	case WriteSubmission:
 		if write.Submission != nil {
-			value := cloneSubmission(*write.Submission)
-			out.Submission = &value
+			out.Submission = cloneSubmission(write.Submission)
 		}
 	case WriteDocumentCreate, WriteDocumentCopy:
 		if write.Record != nil {
-			value := cloneDocumentCreate(*write.Record)
-			out.Record = &value
+			out.Record = cloneDocumentCreate(write.Record)
 		}
 		if write.Source != nil {
 			value := *write.Source
@@ -278,7 +254,7 @@ func cloneStorageWrite(write StorageWrite) StorageWrite {
 			out.Content = &value
 		}
 	}
-	return out
+	return &out
 }
 
 func cloneOp(op Op) Op {
@@ -367,7 +343,7 @@ func asJSONArray(value any) ([]any, error) {
 	return array, nil
 }
 
-func containerChild(container any, segment any) (any, error) {
+func containerChild(container, segment any) (any, error) {
 	key, index, isIndex, err := pathSegment(segment)
 	if err != nil {
 		return nil, err
@@ -699,7 +675,7 @@ func replaceAt(root any, path []any, value any) error {
 	return nil
 }
 
-func appendAt(parent any, segment any, text string) error {
+func appendAt(parent, segment any, text string) error {
 	key, index, isIndex, err := pathSegment(segment)
 	if err != nil {
 		return err
@@ -738,7 +714,7 @@ func appendAt(parent any, segment any, text string) error {
 	return nil
 }
 
-func truncateAt(parent any, segment any, count int) error {
+func truncateAt(parent, segment any, count int) error {
 	key, index, isIndex, err := pathSegment(segment)
 	if err != nil {
 		return err

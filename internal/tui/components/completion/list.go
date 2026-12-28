@@ -57,7 +57,7 @@ func (l *List) Render() ranch.Element {
 			if i < 0 || i >= len(items) {
 				return nil
 			}
-			return listRow(items[i], i == cursor, colors, column)
+			return listRow(items[i], i == cursor, &colors, column)
 		},
 	}
 	return ranch.Box{
@@ -88,7 +88,7 @@ func nameColumn(items []Item, total int) int {
 
 // listRow lays one candidate out with the marker column, the name clipped to
 // the shared name column, and the detail after it.
-func listRow(item Item, selected bool, colors uikit.Colors, nameWidth int) ranch.Element {
+func listRow(item Item, selected bool, colors *uikit.Colors, nameWidth int) ranch.Element {
 	marker := ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Width: 1}}
 	nameStyle := ranch.TextStyle{
 		Color: colors.Foreground,

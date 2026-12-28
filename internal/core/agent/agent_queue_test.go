@@ -77,7 +77,7 @@ func TestShouldInjectSteeringBeforeNextRequestWhenQueuedDuringReply(t *testing.T
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	done := make(chan error, 1)
 	go func() {
-		_, err := New("", Options{Steering: steering}).Run(context.Background(), script.stream, base, nil)
+		_, err := New("", &Options{Steering: steering}).Run(context.Background(), script.stream, base, nil)
 		done <- err
 	}()
 	<-script.started
@@ -113,7 +113,7 @@ func TestShouldInjectSteeringAfterToolResultsWhenQueuedDuringTools(t *testing.T)
 		}
 		return nil
 	}
-	if _, err := New("", Options{Tools: []ModelTool{tool}, Steering: steering}).Run(context.Background(), script.stream, base, onEvent); err != nil {
+	if _, err := New("", &Options{Tools: []ModelTool{tool}, Steering: steering}).Run(context.Background(), script.stream, base, onEvent); err != nil {
 		t.Fatalf("Run error = %v", err)
 	}
 	if len(script.requests) != 2 {
@@ -134,7 +134,7 @@ func TestShouldNotCutStreamWhenSteeringQueuedDuringReply(t *testing.T) {
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	done := make(chan error, 1)
 	go func() {
-		_, err := New("", Options{Steering: steering}).Run(context.Background(), script.stream, base, nil)
+		_, err := New("", &Options{Steering: steering}).Run(context.Background(), script.stream, base, nil)
 		done <- err
 	}()
 	<-script.started
@@ -161,7 +161,7 @@ func TestShouldDeliverFollowUpAfterFinalReplyWhenQueued(t *testing.T) {
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	if _, err := New("", Options{FollowUp: followUp}).Run(context.Background(), script.stream, base, nil); err != nil {
+	if _, err := New("", &Options{FollowUp: followUp}).Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run error = %v", err)
 	}
 	if len(script.requests) != 2 {
@@ -185,7 +185,7 @@ func TestShouldWaitToDeliverFollowUpUntilToolCallsFinish(t *testing.T) {
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	if _, err := New("", Options{Tools: []ModelTool{tool}, FollowUp: followUp}).Run(context.Background(), script.stream, base, nil); err != nil {
+	if _, err := New("", &Options{Tools: []ModelTool{tool}, FollowUp: followUp}).Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run error = %v", err)
 	}
 	if len(script.requests) != 3 {
@@ -206,7 +206,7 @@ func TestShouldReportDeliveredMessagesWhenDrained(t *testing.T) {
 		{doneMessage(&protocol.AssistantMessage{Text: "b", StopReason: protocol.StopReasonStop})},
 	}}
 	var modes, texts []string
-	a := New("", Options{FollowUp: followUp, OnDelivered: func(mode, text string) {
+	a := New("", &Options{FollowUp: followUp, OnDelivered: func(mode, text string) {
 		modes = append(modes, mode)
 		texts = append(texts, text)
 	}})
@@ -226,7 +226,7 @@ func TestShouldReturnErrCanceledWhenCanceledMidTurn(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	a = New("", Options{})
+	a = New("", &Options{})
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	_, err := a.Run(context.Background(), stream, base, nil)
 	if !errors.Is(err, ErrCanceled) {
@@ -242,7 +242,7 @@ func TestShouldReturnContextErrorWhenParentContextEnds(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
-	_, err := New("", Options{}).Run(ctx, stream, base, nil)
+	_, err := New("", &Options{}).Run(ctx, stream, base, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run error = %v, want context.Canceled", err)
 	}

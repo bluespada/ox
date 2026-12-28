@@ -21,7 +21,8 @@ type Service struct {
 
 // Publish implements pb.EventsService.
 func (s *Service) Publish(_ context.Context, ev *pb.Event) (*pb.PublishResponse, error) {
-	return &pb.PublishResponse{Seq: s.Hub.Publish(protocol.EnvelopeFromProto(ev))}, nil
+	envelope := protocol.EnvelopeFromProto(ev)
+	return &pb.PublishResponse{Seq: s.Hub.Publish(&envelope)}, nil
 }
 
 // Subscribe implements pb.EventsService: it streams matching events until the
@@ -108,7 +109,7 @@ func NewClient(conn net.Conn) *Client {
 }
 
 // Publish sends one event and returns its assigned sequence.
-func (c *Client) Publish(ctx context.Context, ev protocol.Envelope) (uint64, error) {
+func (c *Client) Publish(ctx context.Context, ev *protocol.Envelope) (uint64, error) {
 	resp, err := c.events.Publish(ctx, ev.Proto())
 	if err != nil {
 		rpcLog.Warnf("publish channel=%s topic=%s: %v", ev.Channel, ev.Topic, err)

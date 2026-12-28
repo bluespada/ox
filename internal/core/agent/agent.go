@@ -49,7 +49,7 @@ type Agent struct {
 }
 
 // NewAgents builds an Agent with the given options.
-func NewAgents(id ID, opts Options) *Agent {
+func NewAgents(id ID, opts *Options) *Agent {
 	return New(id, opts)
 }
 
@@ -61,7 +61,7 @@ func (a *Agent) Close() { a.Cancel() }
 func (a *Agent) Shutdown() { a.Cancel() }
 
 // New builds an Agent with the given options.
-func New(id ID, opts Options) *Agent {
+func New(id ID, opts *Options) *Agent {
 	maxOutputChars := opts.MaxOutputChars
 	if maxOutputChars == 0 {
 		maxOutputChars = runtime.DefaultMaxOutputChars

@@ -191,11 +191,12 @@ func (p *agentPool) Reload(_ context.Context) (int, error) {
 	for i, svc := range agents {
 		svc.prompts.Store(snapshots[i])
 		if p.hub != nil {
-			p.hub.Publish(protocol.Envelope{
+			envelope := protocol.Envelope{
 				Channel: protocol.ChannelAgent,
 				AgentID: svc.id.String(),
 				Topic:   protocol.TopicReload,
-			})
+			}
+			p.hub.Publish(&envelope)
 		}
 	}
 	return len(agents), nil
@@ -214,9 +215,9 @@ func (p *agentPool) latestSessionLocked() string {
 	if err != nil {
 		return ""
 	}
-	for _, row := range rows {
-		if row.Turns > 0 {
-			return row.ID
+	for i := range rows {
+		if rows[i].Turns > 0 {
+			return rows[i].ID
 		}
 	}
 	return ""

@@ -18,11 +18,11 @@ func TestShouldReuseSeqAcrossTurnsWhenSeqGiven(t *testing.T) {
 	}}
 	var first, second []protocol.TurnEvent
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Seq: seq, Emit: func(ev protocol.TurnEvent) { first = append(first, ev) }}
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("first RunTurn() error = %v", err)
 	}
 	turn.Emit = func(ev protocol.TurnEvent) { second = append(second, ev) }
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("second RunTurn() error = %v", err)
 	}
 	if len(second) == 0 || second[0].Seq != uint64(len(first)+1) {
@@ -37,7 +37,7 @@ func TestShouldSkipEmptyTextDeltaWhenPublishing(t *testing.T) {
 	}}}
 	var got []protocol.TurnEvent
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	for _, ev := range got {
@@ -54,7 +54,7 @@ func TestShouldSkipToolEventWhenToolCallNil(t *testing.T) {
 	}}}
 	var got []protocol.TurnEvent
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	for _, ev := range got {
@@ -71,7 +71,7 @@ func TestShouldAbortTurnWhenOutputTextFails(t *testing.T) {
 	}}}
 	out := &failingOutput{err: errors.New("write failed")}
 	turn := Turn{Request: turnRequest(), Stream: script.stream}
-	if _, err := RunTurn(context.Background(), turn, out); err == nil {
+	if _, err := RunTurn(context.Background(), &turn, out); err == nil {
 		t.Fatal("RunTurn() error = nil, want write failed")
 	}
 }
@@ -88,7 +88,7 @@ func TestShouldAbortTurnWhenOutputToolStartFails(t *testing.T) {
 		Stream:  script.stream,
 		Borrow:  func(context.Context, io.Writer) (ModelTool, func(), error) { return tool, func() {}, nil },
 	}
-	if _, err := RunTurn(context.Background(), turn, out); err == nil {
+	if _, err := RunTurn(context.Background(), &turn, out); err == nil {
 		t.Fatal("RunTurn() error = nil, want tool write failed")
 	}
 }
@@ -106,7 +106,7 @@ func TestShouldReleaseToolWhenOutputFails(t *testing.T) {
 		Stream:  script.stream,
 		Borrow:  func(context.Context, io.Writer) (ModelTool, func(), error) { return tool, func() { released++ }, nil },
 	}
-	if _, err := RunTurn(context.Background(), turn, out); err == nil {
+	if _, err := RunTurn(context.Background(), &turn, out); err == nil {
 		t.Fatal("RunTurn() error = nil, want tool write failed")
 	}
 	if released != 1 {
@@ -129,7 +129,7 @@ func TestShouldPublishToolCanceledWhenToolReturnsContextCanceled(t *testing.T) {
 		Borrow:  func(context.Context, io.Writer) (ModelTool, func(), error) { return tool, func() {}, nil },
 		Emit:    func(ev protocol.TurnEvent) { got = append(got, ev) },
 	}
-	if _, err := RunTurn(context.Background(), turn, out); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, out); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	found := false

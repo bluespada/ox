@@ -25,7 +25,7 @@ func countToolCalls(code string, registry *FunctionRegistry) int {
 			}
 		case ch == '/' && index+1 < len(code) && code[index+1] == '*':
 			index += 2
-			for index+1 < len(code) && !(code[index] == '*' && code[index+1] == '/') {
+			for index+1 < len(code) && (code[index] != '*' || code[index+1] != '/') {
 				index++
 			}
 			if index+1 < len(code) {

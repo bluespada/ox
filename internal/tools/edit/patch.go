@@ -126,16 +126,16 @@ func parseHunkHeader(line string) (hunk, error) {
 	return hunk{oldStart: oldStart, oldCount: oldCount, newStart: newStart, newCount: newCount}, nil
 }
 
-func parseRange(field string, sign byte) (int, int, error) {
+func parseRange(field string, sign byte) (start, count int, err error) {
 	if len(field) < 2 || field[0] != sign {
 		return 0, 0, fmt.Errorf("invalid range %q", field)
 	}
 	startText, countText, hasCount := strings.Cut(field[1:], ",")
-	start, err := strconv.Atoi(startText)
+	start, err = strconv.Atoi(startText)
 	if err != nil {
 		return 0, 0, fmt.Errorf("invalid range start %q", field)
 	}
-	count := 1
+	count = 1
 	if hasCount {
 		count, err = strconv.Atoi(countText)
 		if err != nil {

@@ -463,7 +463,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.BoolVar(&opts.NoDaemon, "no-daemon", false, "run in-process without the daemon")
 	flags.BoolVar(&opts.Resume, "resume", false, "attach to an existing agent instead of creating a new one")
 	cmd.AddCommand(NewDaemonCommand(func(ctx context.Context, action string, daemon DaemonOptions) error {
-		return app.Daemon(ctx, action, app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Model: daemon.Model, Effort: daemon.Effort, Follow: daemon.Follow, LogLevel: daemon.LogLevel})
+		return app.Daemon(ctx, action, &app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Model: daemon.Model, Effort: daemon.Effort, Follow: daemon.Follow, LogLevel: daemon.LogLevel})
 	}))
 	return cmd
 }

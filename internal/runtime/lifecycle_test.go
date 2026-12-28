@@ -31,7 +31,7 @@ func (nilResultTool) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{Name: "nothing", Returns: protocol.Any()}
 }
 
-func (nilResultTool) Call(context.Context, json.RawMessage) (any, error) { return nil, nil }
+func (nilResultTool) Call(context.Context, json.RawMessage) (any, error) { return nil, nil } //nolint:nilnil // deliberately returns no result
 
 type pointerProxyTool struct{}
 
@@ -252,7 +252,9 @@ func TestShouldDropRuntimeWhenToolCallCanceled(t *testing.T) {
 		t.Fatal("tool never started")
 	}
 	cancel()
-	<-done
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("Call() error = %v, want context.Canceled", err)
+	}
 	if tool.currentRuntime() == first {
 		t.Fatal("tool.currentRuntime() kept after cancel during a tool call, want it dropped")
 	}

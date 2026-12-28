@@ -58,7 +58,7 @@ func Select(snapshot *Snapshot, ref, effort string) (Selection, error) {
 
 // ClientConfig resolves the provider's key and headers into a wire client
 // configuration. Values starting with "$" name an environment variable.
-func (s Selection) ClientConfig() (protocol.ClientConfig, error) {
+func (s *Selection) ClientConfig() (protocol.ClientConfig, error) {
 	key, err := ResolveEnvValue(s.Provider.Key)
 	if err != nil {
 		return protocol.ClientConfig{}, fmt.Errorf("%w: provider %s key: %w", ErrInvalidModels, s.ProviderID, err)

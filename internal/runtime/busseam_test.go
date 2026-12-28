@@ -12,8 +12,7 @@ import (
 type busEmitter struct{ bus *bus.Bus }
 
 func (e busEmitter) Emit(topic protocol.Topic, event any) {
-	switch typed := event.(type) {
-	case protocol.ToolPayload:
+	if typed, ok := event.(protocol.ToolPayload); ok {
 		_ = e.bus.Emit(string(topic), typed)
 	}
 }

@@ -11,7 +11,7 @@ func TestShouldReplayRingWhenFromSeqIsAheadOfHub(t *testing.T) {
 	hub := New()
 	defer hub.Close()
 	for _, text := range []string{"a", "b", "c"} {
-		hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, Topic: protocol.TopicTextDelta, Payload: []byte(text)})
+		hub.Publish(&protocol.Envelope{Channel: protocol.ChannelAgent, Topic: protocol.TopicTextDelta, Payload: []byte(text)})
 	}
 	ch, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, FromSeq: 99})
 	defer cancel()

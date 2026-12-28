@@ -219,13 +219,13 @@ func (t *CodemodeTool) releaseRun() {
 // The VM outlives the request that created it, so its context is cancelled
 // only by Close or dropRuntime. The caller holds the run token, so no other
 // Call can build a runtime at the same time.
-func (t *CodemodeTool) takeRuntime(options Options) (*Runtime, context.CancelFunc, error) {
+func (t *CodemodeTool) takeRuntime(options *Options) (*Runtime, context.CancelFunc, error) {
 	if vm := t.vm.Load(); vm != nil && vm.rt != nil {
 		return vm.rt, vm.rtCancel, nil
 	}
 	rtCtx, rtCancel := context.WithCancel(context.Background())
 	options.Context = rtCtx
-	rt, err := New(&options)
+	rt, err := New(options)
 	if err != nil {
 		rtCancel()
 		return nil, nil, err
@@ -308,7 +308,7 @@ func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (res
 		codemodeLog.Infof("call done status=%q duration=%s result=%d bytes", args.Status, time.Since(started).Round(time.Millisecond), len(result))
 	}()
 	options := t.options
-	rt, rtCancel, err := t.takeRuntime(options)
+	rt, rtCancel, err := t.takeRuntime(&options)
 	if err != nil {
 		return "", err
 	}
@@ -354,7 +354,7 @@ func (r *Runtime) bindTools(
 ) error {
 	for _, tool := range registry.List() {
 		definition := tool.Definition()
-		if err := ValidateFunction(definition); err != nil {
+		if err := ValidateFunction(&definition); err != nil {
 			return err
 		}
 		if strings.Contains(definition.Name, ".") {
@@ -363,7 +363,7 @@ func (r *Runtime) bindTools(
 		bound := tool
 		r.rt.Context().SetAsyncFunc(definition.Name, func(this *qjs.This) {
 			jsArgs := this.Args()
-			arguments, err := opcodeArguments(definition, jsArgs)
+			arguments, err := opcodeArguments(&definition, jsArgs)
 			for _, arg := range jsArgs {
 				if arg != nil {
 					arg.Free()
@@ -449,13 +449,14 @@ func opcodeResult(ctx *qjs.Context, result any) (*qjs.Value, error) {
 	return qjs.ToJsValue(ctx, result)
 }
 
-func opcodeArguments(definition tools.FunctionDefinition, jsArgs []*qjs.Value) (json.RawMessage, error) {
+func opcodeArguments(definition *tools.FunctionDefinition, jsArgs []*qjs.Value) (json.RawMessage, error) {
 	names := make(map[string]struct{}, len(definition.Parameters))
-	for _, parameter := range definition.Parameters {
-		names[parameter.Name] = struct{}{}
+	for i := range definition.Parameters {
+		names[definition.Parameters[i].Name] = struct{}{}
 	}
 	values := make(map[string]any, len(definition.Parameters))
-	for index, parameter := range definition.Parameters {
+	for index := range definition.Parameters {
+		parameter := &definition.Parameters[index]
 		if index >= len(jsArgs) {
 			break
 		}

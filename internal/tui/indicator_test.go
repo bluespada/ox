@@ -18,7 +18,8 @@ func TestShouldTrackTurnIndicatorFromTurnEvents(t *testing.T) {
 	send := func(topic protocol.Topic, payload protocol.TurnEvent) {
 		t.Helper()
 		envelope := protocol.Envelope{Channel: protocol.ChannelAgent, Topic: topic}
-		app.handleEnvelope(envelope.Marshal(payload))
+		marshaled := envelope.Marshal(payload)
+		app.handleEnvelope(&marshaled)
 	}
 
 	send(protocol.TopicTurnStart, protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi"})
@@ -87,21 +88,24 @@ func TestShouldUpdateIndicatorUsageFromTheHub(t *testing.T) {
 	defer cancel()
 	app.subscribe(ctx)
 	waitFor(t, "attach", func() bool { return app.agent() == "agent-1" })
-	hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicTurnStart}.Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi"}))
+	start := (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicTurnStart}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi"})
+	hub.Publish(&start)
 	waitFor(t, "active", func() bool { return tuistate.Indicator.Get().Active })
-	hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicUsage}.Marshal(protocol.TurnEvent{
+	usage := (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicUsage}).Marshal(protocol.TurnEvent{
 		Topic: protocol.TopicUsage,
 		Usage: &protocol.Usage{Input: 1200, Output: 340},
-	}))
+	})
+	hub.Publish(&usage)
 	waitFor(t, "usage", func() bool {
 		state := tuistate.Indicator.Get()
 		return state.Input == 1200 && state.Output == 340
 	})
-	hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicUsage}.Marshal(protocol.TurnEvent{
+	turnUsage := (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicUsage}).Marshal(protocol.TurnEvent{
 		Topic:     protocol.TopicUsage,
 		Usage:     &protocol.Usage{Input: 1200, Output: 340},
 		TurnUsage: &protocol.Usage{Input: 5000, Output: 900},
-	}))
+	})
+	hub.Publish(&turnUsage)
 	waitFor(t, "turn usage total", func() bool {
 		state := tuistate.Indicator.Get()
 		return state.Input == 5000 && state.Output == 900

@@ -179,7 +179,7 @@ func LimitToolOutput(result any, maxChars int) any {
 	return limited
 }
 
-func limitToolOutput(result any, maxChars int) (any, int) {
+func limitToolOutput(result any, maxChars int) (limited any, kept int) {
 	if result == nil || maxChars <= 0 {
 		return result, 0
 	}
@@ -194,7 +194,7 @@ func limitToolOutput(result any, maxChars int) (any, int) {
 	return value.Interface(), kept
 }
 
-func limitValue(value reflect.Value, maxChars int) (reflect.Value, bool, int) {
+func limitValue(value reflect.Value, maxChars int) (limited reflect.Value, changed bool, kept int) {
 	if !value.IsValid() {
 		return value, false, 0
 	}

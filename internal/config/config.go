@@ -26,7 +26,7 @@ type Settings struct {
 	Daemon         *Daemon     `json:"daemon,omitempty"`
 }
 
-func (s Settings) validate() error {
+func (s *Settings) validate() error {
 	if s.DefaultModel != "" {
 		provider, model, ok := strings.Cut(s.DefaultModel, "/")
 		if !ok || provider == "" || model == "" {

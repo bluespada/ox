@@ -151,7 +151,7 @@ func (f *poolFake) Mentions(_ context.Context, agentID, query string, _ int) ([]
 	return append([]protocol.MentionFile(nil), f.mentions...), nil
 }
 
-func (f *poolFake) mentionState() (int, string) {
+func (f *poolFake) mentionState() (calls int, query string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.mentionCalls, f.mentionQuery
@@ -224,8 +224,8 @@ func TestShouldRenderUserTurnStartBroadcastOnEveryClient(t *testing.T) {
 	waitFor(t, "left attach", func() bool { return left.agent() == "agent-1" })
 	waitFor(t, "right attach", func() bool { return right.agent() == "agent-1" })
 
-	ev := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTurnStart}.Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi halo"})
-	hub.Publish(ev)
+	ev := (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTurnStart}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi halo"})
+	hub.Publish(&ev)
 	waitFor(t, "left user row", func() bool { return strings.Contains(transcriptText(left), "hi halo") })
 	waitFor(t, "right user row", func() bool { return strings.Contains(transcriptText(right), "hi halo") })
 }
@@ -241,8 +241,8 @@ func TestShouldReconnectAndResumeFromLastSequence(t *testing.T) {
 	app.subscribe(ctx)
 	waitFor(t, "attach", func() bool { return app.agent() != "" })
 
-	ev := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicTextDelta}.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: "first"})
-	hub.Publish(ev)
+	ev := (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicTextDelta}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: "first"})
+	hub.Publish(&ev)
 	waitFor(t, "first delta", func() bool { return strings.Contains(transcriptText(app), "first") })
 
 	firstClient := app.currentClient()
@@ -255,8 +255,8 @@ func TestShouldReconnectAndResumeFromLastSequence(t *testing.T) {
 		return current != nil && current != firstClient
 	})
 
-	ev = protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicTextDelta}.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " second"})
-	hub.Publish(ev)
+	ev = (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicTextDelta}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " second"})
+	hub.Publish(&ev)
 	waitFor(t, "delta after reconnect", func() bool { return strings.Contains(transcriptText(app), "first second") })
 }
 
@@ -296,7 +296,8 @@ func TestShouldReacquireSessionAfterDaemonRestart(t *testing.T) {
 	}
 
 	ev := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-2", Topic: protocol.TopicTextDelta}
-	hub2.Publish(ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " fresh"}))
+	fresh := ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " fresh"})
+	hub2.Publish(&fresh)
 	waitFor(t, "fresh delta after restart", func() bool {
 		return strings.Contains(transcriptText(app), "old answer fresh")
 	})

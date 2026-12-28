@@ -6,7 +6,7 @@ import (
 )
 
 func BenchmarkControllerSubmitFlush(b *testing.B) {
-	c := NewController(ControllerOptions{
+	c := NewController(&ControllerOptions{
 		Context: context.Background(),
 		Turn:    func(context.Context, string, Hooks) error { return nil },
 	})
@@ -19,7 +19,7 @@ func BenchmarkControllerSubmitFlush(b *testing.B) {
 }
 
 func BenchmarkControllerSubmitParallel(b *testing.B) {
-	c := NewController(ControllerOptions{
+	c := NewController(&ControllerOptions{
 		Context: context.Background(),
 		Turn:    func(context.Context, string, Hooks) error { return nil },
 	})

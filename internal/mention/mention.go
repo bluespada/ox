@@ -49,6 +49,7 @@ type File struct {
 
 // folderBonus ranks a folder ahead of a file with the same fuzzy score.
 const folderBonus = 8
+
 func Search(root, query string, limit int) ([]File, error) {
 	if root == "" {
 		return nil, nil

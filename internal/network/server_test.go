@@ -2,8 +2,11 @@ package network
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/containerd/ttrpc"
 )
 
 func TestShouldShutdownServerWithNilContext(t *testing.T) {
@@ -19,11 +22,14 @@ func TestShouldShutdownServerWithNilContext(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(context.Background()) }()
 
-	if err := srv.Shutdown(nil); err != nil {
+	if err := srv.Shutdown(nil); err != nil { //nolint:staticcheck // nil context is the behavior under test
 		t.Fatalf("Shutdown(nil) error = %v", err)
 	}
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil && !errors.Is(err, ttrpc.ErrServerClosed) {
+			t.Fatalf("Serve() error = %v, want ttrpc.ErrServerClosed after Shutdown", err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("Serve did not return after Shutdown")
 	}

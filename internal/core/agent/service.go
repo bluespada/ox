@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -111,19 +112,19 @@ func (s *Service) Close() {
 	})
 }
 
-func (s *Service) emit(ev protocol.TurnEvent) {
+func (s *Service) emit(ev *protocol.TurnEvent) {
 	if s.opts.Emit != nil {
-		s.opts.Emit(ev)
+		s.opts.Emit(*ev)
 	}
 }
 
 func (s *Service) runTurn(text string) {
 	logScope.Infof("id=%s prompt chars=%d", s.opts.ID, len(text))
-	s.emit(protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnStart, Text: text})
+	s.emit(&protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnStart, Text: text})
 	setup, err := s.opts.Setup()
 	if err != nil {
 		logScope.Errorf("id=%s setup failed: %v", s.opts.ID, err)
-		s.emit(protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
+		s.emit(&protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
 		return
 	}
 	var store *sessions.Store
@@ -132,43 +133,44 @@ func (s *Service) runTurn(text string) {
 		store, err = s.opts.Sessions.Ensure()
 		if err != nil {
 			logScope.Errorf("id=%s session store: %v", s.opts.ID, err)
-			s.emit(protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
+			s.emit(&protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
 			return
 		}
 		_ = store.SetAgentID(s.opts.ID.String())
 	}
-	history := append([]protocol.Message(nil), s.history...)
+	history := slices.Clone(s.history)
 	if store != nil {
 		history = store.Transcript()
 	}
-	messages := append(history, protocol.Message{Role: protocol.RoleUser, Text: text})
+	messages := slices.Clone(history)
+	messages = append(messages, protocol.Message{Role: protocol.RoleUser, Text: text})
 	turn := Turn{
 		AgentID:       s.opts.ID,
 		ParentID:      s.opts.ParentID,
 		Request:       &protocol.Request{Model: setup.Model, System: setup.System, Messages: messages, Effort: setup.Effort},
 		Stream:        setup.Stream,
-		Emit:          s.emit,
+		Emit:          func(ev protocol.TurnEvent) { s.emit(&ev) },
 		Store:         store,
 		UserText:      text,
 		ContextWindow: setup.ContextWindow,
 		Cost:          setup.Cost,
 		Borrow:        setup.Borrow,
 	}
-	steps, err := RunTurn(s.ctx, turn, DiscardOutput{})
+	steps, err := RunTurn(s.ctx, &turn, DiscardOutput{})
 	if err != nil {
 		logScope.Warnf("id=%s turn failed: %v", s.opts.ID, err)
 		return
 	}
 	if store == nil {
-		s.history = append(messages, stepMessages(steps)...)
+		s.history = slices.Concat(messages, stepMessages(steps))
 	}
 	logScope.Infof("id=%s turn done steps=%d", s.opts.ID, len(steps))
 }
 
 func stepMessages(steps []Step) []protocol.Message {
 	out := make([]protocol.Message, 0, len(steps))
-	for _, step := range steps {
-		out = append(out, step.Message)
+	for i := range steps {
+		out = append(out, steps[i].Message)
 	}
 	return out
 }

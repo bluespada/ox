@@ -18,7 +18,7 @@ func TestShouldServeDaemonUntilContextCanceled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveDaemon(ctx, DaemonOptions{Mode: config.DaemonIPC}) }()
+	go func() { done <- serveDaemon(ctx, &DaemonOptions{Mode: config.DaemonIPC}) }()
 
 	deadline := time.Now().Add(2 * time.Second)
 	for pingDaemon(ctx, resolver) != nil {

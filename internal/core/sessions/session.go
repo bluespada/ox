@@ -28,7 +28,7 @@ type DocEnd struct {
 
 // DocObserver observes one document address across commits.
 type DocObserver interface {
-	Advance(DocAdvance)
+	Advance(*DocAdvance)
 	End(DocEnd)
 }
 
@@ -159,7 +159,6 @@ func (s *Session) Commit(ctx context.Context, change func(*Tx) error) error {
 
 func (s *Session) writerLoop() {
 	defer close(s.writerDone)
-	channelClosed := false
 	for {
 		first, ok := <-s.pending
 		if !ok {
@@ -171,7 +170,6 @@ func (s *Session) writerLoop() {
 			select {
 			case next, ok := <-s.pending:
 				if !ok {
-					channelClosed = true
 					s.flush(batchGroup)
 					return
 				}
@@ -192,9 +190,6 @@ func (s *Session) writerLoop() {
 		}
 	flush:
 		s.flush(batchGroup)
-		if channelClosed {
-			return
-		}
 	}
 }
 
@@ -348,10 +343,10 @@ func (s *Session) publishDocChanges(ctx context.Context, writes []StorageWrite, 
 		observers = append(observers, entry)
 	}
 	s.stateMu.Unlock()
-	for _, change := range changes {
-		for _, entry := range observers {
-			if entry.addressKey == change.addressKey {
-				entry.observer.Advance(change.advance)
+	for i := range changes {
+		for j := range observers {
+			if observers[j].addressKey == changes[i].addressKey {
+				observers[j].observer.Advance(&changes[i].advance)
 			}
 		}
 	}
@@ -501,7 +496,7 @@ func (s *Session) Snapshot(ctx context.Context, def *DocDefinition, address DocA
 		return nil, err
 	}
 	if record == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil document means it has never been written
 	}
 	stored, err := s.storage.Document(ctx, record.ID, CurrentDocumentPoint())
 	if err != nil {
@@ -530,7 +525,7 @@ func (s *Session) SnapshotAsOf(ctx context.Context, def *DocDefinition, conversa
 		return nil, err
 	}
 	if record == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil document means it has never been written
 	}
 	stored, err := s.storage.Document(ctx, record.ID, point)
 	if err != nil {

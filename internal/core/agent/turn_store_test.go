@@ -33,7 +33,7 @@ func TestShouldDiscardStagedMessagesWhenTurnFails(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	script := &streamScript{err: errors.New("boom")}
 	turn := Turn{Request: turnRequest(), Stream: script.stream, Store: store, UserText: "hi"}
-	if _, err := RunTurn(context.Background(), turn, nil); err == nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err == nil {
 		t.Fatal("RunTurn() error = nil, want boom")
 	}
 	if entries := store.Entries(); len(entries) != 0 {

@@ -69,8 +69,8 @@ func (a *App) wire(_ context.Context, cwd string, daemon bool, snapshot *config.
 	}
 	daemonOpts := a.daemonOptions(snapshot)
 	return connection{
-		Dial:    func(ctx context.Context) (*transport.Client, error) { return dialDaemon(ctx, daemonOpts, true) },
-		Redial:  func(ctx context.Context) (*transport.Client, error) { return dialDaemon(ctx, daemonOpts, false) },
+		Dial:    func(ctx context.Context) (*transport.Client, error) { return dialDaemon(ctx, &daemonOpts, true) },
+		Redial:  func(ctx context.Context) (*transport.Client, error) { return dialDaemon(ctx, &daemonOpts, false) },
 		Cleanup: func() {},
 	}, nil
 }
@@ -120,7 +120,7 @@ func (a *App) wireLocal(cwd string) (connection, error) {
 	}
 	cleanup := func() {
 		cancel()
-		_ = server.Shutdown(nil)
+		_ = server.Shutdown(nil) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 		hub.Close()
 		pool.Close()
 		rt.shutdown()

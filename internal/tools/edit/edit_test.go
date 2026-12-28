@@ -12,9 +12,9 @@ import (
 	"github.com/bluespada/ox/internal/tools"
 )
 
-func writeEditFile(t *testing.T, dir, name, content string) string {
+func writeEditFile(t *testing.T, dir, content string) string {
 	t.Helper()
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, "note.txt")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
@@ -32,7 +32,7 @@ func readEditFile(t *testing.T, path string) string {
 
 func TestShouldReplaceUniqueMatchWhenEditing(t *testing.T) {
 	dir := t.TempDir()
-	path := writeEditFile(t, dir, "note.txt", "hello world\n")
+	path := writeEditFile(t, dir, "hello world\n")
 	tool := New(dir)[0]
 
 	got, err := tool.Call(context.Background(), json.RawMessage(`{"path":"note.txt","oldText":"world","newText":"ox"}`))
@@ -49,7 +49,7 @@ func TestShouldReplaceUniqueMatchWhenEditing(t *testing.T) {
 
 func TestShouldRejectMissingOldTextWhenEditing(t *testing.T) {
 	dir := t.TempDir()
-	writeEditFile(t, dir, "note.txt", "hello world\n")
+	writeEditFile(t, dir, "hello world\n")
 	tool := New(dir)[0]
 
 	_, err := tool.Call(context.Background(), json.RawMessage(`{"path":"note.txt","oldText":"absent","newText":"x"}`))
@@ -60,7 +60,7 @@ func TestShouldRejectMissingOldTextWhenEditing(t *testing.T) {
 
 func TestShouldRejectAmbiguousOldTextWhenEditing(t *testing.T) {
 	dir := t.TempDir()
-	writeEditFile(t, dir, "note.txt", "same same\n")
+	writeEditFile(t, dir, "same same\n")
 	tool := New(dir)[0]
 
 	_, err := tool.Call(context.Background(), json.RawMessage(`{"path":"note.txt","oldText":"same","newText":"x"}`))
@@ -80,7 +80,7 @@ func TestShouldRejectEmptyOldTextWhenEditing(t *testing.T) {
 
 func TestShouldApplyBothHunksWhenPatching(t *testing.T) {
 	dir := t.TempDir()
-	path := writeEditFile(t, dir, "note.txt", "one\ntwo\nthree\nfour\nfive\n")
+	path := writeEditFile(t, dir, "one\ntwo\nthree\nfour\nfive\n")
 	patch := `--- a/note.txt
 +++ b/note.txt
 @@ -1,5 +1,5 @@
@@ -113,7 +113,7 @@ func TestShouldApplyBothHunksWhenPatching(t *testing.T) {
 
 func TestShouldInsertLinesWhenPatchOldCountIsZero(t *testing.T) {
 	dir := t.TempDir()
-	path := writeEditFile(t, dir, "note.txt", "one\ntwo\n")
+	path := writeEditFile(t, dir, "one\ntwo\n")
 	patch := `@@ -0,0 +1,1 @@
 +zero
 `
@@ -134,7 +134,7 @@ func TestShouldInsertLinesWhenPatchOldCountIsZero(t *testing.T) {
 
 func TestShouldRejectPatchWhenContextDoesNotMatch(t *testing.T) {
 	dir := t.TempDir()
-	writeEditFile(t, dir, "note.txt", "one\ntwo\nthree\n")
+	writeEditFile(t, dir, "one\ntwo\nthree\n")
 	patch := `@@ -1,3 +1,3 @@
  one
 -WRONG
@@ -155,7 +155,7 @@ func TestShouldRejectPatchWhenContextDoesNotMatch(t *testing.T) {
 
 func TestShouldRejectPatchWhenNoHunksPresent(t *testing.T) {
 	dir := t.TempDir()
-	writeEditFile(t, dir, "note.txt", "one\n")
+	writeEditFile(t, dir, "one\n")
 	raw, err := json.Marshal(map[string]string{"path": "note.txt", "patch": "just text\n"})
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)

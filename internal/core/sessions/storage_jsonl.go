@@ -29,7 +29,7 @@ type JSONLOptions struct {
 	ReadOnly bool
 }
 
-var sidecarFilePattern = regexp.MustCompile(`^(doc|task)-(0|[1-9][0-9]*)\.jsonl$`)
+var sidecarFilePattern = regexp.MustCompile(`^(doc|task)-(0|[1-9]\d*)\.jsonl$`)
 
 // JSONLStorage is the portable append-only implementation of Storage.
 type JSONLStorage struct {
@@ -245,7 +245,7 @@ func fileSize(path string) int64 {
 	return info.Size()
 }
 
-func readJSONLLines[T any](path string, parse func(text string, line int) (T, error)) ([]parsedLine[T], int64, bool, error) {
+func readJSONLLines[T any](path string, parse func(text string, line int) (T, error)) (out []parsedLine[T], size int64, exists bool, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -908,7 +908,8 @@ func (s *JSONLStorage) encodeCommit(prepared *PreparedCommit) (encodedCommit, er
 	if err != nil {
 		return encodedCommit{}, err
 	}
-	commit.marker = append(data, '\n')
+	data = append(data, '\n')
+	commit.marker = data
 	return commit, nil
 }
 

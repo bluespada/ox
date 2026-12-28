@@ -9,17 +9,17 @@ import (
 	"github.com/bluespada/ranch-ui-kit/components/markdown"
 )
 
-// renderReasoning renders a reasoning row through the row's markdown renderer,
-// like the assistant row, but paints every markdown color muted. A freshly
-// streamed row fades its newest runes in with the opacity effect. Once the row
-// settles it collapses to a "Thought for Ns" summary unless ShowReasoning is
-// set, so the transcript does not keep the whole thought inline.
-func (t *Threads) renderReasoning(i int, item Item, colors uikit.Colors, width int, sinceMs int64, streaming, show bool) ranch.Element {
+// renderReasoning renders a reasoning row. Collapsed, the row is one summary
+// line: streaming thought is not drawn at all, so a long thought never grows
+// the frame past the screen while it streams. Ctrl+T (ShowReasoning) swaps the
+// summary for the whole thought as muted markdown, streaming with the opacity
+// effect until it settles.
+func (t *Threads) renderReasoning(i int, item Item, colors *uikit.Colors, width int, sinceMs int64, streaming, show bool) ranch.Element {
 	if item.Text == "" {
 		return nil
 	}
-	if !streaming && !show {
-		return reasoningRow(reasoningSummary(item, colors), colors, true)
+	if !show {
+		return reasoningRow(reasoningSummary(item, colors), colors, !streaming)
 	}
 	doc := t.markdown(i)
 	doc.Style = mutedMarkdownStyle(colors)
@@ -39,7 +39,7 @@ const reasoningChrome = 4
 // reasoningRow lays a reasoning row out through MessageContent with blank
 // prefix and suffix placeholders, so a visual style can swap them for gutters
 // or labels without touching the reasoning content.
-func reasoningRow(content ranch.Element, colors uikit.Colors, finished bool) ranch.Element {
+func reasoningRow(content ranch.Element, colors *uikit.Colors, finished bool) ranch.Element {
 	return components.MessageContent{
 		PrefixStyle: components.PrefixPulsating,
 		Prefix:      ranch.Text{Child: " "},
@@ -52,7 +52,7 @@ func reasoningRow(content ranch.Element, colors uikit.Colors, finished bool) ran
 
 // reasoningSummary draws the collapsed reasoning row: "Thought for Ns" with
 // the elapsed seconds bold, or "Thought" when the duration was not recorded.
-func reasoningSummary(item Item, colors uikit.Colors) ranch.Element {
+func reasoningSummary(item Item, colors *uikit.Colors) ranch.Element {
 	spans := []ranch.Span{{Text: "Thought", Style: ranch.TextStyle{Color: colors.Muted}}}
 	if item.DurationMs > 0 {
 		spans = append(spans,
@@ -76,7 +76,7 @@ func formatThoughtDuration(ms int64) string {
 // mutedMarkdownStyle returns the theme's markdown style with every text,
 // syntax, and rule color replaced by Muted. Code block backgrounds and borders
 // stay unset so a muted fill never hides the muted text.
-func mutedMarkdownStyle(colors uikit.Colors) components.MarkdownStyle {
+func mutedMarkdownStyle(colors *uikit.Colors) components.MarkdownStyle {
 	style := colors.MarkdownStyle()
 	muted := colors.Muted
 	style.Palette = markdown.Palette{

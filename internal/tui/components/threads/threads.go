@@ -204,8 +204,9 @@ func (t *Threads) AppendText(delta string) {
 			s.Items = items
 			return
 		}
-		touched = len(items)
-		s.Items = append(items, Item{Kind: KindAssistant, Text: delta})
+		items = append(items, Item{Kind: KindAssistant, Text: delta})
+		touched = len(items) - 1
+		s.Items = items
 	})
 	t.touch(touched)
 }
@@ -226,9 +227,10 @@ func (t *Threads) AppendReasoning(delta string) {
 			s.Items = items
 			return
 		}
-		touched = len(items)
+		items = append(items, Item{Kind: KindReasoning, Text: delta})
+		touched = len(items) - 1
 		started = true
-		s.Items = append(items, Item{Kind: KindReasoning, Text: delta})
+		s.Items = items
 	})
 	if started {
 		t.reasoningStart.Store(time.Now().UnixMilli())
@@ -273,15 +275,17 @@ func (t *Threads) FinishTool(name, result, errText string) {
 	t.store.Update(func(s *state) {
 		items := cloneItems(s.Items)
 		for i := len(items) - 1; i >= 0; i-- {
-			if items[i].Kind == KindTool && items[i].Name == name {
-				items[i].Text = text
-				items[i].Running = false
-				items[i].Failed = errText != ""
-				s.Items = items
-				return
+			if items[i].Kind != KindTool || items[i].Name != name {
+				continue
 			}
+			items[i].Text = text
+			items[i].Running = false
+			items[i].Failed = errText != ""
+			s.Items = items
+			return
 		}
-		s.Items = append(items, Item{Kind: KindTool, Name: name, Text: text, Failed: errText != ""})
+		items = append(items, Item{Kind: KindTool, Name: name, Text: text, Failed: errText != ""})
+		s.Items = items
 	})
 }
 
@@ -310,9 +314,7 @@ func cloneItems(items []Item) []Item {
 func (t *Threads) Render() ranch.Element {
 	items := ranch.UseEqual(t.store, func(s *state) []Item {
 		return slices.Clone(s.Items)
-	}, func(a, b []Item) bool {
-		return slices.Equal(a, b)
-	})
+	}, slices.Equal)
 	expanded := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ToolsExpanded })
 	showReasoning := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ShowReasoning })
 	colors := uikit.UseColors()
@@ -341,7 +343,7 @@ func (t *Threads) Render() ranch.Element {
 			if i < 0 || i >= len(items) {
 				return nil
 			}
-			row := t.row(i, items[i], colors, width, now, live, expanded, showReasoning)
+			row := t.row(i, items[i], &colors, width, now, live, expanded, showReasoning)
 			if row == nil {
 				return nil
 			}
@@ -368,7 +370,7 @@ func (t *Threads) Render() ranch.Element {
 	}
 }
 
-func (t *Threads) row(i int, item Item, colors uikit.Colors, width int, now int64, live map[int]int64, expanded, showReasoning bool) ranch.Element {
+func (t *Threads) row(i int, item Item, colors *uikit.Colors, width int, now int64, live map[int]int64, expanded, showReasoning bool) ranch.Element {
 	sinceMs, streaming := int64(0), false
 	if at, ok := live[i]; ok {
 		sinceMs, streaming = now-at, true

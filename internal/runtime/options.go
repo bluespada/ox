@@ -4,8 +4,9 @@ import (
 	"context"
 	"io"
 
-	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/qjs"
+
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 // Default runtime limits.

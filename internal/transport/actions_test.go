@@ -92,7 +92,7 @@ func TestShouldSubmitInputThroughActionsRPC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
-	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 
 	conn, err := mem.Dial(ctx, "ox")
 	if err != nil {
@@ -131,7 +131,7 @@ func TestShouldCreateAgentThroughActionsRPC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
-	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 	conn, err := mem.Dial(ctx, "ox")
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestShouldReturnTranscriptThroughActionsRPC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
-	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 	conn, err := mem.Dial(ctx, "ox")
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ func TestShouldReloadThroughActionsRPC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
-	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 	conn, err := mem.Dial(ctx, "ox")
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func TestShouldListSkillsThroughActionsRPC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
-	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 	conn, err := mem.Dial(ctx, "ox")
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +285,7 @@ func TestShouldSearchMentionsThroughActionsRPC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
-	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 	conn, err := mem.Dial(ctx, "ox")
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestShouldRouteLateTTRPCResponsesThroughTheOxLogger(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
-	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 	conn, err := mem.Dial(ctx, "ox")
 	if err != nil {
 		t.Fatal(err)

@@ -29,7 +29,7 @@ var codemodeFunctions = map[string]bool{
 // line: "Ran" in bold white, the functions the call invokes in bold muted
 // separated by ", ", a red " failed" suffix on error, and the Ctrl+O hint.
 // Expanded adds the raw arguments and result wrapped under the header.
-func renderTool(item Item, colors uikit.Colors, expanded bool) ranch.Element {
+func renderTool(item Item, colors *uikit.Colors, expanded bool) ranch.Element {
 	header := []ranch.Span{
 		{Text: "Ran ", Style: ranch.TextStyle{Color: colors.Foreground, Bold: true}},
 		{Text: toolCalls(item), Style: ranch.TextStyle{Color: colors.Muted, Bold: true}},
@@ -66,7 +66,7 @@ func renderTool(item Item, colors uikit.Colors, expanded bool) ranch.Element {
 // toolGutter returns the row's bullet: red after a failure, the success color
 // once the call finished, and the regular foreground while it is still
 // running, where the prefix pulse animates it.
-func toolGutter(item Item, colors uikit.Colors) ranch.Element {
+func toolGutter(item Item, colors *uikit.Colors) ranch.Element {
 	color := colors.Foreground
 	switch {
 	case item.Failed:
@@ -129,7 +129,7 @@ func codemodeCalls(code string) []string {
 			}
 		case ch == '/' && index+1 < len(code) && code[index+1] == '*':
 			index += 2
-			for index+1 < len(code) && !(code[index] == '*' && code[index+1] == '/') {
+			for index+1 < len(code) && (code[index] != '*' || code[index+1] != '/') {
 				index++
 			}
 			if index+1 < len(code) {

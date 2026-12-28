@@ -20,8 +20,10 @@ func TestShouldRenderReasoningDeltasIntoOneReasoningRow(t *testing.T) {
 	waitFor(t, "attach", func() bool { return app.agent() != "" })
 
 	ev := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicReasoningDelta}
-	hub.Publish(ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicReasoningDelta, Text: "think"}))
-	hub.Publish(ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicReasoningDelta, Text: "ing"}))
+	first := ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicReasoningDelta, Text: "think"})
+	second := ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicReasoningDelta, Text: "ing"})
+	hub.Publish(&first)
+	hub.Publish(&second)
 	waitFor(t, "reasoning row", func() bool {
 		items := app.Threads.Snapshot()
 		return len(items) == 1 && items[0].Kind == threads.KindReasoning && items[0].Text == "thinking"

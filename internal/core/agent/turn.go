@@ -115,7 +115,7 @@ type Turn struct {
 // RunTurn runs one turn: it publishes the turn's events, runs the agent until
 // the model stops calling tools, and publishes the turn end. It returns the
 // completed steps.
-func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
+func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	if out == nil {
 		out = DiscardOutput{}
 	}
@@ -242,7 +242,7 @@ func RunTurn(ctx context.Context, t Turn, out TurnOutput) ([]Step, error) {
 		tools = []ModelTool{tool}
 	}
 	defer release()
-	built := New(t.AgentID, Options{
+	built := New(t.AgentID, &Options{
 		ParentID:    t.ParentID,
 		Tools:       tools,
 		OnStep:      onStep,

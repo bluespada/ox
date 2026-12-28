@@ -142,7 +142,7 @@ func (s *Store) appendCompaction(summary string, data json.RawMessage, firstKept
 	head := firstKept
 	var marker EntryID
 	err := s.session.Commit(context.Background(), func(tx *Tx) error {
-		entry, err := tx.AppendEntry(s.conversationID, EntryDraft{
+		entry, err := tx.AppendEntry(s.conversationID, &EntryDraft{
 			Kind:  compactionKind,
 			Head:  &head,
 			Model: []protocol.Message{{Role: protocol.RoleUser, Text: compactionSummaryPrefix + summary + compactionSummarySuffix}},
@@ -201,7 +201,7 @@ func (s *Store) ActiveEntries() []Entry {
 	}
 	entries := make([]Entry, 0, len(records))
 	for _, record := range records {
-		entries = append(entries, entryProjection(record))
+		entries = append(entries, entryProjection(&record))
 	}
 	return entries
 }

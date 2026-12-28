@@ -23,7 +23,7 @@ func TestShouldTruncateToolMessageWhenSendingToProvider(t *testing.T) {
 		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
+	a := New("", &Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
 
 	steps, err := a.Run(context.Background(), script.stream, base, nil)
 	if err != nil {
@@ -68,7 +68,7 @@ func TestShouldKeepTranscriptFullWhenToolResultTruncated(t *testing.T) {
 		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
+	a := New("", &Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
 
 	steps, err := a.Run(context.Background(), script.stream, base, nil)
 	if err != nil {
@@ -90,7 +90,7 @@ func TestShouldTruncateEveryToolMessageWhenSendingToProvider(t *testing.T) {
 		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
+	a := New("", &Options{Tools: []ModelTool{tool}, MaxOutputChars: 10})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -114,7 +114,7 @@ func TestShouldLeaveToolOutputUnchangedWhenMaxOutputCharsNegative(t *testing.T) 
 		{doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop})},
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []ModelTool{tool}, MaxOutputChars: -1})
+	a := New("", &Options{Tools: []ModelTool{tool}, MaxOutputChars: -1})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)

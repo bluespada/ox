@@ -107,7 +107,7 @@ func (d *DocDefinition) create(id DocumentID, address DocAddress) DocumentCreate
 	return create
 }
 
-func (d *DocDefinition) checkRecord(record DocumentRecord) error {
+func (d *DocDefinition) checkRecord(record *DocumentRecord) error {
 	if record.Kind != d.Kind || record.Scope.Kind != d.Scope {
 		return newError(msgDocMismatch, record.ID, record.Kind)
 	}
@@ -121,7 +121,7 @@ func (d *DocDefinition) materialize(stored *StoredDocument) (JSONObject, int, er
 	if stored == nil {
 		return nil, 0, nil
 	}
-	if err := d.checkRecord(stored.Record); err != nil {
+	if err := d.checkRecord(&stored.Record); err != nil {
 		return nil, 0, err
 	}
 	if stored.Version > d.Version {

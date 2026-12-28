@@ -22,7 +22,7 @@ var daemonLog = logger.NewScope("app/daemon")
 // serveDaemon runs the headless daemon in the foreground until ctx ends or a
 // termination signal arrives. It serves the event hub on the ipc socket and
 // owns the daemon lock and pid file.
-func serveDaemon(ctx context.Context, opts DaemonOptions) error {
+func serveDaemon(ctx context.Context, opts *DaemonOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -92,7 +92,7 @@ func serveDaemon(ctx context.Context, opts DaemonOptions) error {
 			runErr = nil
 		}
 	}
-	shutdownErr := server.Shutdown(nil)
+	shutdownErr := server.Shutdown(nil) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 	daemonLog.Infof("serve stopped err=%v shutdown=%v", runErr, shutdownErr)
 	if runErr != nil {
 		return runErr

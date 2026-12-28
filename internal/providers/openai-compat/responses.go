@@ -6,11 +6,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bluespada/ox/internal/protocol"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
+
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 type responsesCall struct {

@@ -214,12 +214,12 @@ type DocumentRecord struct {
 }
 
 // Create returns the creation fields of a persisted record.
-func (r DocumentRecord) Create() DocumentCreate {
+func (r *DocumentRecord) Create() DocumentCreate {
 	return DocumentCreate{ID: r.ID, Kind: r.Kind, Key: r.Key, Scope: r.Scope, History: r.History, Fork: r.Fork}
 }
 
 // Address returns the logical address of the incarnation.
-func (r DocumentRecord) Address() DocumentAddress {
+func (r *DocumentRecord) Address() DocumentAddress {
 	return DocumentAddress{Kind: r.Kind, Scope: r.Scope, Key: r.Key}
 }
 

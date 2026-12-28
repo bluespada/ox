@@ -277,7 +277,7 @@ func TestStoreBasics(t *testing.T) {
 	}
 }
 
-func ptrMessage(message protocol.Message) *protocol.Message { return &message }
+func ptrMessage[T any](value T) *T { return &value }
 
 func TestStoreStageCommitDiscard(t *testing.T) {
 	root := t.TempDir()
@@ -540,7 +540,7 @@ func TestSessionDocumentsTasksAndSubmissions(t *testing.T) {
 			return err
 		}
 		conversationID = RootConversationID
-		entry, err := tx.AppendEntry(conversationID, EntryDraft{Kind: "message", Model: []protocol.Message{userMessage("hi")}})
+		entry, err := tx.AppendEntry(conversationID, &EntryDraft{Kind: "message", Model: []protocol.Message{userMessage("hi")}})
 		if err != nil {
 			return err
 		}
@@ -600,7 +600,7 @@ func TestSessionDocumentsTasksAndSubmissions(t *testing.T) {
 			return err
 		}
 		doc.Value["note"] = "live"
-		submission, err := tx.CreateSubmission(SubmissionCreate{ConversationID: conversationID, Type: "input", Status: "queued", RequestID: "r1"})
+		submission, err := tx.CreateSubmission(&SubmissionCreate{ConversationID: conversationID, Type: "input", Status: "queued", RequestID: "r1"})
 		if err != nil {
 			return err
 		}
@@ -624,7 +624,7 @@ func TestSessionDocumentsTasksAndSubmissions(t *testing.T) {
 		}
 		current.State.Status = TaskTerminal
 		current.State.Outcome = json.RawMessage(`{"status":"completed","result":null}`)
-		return tx.SetTask(*current)
+		return tx.SetTask(current)
 	}); err != nil {
 		t.Fatalf("terminal task commit error = %v", err)
 	}
@@ -660,7 +660,7 @@ func TestForkCopiesDocuments(t *testing.T) {
 		if _, err := tx.CreateRootConversation(); err != nil {
 			return err
 		}
-		entry, err := tx.AppendEntry(RootConversationID, EntryDraft{Kind: "message", Model: []protocol.Message{userMessage("hi")}})
+		entry, err := tx.AppendEntry(RootConversationID, &EntryDraft{Kind: "message", Model: []protocol.Message{userMessage("hi")}})
 		if err != nil {
 			return err
 		}
@@ -777,7 +777,7 @@ func TestObserveDocAndCommits(t *testing.T) {
 	}
 	address := DocAddress{Scope: DocumentScope{Kind: "session"}, Kind: "watched"}
 	var advances []DocAdvance
-	observer := observerFunc(func(a DocAdvance) { advances = append(advances, a) })
+	observer := observerFunc(func(a *DocAdvance) { advances = append(advances, *a) })
 	if err := session.Commit(ctx, func(tx *Tx) error {
 		doc, err := tx.SessionDoc(def, "", nil)
 		if err != nil {
@@ -830,10 +830,10 @@ func TestObserveDocAndCommits(t *testing.T) {
 	}
 }
 
-type observerFunc func(DocAdvance)
+type observerFunc func(*DocAdvance)
 
-func (f observerFunc) Advance(advance DocAdvance) { f(advance) }
-func (f observerFunc) End(DocEnd)                 {}
+func (f observerFunc) Advance(advance *DocAdvance) { f(advance) }
+func (f observerFunc) End(DocEnd)                  {}
 
 func TestSessionConcurrentCommits(t *testing.T) {
 	ctx := context.Background()
@@ -853,7 +853,7 @@ func TestSessionConcurrentCommits(t *testing.T) {
 	for i := 0; i < count; i++ {
 		go func(n int) {
 			errs <- session.Commit(ctx, func(tx *Tx) error {
-				_, err := tx.AppendEntry(RootConversationID, EntryDraft{Kind: "message", Model: []protocol.Message{userMessage(fmt.Sprintf("%d", n))}})
+				_, err := tx.AppendEntry(RootConversationID, &EntryDraft{Kind: "message", Model: []protocol.Message{userMessage(fmt.Sprintf("%d", n))}})
 				return err
 			})
 		}(i)

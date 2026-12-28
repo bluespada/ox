@@ -68,8 +68,13 @@ func TestShouldAlignDetailsAfterTheWidestName(t *testing.T) {
 	if !strings.HasPrefix(lines[1], "  /quit exit ox") {
 		t.Fatalf("line = %q, want the detail on the shared column", lines[1])
 	}
-	first := utf8.RuneCountInString(lines[0][:strings.Index(lines[0], "start a new agent")])
-	second := utf8.RuneCountInString(lines[1][:strings.Index(lines[1], "exit ox")])
+	firstIdx := strings.Index(lines[0], "start a new agent")
+	secondIdx := strings.Index(lines[1], "exit ox")
+	if firstIdx < 0 || secondIdx < 0 {
+		t.Fatalf("detail columns missing in lines %q and %q", lines[0], lines[1])
+	}
+	first := utf8.RuneCountInString(lines[0][:firstIdx])
+	second := utf8.RuneCountInString(lines[1][:secondIdx])
 	if first != second {
 		t.Fatalf("detail columns = %d and %d, want them aligned", first, second)
 	}

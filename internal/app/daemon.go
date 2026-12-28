@@ -54,7 +54,9 @@ type DaemonOptions struct {
 
 // daemonDefaults validates the transport mode and port and fills the defaults
 // for any field left empty. UDP is rejected until its transport exists.
-func daemonDefaults(opts DaemonOptions) (DaemonOptions, error) {
+func daemonDefaults(opts *DaemonOptions) (*DaemonOptions, error) {
+	filled := *opts
+	opts = &filled
 	if opts.Mode == "" {
 		opts.Mode = config.DaemonIPC
 	}
@@ -83,7 +85,7 @@ func daemonDefaults(opts DaemonOptions) (DaemonOptions, error) {
 }
 
 // Daemon runs one daemon control action: start, stop, restart, or serve.
-func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
+func Daemon(ctx context.Context, action string, opts *DaemonOptions) error {
 	opts, err := daemonDefaults(opts)
 	if err != nil {
 		return err
@@ -120,7 +122,7 @@ func Daemon(ctx context.Context, action string, opts DaemonOptions) error {
 	}
 }
 
-func startDaemon(ctx context.Context, opts DaemonOptions) error {
+func startDaemon(ctx context.Context, opts *DaemonOptions) error {
 	opts, err := daemonDefaults(opts)
 	if err != nil {
 		return err

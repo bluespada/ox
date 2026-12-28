@@ -53,13 +53,13 @@ func buildPromptSnapshot(home, cwd string) (*promptSnapshot, error) {
 }
 
 // build renders the system prompt for the selected model and current time.
-func (s *promptSnapshot) build(sel config.Selection, shell string, now time.Time) string {
+func (s *promptSnapshot) build(sel *config.Selection, shell string, now time.Time) string {
 	search := oxruntime.ToolsSearchFunctionDefinition()
 	input := &system_prompt.Input{
 		Tools: []system_prompt.ModelTool{system_prompt.CodemodeModelTool()},
 		Functions: []system_prompt.FunctionCall{{
 			Name:        search.Name,
-			Call:        oxruntime.FunctionSignature(search),
+			Call:        oxruntime.FunctionSignature(&search),
 			Description: search.Description,
 		}},
 		Environment: system_prompt.Environment{

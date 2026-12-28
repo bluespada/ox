@@ -46,21 +46,21 @@ type Envelope struct {
 
 // Marshal sets the event payload from a value. A nil value leaves the payload
 // empty.
-func (e Envelope) Marshal(v any) Envelope {
+func (e *Envelope) Marshal(v any) Envelope {
 	if v == nil {
 		e.Payload = nil
-		return e
+		return *e
 	}
 	data, err := json.Marshal(v)
 	if err != nil {
-		return e
+		return *e
 	}
 	e.Payload = data
-	return e
+	return *e
 }
 
 // Decode unmarshals the payload into v. An empty payload leaves v untouched.
-func (e Envelope) Decode(v any) error {
+func (e *Envelope) Decode(v any) error {
 	if len(e.Payload) == 0 {
 		return nil
 	}
@@ -91,7 +91,7 @@ func SubscribeFromProto(p *pb.SubscribeRequest) SubscribeRequest {
 }
 
 // Proto converts the event to its wire message.
-func (e Envelope) Proto() *pb.Event {
+func (e *Envelope) Proto() *pb.Event {
 	return &pb.Event{
 		Channel:   string(e.Channel),
 		AgentId:   e.AgentID,

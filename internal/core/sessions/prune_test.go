@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,8 +106,8 @@ func TestShouldPreserveDocumentsAndConversationsAcrossPrune(t *testing.T) {
 	}
 	root := ConversationRecord{ID: RootConversationID}
 	commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
-	old := mintEntry(t, storage, userMessage("old"))
-	kept := mintEntry(t, storage, userMessage("kept"))
+	old := mintEntry(t, storage, ptrMessage(userMessage("old")))
+	kept := mintEntry(t, storage, ptrMessage(userMessage("kept")))
 	marker := mintCompaction(t, storage, kept.ID)
 	taskID, err := storage.MintID(context.Background())
 	if err != nil {
@@ -153,9 +154,9 @@ func TestShouldReturnErrEntryNotFoundWhenPruneMarkerIsNotCompaction(t *testing.T
 	t.Cleanup(func() { _ = storage.Close(context.Background()) })
 	root := ConversationRecord{ID: RootConversationID}
 	commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
-	message := mintEntry(t, storage, userMessage("plain"))
+	message := mintEntry(t, storage, ptrMessage(userMessage("plain")))
 	commitWrites(t, storage, StorageWrite{Type: WriteEntry, Entry: &message})
-	if err := storage.PruneCompacted(message.ID); err != ErrEntryNotFound {
+	if err := storage.PruneCompacted(message.ID); !errors.Is(err, ErrEntryNotFound) {
 		t.Fatalf("PruneCompacted(%d) error = %v, want ErrEntryNotFound", message.ID, err)
 	}
 }
@@ -172,14 +173,14 @@ func TestShouldReturnErrEntryNotFoundWhenPruneMarkerMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
-	if err := storage.PruneCompacted(99); err != ErrEntryNotFound {
+	if err := storage.PruneCompacted(99); !errors.Is(err, ErrEntryNotFound) {
 		t.Fatalf("PruneCompacted(99) error = %v, want ErrEntryNotFound", err)
 	}
 	after, err := os.ReadFile(filepath.Join(storage.dir, mainFileName))
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
-	if string(after) != string(before) {
+	if !bytes.Equal(after, before) {
 		t.Fatal("main.jsonl changed after a refused prune")
 	}
 }
@@ -193,10 +194,10 @@ func TestShouldKeepEntriesAppendedAfterCompactionMarker(t *testing.T) {
 	t.Cleanup(func() { _ = storage.Close(context.Background()) })
 	root := ConversationRecord{ID: RootConversationID}
 	commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
-	old := mintEntry(t, storage, userMessage("old"))
-	kept := mintEntry(t, storage, userMessage("kept"))
+	old := mintEntry(t, storage, ptrMessage(userMessage("old")))
+	kept := mintEntry(t, storage, ptrMessage(userMessage("kept")))
 	marker := mintCompaction(t, storage, kept.ID)
-	later := mintEntry(t, storage, userMessage("later"))
+	later := mintEntry(t, storage, ptrMessage(userMessage("later")))
 	commitWrites(t, storage,
 		StorageWrite{Type: WriteEntry, Entry: &old},
 		StorageWrite{Type: WriteEntry, Entry: &kept},
@@ -233,7 +234,7 @@ func TestShouldReturnErrReadOnlyWhenPruningReadOnlyStorage(t *testing.T) {
 		t.Fatalf("OpenJSONL(read-only) error = %v", err)
 	}
 	t.Cleanup(func() { _ = readOnly.Close(context.Background()) })
-	if err := readOnly.PruneCompacted(marker.ID); err != ErrReadOnly {
+	if err := readOnly.PruneCompacted(marker.ID); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("PruneCompacted() error = %v, want ErrReadOnly", err)
 	}
 }
@@ -294,7 +295,7 @@ func TestShouldKeepOriginalMainLogWhenPruneRewriteFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
-	if string(after) != string(before) {
+	if !bytes.Equal(after, before) {
 		t.Fatal("main.jsonl was replaced despite a failed prune rewrite")
 	}
 	if err := storage.Close(context.Background()); err != nil {
@@ -369,8 +370,8 @@ func TestShouldKeepDocumentSidecarAcrossPrune(t *testing.T) {
 	}
 	base := DocumentContent{Version: 1, Kind: "base", Value: JSONObject{"a": json.Number("1")}}
 	commitWrites(t, storage, StorageWrite{Type: WriteDocumentCreate, Record: &doc, Content: &base})
-	old := mintEntry(t, storage, userMessage("old"))
-	kept := mintEntry(t, storage, userMessage("kept"))
+	old := mintEntry(t, storage, ptrMessage(userMessage("old")))
+	kept := mintEntry(t, storage, ptrMessage(userMessage("kept")))
 	marker := mintCompaction(t, storage, kept.ID)
 	commitWrites(t, storage,
 		StorageWrite{Type: WriteEntry, Entry: &old},
@@ -385,13 +386,13 @@ func TestShouldKeepDocumentSidecarAcrossPrune(t *testing.T) {
 	}
 }
 
-func mintEntry(t *testing.T, storage Storage, message protocol.Message) EntryRecord {
+func mintEntry(t *testing.T, storage Storage, message *protocol.Message) EntryRecord {
 	t.Helper()
 	id, err := storage.MintID(context.Background())
 	if err != nil {
 		t.Fatalf("MintID() error = %v", err)
 	}
-	return EntryRecord{ID: EntryID(id), ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{message}}
+	return EntryRecord{ID: EntryID(id), ConversationID: RootConversationID, Kind: "message", Model: []protocol.Message{*message}}
 }
 
 func mintCompaction(t *testing.T, storage Storage, head EntryID) EntryRecord {

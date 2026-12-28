@@ -94,7 +94,7 @@ func TestShouldReturnAssistantStepWhenModelRepliesWithoutToolCalls(t *testing.T)
 		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	}
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -137,7 +137,7 @@ func TestShouldKeepBaseRequestFieldsWhenRequestingFollowUp(t *testing.T) {
 		Effort:   "high",
 		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	}
-	a := New("", Options{Tools: []ModelTool{&fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}}}})
+	a := New("", &Options{Tools: []ModelTool{&fakeTool{definition: protocol.ToolDefinition{Name: "codemode"}}}})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -160,7 +160,7 @@ func TestShouldAdvertiseConfiguredToolDefinitionWhenToolConfigured(t *testing.T)
 		doneMessage(&protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop}),
 	}}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
-	a := New("", Options{Tools: []ModelTool{&fakeTool{definition: definition}}})
+	a := New("", &Options{Tools: []ModelTool{&fakeTool{definition: definition}}})
 
 	if _, err := a.Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -189,7 +189,7 @@ func TestShouldRunToolAndContinueWhenModelRequestsToolCall(t *testing.T) {
 		Model:    protocol.Model{ID: "m"},
 		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	}
-	a := New("", Options{Tools: []ModelTool{tool}})
+	a := New("", &Options{Tools: []ModelTool{tool}})
 
 	steps, err := a.Run(context.Background(), script.stream, base, nil)
 	if err != nil {
@@ -241,7 +241,7 @@ func TestShouldEmitToolCallStartAndEndEventsWhenToolRuns(t *testing.T) {
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	var observed []protocol.Event
 
-	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
+	steps, err := New("", &Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		observed = append(observed, ev)
 		return nil
 	})
@@ -274,7 +274,7 @@ func TestShouldEmitToolCallEndErrorWhenToolFails(t *testing.T) {
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	var observed []protocol.Event
 
-	if _, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
+	if _, err := New("", &Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		observed = append(observed, ev)
 		return nil
 	}); err != nil {
@@ -304,7 +304,7 @@ func TestShouldRunEveryToolCallWhenModelRequestsMultiple(t *testing.T) {
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -331,7 +331,7 @@ func TestShouldMarkToolResultWhenToolFails(t *testing.T) {
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -355,7 +355,7 @@ func TestShouldMarkToolResultWhenToolUnknown(t *testing.T) {
 	}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -377,7 +377,7 @@ func TestShouldReturnIncompleteErrorWhenStreamEndsWithoutDone(t *testing.T) {
 	}}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil)
 	if !errors.Is(err, protocol.ErrStreamIncomplete) {
 		t.Fatalf("Run() error = %v, want ErrStreamIncomplete", err)
 	}
@@ -398,7 +398,7 @@ func TestShouldCloseStreamWhenResponseCompletes(t *testing.T) {
 	}}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	if _, err := New("", Options{}).Run(context.Background(), script.stream, base, nil); err != nil {
+	if _, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if len(script.streams) != 1 {
@@ -415,7 +415,7 @@ func TestShouldReturnEventErrorWhenStreamEmitsError(t *testing.T) {
 	}}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil)
 	if err == nil || err.Error() != "boom" {
 		t.Fatalf("Run() error = %v, want boom", err)
 	}
@@ -430,7 +430,7 @@ func TestShouldReturnResponseErrorWhenDoneMessageStopsWithError(t *testing.T) {
 	}}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil)
 	if err == nil || err.Error() != "bad" {
 		t.Fatalf("Run() error = %v, want bad", err)
 	}
@@ -445,7 +445,7 @@ func TestShouldReturnIncompleteErrorWhenDoneMessageStopsWithErrorAndNoMessage(t 
 	}}}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil)
 	if !errors.Is(err, protocol.ErrStreamIncomplete) {
 		t.Fatalf("Run() error = %v, want ErrStreamIncomplete", err)
 	}
@@ -459,7 +459,7 @@ func TestShouldReturnStreamErrorWhenStreamCannotOpen(t *testing.T) {
 	script := &streamScript{err: streamErr}
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil)
 	if !errors.Is(err, streamErr) {
 		t.Fatalf("Run() error = %v, want open failed", err)
 	}
@@ -476,7 +476,7 @@ func TestShouldReturnContextErrorWhenContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	steps, err := New("", Options{}).Run(ctx, script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(ctx, script.stream, base, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v, want context.Canceled", err)
 	}
@@ -497,7 +497,7 @@ func TestShouldObserveStreamEventsWhenEventsArrive(t *testing.T) {
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	var observed []protocol.Event
 
-	if _, err := New("", Options{}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
+	if _, err := New("", &Options{}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		observed = append(observed, ev)
 		return nil
 	}); err != nil {
@@ -525,7 +525,7 @@ func TestShouldReturnEventHandlerErrorWhenCallbackFails(t *testing.T) {
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	writeErr := errors.New("write failed")
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, func(protocol.Event) error {
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, func(protocol.Event) error {
 		return writeErr
 	})
 	if !errors.Is(err, writeErr) {
@@ -551,7 +551,7 @@ func TestShouldUseRequestModelWhenResponseModelEmpty(t *testing.T) {
 		Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}},
 	}
 
-	steps, err := New("", Options{}).Run(context.Background(), script.stream, base, nil)
+	steps, err := New("", &Options{}).Run(context.Background(), script.stream, base, nil)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -570,7 +570,7 @@ func TestShouldObserveEachCompletedStepWhenOnStepSet(t *testing.T) {
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	var observed []Step
 
-	_, err := New("", Options{Tools: []ModelTool{tool}, OnStep: func(step Step) error {
+	_, err := New("", &Options{Tools: []ModelTool{tool}, OnStep: func(step Step) error {
 		observed = append(observed, step)
 		return nil
 	}}).Run(context.Background(), script.stream, base, nil)
@@ -600,7 +600,7 @@ func TestShouldAbortToolCallWhenOnStepFails(t *testing.T) {
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	boom := errors.New("stage failed")
 
-	steps, err := New("", Options{Tools: []ModelTool{tool}, OnStep: func(Step) error {
+	steps, err := New("", &Options{Tools: []ModelTool{tool}, OnStep: func(Step) error {
 		return boom
 	}}).Run(context.Background(), script.stream, base, nil)
 	if !errors.Is(err, boom) {
@@ -624,7 +624,7 @@ func TestShouldEmitToolCallCanceledWhenToolStopsOnCancel(t *testing.T) {
 	base := &protocol.Request{Messages: []protocol.Message{{Role: protocol.RoleUser, Text: "hi"}}}
 	var observed []protocol.Event
 
-	if _, err := New("", Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
+	if _, err := New("", &Options{Tools: []ModelTool{tool}}).Run(context.Background(), script.stream, base, func(ev protocol.Event) error {
 		observed = append(observed, ev)
 		return nil
 	}); err != nil {

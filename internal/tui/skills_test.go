@@ -88,11 +88,12 @@ func TestShouldRefreshSkillsWhenReloadIsPublished(t *testing.T) {
 	fake.skills = append(fake.skills, protocol.Skill{Name: "beta", Description: "second"})
 	fake.mu.Unlock()
 
-	fake.hub.Publish(protocol.Envelope{
+	envelope := protocol.Envelope{
 		Channel: protocol.ChannelAgent,
 		AgentID: "agent-1",
 		Topic:   protocol.TopicReload,
-	})
+	}
+	fake.hub.Publish(&envelope)
 	waitFor(t, "refreshed skills", func() bool {
 		return len(app.skills.Get()) == 2
 	})

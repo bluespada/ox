@@ -8,11 +8,11 @@ import (
 )
 
 func TestShouldExposeParentIDOnAgentForSubagentTracking(t *testing.T) {
-	child := New("child", Options{ParentID: "parent"})
+	child := New("child", &Options{ParentID: "parent"})
 	if child.ID() != "child" || child.ParentID() != "parent" {
 		t.Fatalf("child ID=%q ParentID=%q, want child/parent", child.ID(), child.ParentID())
 	}
-	root := New("root", Options{})
+	root := New("root", &Options{})
 	if root.ParentID() != "" {
 		t.Fatalf("root ParentID = %q, want empty", root.ParentID())
 	}
@@ -30,7 +30,7 @@ func TestShouldPropagateParentIDFromTurnToAgent(t *testing.T) {
 		Stream:   script.stream,
 		Hooks:    Hooks{OnAgent: func(a *Agent) { built = a }},
 	}
-	if _, err := RunTurn(context.Background(), turn, nil); err != nil {
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
 	if built == nil || built.ParentID() != "parent" {

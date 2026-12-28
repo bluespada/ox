@@ -20,7 +20,7 @@ func TestShouldCloseSubscriptionsWhenHubCloses(t *testing.T) {
 		t.Fatal("subscription channel not closed after Close")
 	}
 	cancel()
-	if got := hub.Publish(protocol.Envelope{Channel: protocol.ChannelAgent, Topic: "after"}); got != 0 {
+	if got := hub.Publish(&protocol.Envelope{Channel: protocol.ChannelAgent, Topic: "after"}); got != 0 {
 		t.Fatalf("Publish() after Close = %d, want 0", got)
 	}
 	closed, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent})

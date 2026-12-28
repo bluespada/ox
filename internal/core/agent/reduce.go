@@ -91,7 +91,7 @@ func Apply(s *State, msg Message) []Action {
 			s.TurnUsage = protocol.AddUsage(s.TurnUsage, *m.Usage)
 		}
 		s.ContextUsed = m.ContextWindow
-		return []Action{ObserveUsage{Usage: m.Usage, ContextWindow: m.ContextWindow}}
+		return []Action{ObserveUsage(m)}
 	case CompactionStartMsg:
 		s.Compaction.Running = true
 		return nil
@@ -192,7 +192,7 @@ func applyCancel(s *State, m CancelMsg) []Action {
 		)
 	}
 	if m.Done != nil {
-		actions = append(actions, CompleteCancel{Done: m.Done})
+		actions = append(actions, CompleteCancel(m))
 	}
 	return actions
 }
