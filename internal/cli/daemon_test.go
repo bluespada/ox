@@ -81,3 +81,10 @@ func TestShouldSetNoDaemonFlagWhenPassed(t *testing.T) {
 		t.Error("NoDaemon = false, want true")
 	}
 }
+
+func TestShouldSetNoDaemonFlagFromMergedShortFlags(t *testing.T) {
+	got, _ := runWith(t, []string{"-nstd"})
+	if !got.NoDaemon || !got.NoSession || !got.NoSkills || !got.NoTools {
+		t.Errorf("NoDaemon = %v NoSession = %v NoSkills = %v NoTools = %v, want all true", got.NoDaemon, got.NoSession, got.NoSkills, got.NoTools)
+	}
+}

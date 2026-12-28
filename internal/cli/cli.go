@@ -465,7 +465,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.BoolVarP(&opts.NoSession, "no-session", "n", false, "run without a session")
 	flags.BoolVarP(&opts.NoTools, "no-tools", "t", false, "run with no tools")
 	flags.PortVar(&opts.DebugPprof, "debug-pprof", DefaultDebugPprofPort, "serve net/http/pprof on 127.0.0.1:<port> (default 6060)")
-	flags.BoolVar(&opts.NoDaemon, "no-daemon", false, "run in-process without the daemon")
+	flags.BoolVarP(&opts.NoDaemon, "no-daemon", "d", false, "run in-process without the daemon")
 	flags.ResumeVar(&opts.ResumeID, "resume")
 	cmd.AddCommand(NewDaemonCommand(func(ctx context.Context, action string, daemon DaemonOptions) error {
 		return app.Daemon(ctx, action, &app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Follow: daemon.Follow, LogLevel: daemon.LogLevel})
