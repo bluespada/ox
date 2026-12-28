@@ -112,6 +112,7 @@ type ActionsService interface {
 	Mentions(context.Context, *MentionsRequest) (*MentionsResponse, error)
 	Reload(context.Context, *ReloadRequest) (*ReloadResponse, error)
 	SetModel(context.Context, *SetModelRequest) (*SetModelResponse, error)
+	Models(context.Context, *ModelsRequest) (*ModelsResponse, error)
 	Cancel(context.Context, *CancelRequest) (*CancelResponse, error)
 }
 
@@ -166,6 +167,13 @@ func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
 					return nil, err
 				}
 				return svc.SetModel(ctx, &req)
+			},
+			"Models": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req ModelsRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.Models(ctx, &req)
 			},
 			"Cancel": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
 				var req CancelRequest
@@ -239,6 +247,14 @@ func (c *actionsClient) Reload(ctx context.Context, req *ReloadRequest) (*Reload
 func (c *actionsClient) SetModel(ctx context.Context, req *SetModelRequest) (*SetModelResponse, error) {
 	var resp SetModelResponse
 	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "SetModel", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) Models(ctx context.Context, req *ModelsRequest) (*ModelsResponse, error) {
+	var resp ModelsResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Models", req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

@@ -31,6 +31,8 @@ type fakeActions struct {
 	mentionDelay time.Duration
 	reloadAgents int
 	canceled     bool
+	models       []protocol.ModelInfo
+	modelQuery   string
 }
 
 func (f *fakeActions) SubmitInput(_ context.Context, sessionID, text string) (uint64, error) {
@@ -86,6 +88,14 @@ func (f *fakeActions) SetModel(_ context.Context, sessionID, model, effort strin
 		return protocol.ModelPayload{}, f.err
 	}
 	return protocol.ModelPayload{Model: model, Effort: effort}, nil
+}
+
+func (f *fakeActions) Models(_ context.Context, sessionID, model string) ([]protocol.ModelInfo, error) {
+	f.sessionID, f.modelQuery = sessionID, model
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.models, nil
 }
 
 func (f *fakeActions) Cancel(_ context.Context, sessionID string) error {
@@ -171,6 +181,48 @@ func TestShouldSetModelThroughActionsRPC(t *testing.T) {
 	}
 	if actions.sessionID != "session-1" || actions.model != "openai/gpt" || actions.effort != "high" {
 		t.Fatalf("actions got session=%q model=%q effort=%q", actions.sessionID, actions.model, actions.effort)
+	}
+}
+
+func TestShouldListModelsThroughActionsRPC(t *testing.T) {
+	hub := New()
+	defer hub.Close()
+	mem := network.NewMemory()
+	defer mem.Close()
+	listener, err := mem.Listen("ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(listener, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := &fakeActions{models: []protocol.ModelInfo{
+		{Ref: "openai/gpt", Name: "GPT", Efforts: []string{"low", "high"}},
+	}}
+	server.RegisterActions(actions)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = server.Serve(ctx) }()
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
+
+	conn, err := mem.Dial(ctx, "ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(conn)
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer callCancel()
+	got, err := client.Models(callCtx, "session-1", "openai/gpt")
+	if err != nil {
+		t.Fatalf("Models() error = %v", err)
+	}
+	if len(got) != 1 || got[0].Ref != "openai/gpt" || got[0].Name != "GPT" || strings.Join(got[0].Efforts, ",") != "low,high" {
+		t.Fatalf("Models() = %+v, want openai/gpt with low,high", got)
+	}
+	if actions.sessionID != "session-1" || actions.modelQuery != "openai/gpt" {
+		t.Fatalf("actions got session=%q model=%q", actions.sessionID, actions.modelQuery)
 	}
 }
 

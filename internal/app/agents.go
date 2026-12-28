@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,11 +47,11 @@ type agentPool struct {
 	stopOnce  sync.Once
 }
 
-func newAgentPool(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts Options) *agentPool {
+func newAgentPool(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts *Options) *agentPool {
 	return newAgentPoolWith(ctx, hub, rt, opts, defaultIdleSweepInterval, defaultIdleGrace)
 }
 
-func newAgentPoolWith(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts Options, sweep, idleGrace time.Duration) *agentPool {
+func newAgentPoolWith(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts *Options, sweep, idleGrace time.Duration) *agentPool {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -57,7 +59,7 @@ func newAgentPoolWith(ctx context.Context, hub *transport.Hub, rt *runtimeServic
 		ctx:       ctx,
 		hub:       hub,
 		rt:        rt,
-		opts:      opts,
+		opts:      *opts,
 		agents:    map[string]*agentService{},
 		sweep:     sweep,
 		idleGrace: idleGrace,
@@ -246,6 +248,50 @@ func resolveSelection(rt *runtimeService, svc *agentService, model, effort strin
 		return protocol.ModelPayload{}, err
 	}
 	return protocol.ModelPayload{Model: sel.ProviderID + "/" + sel.ModelID, Effort: sel.Effort}, nil
+}
+
+// Models implements transport.Actions: it lists the configured models for the
+// session's working directory with the effort levels each offers. A non-empty
+// model narrows the answer to that ref, so a client can filter effort levels
+// for the selected model without reading configuration itself. Refs come back
+// sorted so completion order is stable.
+func (p *agentPool) Models(_ context.Context, sessionID, model string) ([]protocol.ModelInfo, error) {
+	p.mu.RLock()
+	svc := p.agents[sessionID]
+	p.mu.RUnlock()
+	if svc == nil {
+		return nil, errors.New("app: unknown session " + sessionID)
+	}
+	cwd := p.rt.cwd
+	if prompt := svc.prompts.Load(); prompt != nil && prompt.cwd != "" {
+		cwd = prompt.cwd
+	}
+	snapshot, err := config.Load(cwd)
+	if err != nil {
+		return nil, err
+	}
+	var out []protocol.ModelInfo
+	if snapshot.Models == nil {
+		return out, nil
+	}
+	for providerID, provider := range snapshot.Models.Providers {
+		for modelID, entry := range provider.Models {
+			ref := providerID + "/" + modelID
+			if model != "" && ref != model {
+				continue
+			}
+			out = append(out, protocol.ModelInfo{
+				Ref:     ref,
+				Name:    entry.Name,
+				Efforts: append([]string(nil), entry.ModelEfforts()...),
+			})
+		}
+	}
+	if model != "" && len(out) == 0 {
+		return nil, fmt.Errorf("%w: model %q not found", config.ErrInvalidModels, model)
+	}
+	slices.SortFunc(out, func(a, b protocol.ModelInfo) int { return strings.Compare(a.Ref, b.Ref) })
+	return out, nil
 }
 
 // Reload implements transport.Actions: it rebuilds every live session's

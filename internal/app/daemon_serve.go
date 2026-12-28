@@ -69,7 +69,7 @@ func serveDaemon(ctx context.Context, opts *DaemonOptions) error {
 	if err != nil {
 		return err
 	}
-	srv, err := newEventServer(ctx, listener, cwd, Options{})
+	srv, err := newEventServer(ctx, listener, cwd, &Options{})
 	if err != nil {
 		_ = listener.Close()
 		return err

@@ -5,6 +5,7 @@ import (
 
 	"github.com/bluespada/ranch"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tui/commands"
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
@@ -15,11 +16,12 @@ import (
 // reads the per-agent skills cache filled from the server's Skills RPC, @mention
 // asks the server to fuzzy-search workspace paths through the Mentions RPC, and
 // #channel is a stub until its data is wired.
-func newCompletionRegistry(skills *ranch.Store[[]completion.Item], mentions *ranch.Store[mentionState]) *completion.Registry {
+func newCompletionRegistry(skills *ranch.Store[[]completion.Item], mentions *ranch.Store[mentionState], models *ranch.Store[[]protocol.ModelInfo], efforts *ranch.Store[effortState]) *completion.Registry {
 	return completion.NewRegistry(
 		commands.Source(),
 		mentionSource(mentions),
 		skillSource(skills),
+		modelArgSource(models, efforts),
 		completion.NewFunc(completion.SigilChannel, nil),
 	)
 }
@@ -36,6 +38,9 @@ func (a *App) queryCompletions(draft string, cursor ranch.InputCursor) {
 		a.requestMentions(query.Text)
 	} else {
 		a.clearMentions()
+	}
+	if query.Sigil == completion.SigilArg && query.Command == "/effort" {
+		a.requestEfforts()
 	}
 	items := a.completions.Complete(query)
 	if len(items) == 0 {
@@ -58,6 +63,9 @@ func (a *App) openCompletions(query completion.Query, items []completion.Item) {
 func completionHints(query completion.Query) ranch.Element {
 	if query.Sigil == completion.SigilCommand {
 		return commands.Hints()
+	}
+	if query.Sigil == completion.SigilArg {
+		return commands.ArgHints()
 	}
 	return commands.HintRow(
 		commands.Hint{Icon: "↕", Label: "move", Width: 1},
@@ -154,6 +162,10 @@ func (a *App) runCompletion() {
 		return
 	}
 	query := a.shell.Completions.Query()
+	if query.Sigil == completion.SigilArg {
+		a.acceptCompletion()
+		return
+	}
 	if query.Sigil != completion.SigilCommand {
 		a.acceptCompletion()
 		return

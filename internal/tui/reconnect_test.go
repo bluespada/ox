@@ -66,8 +66,10 @@ type poolFake struct {
 	skills   []protocol.Skill
 	mentions []protocol.MentionFile
 
-	selection protocol.ModelPayload
-	canceled  []string
+	models     []protocol.ModelInfo
+	modelQuery string
+	selection  protocol.ModelPayload
+	canceled   []string
 
 	mentionResults map[string][]protocol.MentionFile
 
@@ -175,6 +177,24 @@ func (f *poolFake) SetModel(_ context.Context, sessionID, model, effort string) 
 	return f.selection, nil
 }
 
+func (f *poolFake) Models(_ context.Context, sessionID, model string) ([]protocol.ModelInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modelQuery = model
+	if !f.sessions[sessionID] {
+		return nil, errors.New("app: unknown session " + sessionID)
+	}
+	if model == "" {
+		return append([]protocol.ModelInfo(nil), f.models...), nil
+	}
+	for _, info := range f.models {
+		if info.Ref == model {
+			return []protocol.ModelInfo{info}, nil
+		}
+	}
+	return nil, errors.New("app: model not found")
+}
+
 func (f *poolFake) Cancel(_ context.Context, sessionID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -189,6 +209,12 @@ func (f *poolFake) canceledSessions() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.canceled...)
+}
+
+func (f *poolFake) modelsQuery() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.modelQuery
 }
 
 func (f *poolFake) modelSelection() protocol.ModelPayload {
@@ -254,8 +280,8 @@ func TestShouldRenderUserTurnStartBroadcastOnEveryClient(t *testing.T) {
 	fake := newPoolFake()
 	fake.useHub(hub)
 	server.RegisterActions(fake)
-	left := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
-	right := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
+	left := NewTUI(&Options{Dial: testDialer(mem), ResumeID: "session-1"})
+	right := NewTUI(&Options{Dial: testDialer(mem), ResumeID: "session-1"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	left.subscribe(ctx)
@@ -274,7 +300,7 @@ func TestShouldReconnectAndResumeFromLastSequence(t *testing.T) {
 	fake := newPoolFake()
 	fake.useHub(hub)
 	server.RegisterActions(fake)
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
@@ -309,7 +335,7 @@ func TestShouldClearTheTurnIndicatorWhenTheAgentIsReacquired(t *testing.T) {
 	hub1, server1 := startServerOn(t, mem, fake)
 	fake.useHub(hub1)
 
-	app := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
+	app := NewTUI(&Options{Dial: testDialer(mem), ResumeID: "session-1"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
@@ -347,7 +373,7 @@ func TestShouldReacquireSessionAfterDaemonRestart(t *testing.T) {
 	hub1, server1 := startServerOn(t, mem, fake)
 	fake.useHub(hub1)
 
-	app := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
+	app := NewTUI(&Options{Dial: testDialer(mem), ResumeID: "session-1"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
@@ -395,7 +421,7 @@ func TestShouldReacquireAgentBeforeRetryingSubmit(t *testing.T) {
 	hub, _ := startServerOn(t, mem, fake)
 	fake.useHub(hub)
 
-	app := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
+	app := NewTUI(&Options{Dial: testDialer(mem), ResumeID: "session-1"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)

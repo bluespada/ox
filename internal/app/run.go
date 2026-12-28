@@ -3,11 +3,15 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/network"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/tui"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
@@ -61,8 +65,11 @@ func (a *App) Run() error {
 		return err
 	}
 	defer conn.Cleanup()
+	if a.opts.Models {
+		return printModels(ctx, conn, a.opts.NoSession, os.Stdout)
+	}
 	runLog.Infof("attach cwd=%s daemon=%t", cwd, daemon)
-	return tui.NewTUI(tui.Options{
+	return tui.NewTUI(&tui.Options{
 		Config:    snapshot,
 		Dial:      conn.Dial,
 		Redial:    conn.Redial,
@@ -71,6 +78,33 @@ func (a *App) Run() error {
 		Model:     a.opts.Model,
 		Effort:    a.opts.Effort,
 	}).Run()
+}
+
+// printModels asks the server for the configured models and prints each ref
+// with the effort levels it restricts to. It goes through the same transport
+// client as the screen, so --no-daemon and daemon mode answer alike.
+func printModels(ctx context.Context, conn connection, noSession bool, w io.Writer) error {
+	client, err := conn.Dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = client.Close() }()
+	ref, err := client.NewAgent(ctx, "", "", false, noSession)
+	if err != nil {
+		return err
+	}
+	models, err := client.Models(ctx, ref.SessionID, "")
+	if err != nil {
+		return err
+	}
+	for _, info := range models {
+		line := info.Ref
+		if !slices.Equal(info.Efforts, protocol.EffortLevels) && len(info.Efforts) > 0 {
+			line += " (" + strings.Join(info.Efforts, ",") + ")"
+		}
+		fmt.Fprintln(w, line)
+	}
+	return nil
 }
 
 // wire starts the local services when the daemon is disabled by --no-daemon
@@ -106,7 +140,7 @@ func (a *App) wireLocal(cwd string) (connection, error) {
 		mem.Close()
 		return connection{}, err
 	}
-	srv, err := newEventServer(context.Background(), listener, cwd, a.opts)
+	srv, err := newEventServer(context.Background(), listener, cwd, &a.opts)
 	if err != nil {
 		_ = listener.Close()
 		mem.Close()

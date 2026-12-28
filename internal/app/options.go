@@ -19,10 +19,13 @@ type Options struct {
 	Effort string
 	// DebugPprof is the loopback port for net/http/pprof; 0 disables it.
 	DebugPprof int
+	// Models prints the configured models and exits instead of starting the
+	// screen.
+	Models bool
 }
 
 // DaemonEnabled reports whether this run should attach to the daemon. The
 // explicit NoDaemon flag overrides the settings daemon.enabled option.
-func (o Options) DaemonEnabled(settings *config.Settings) bool {
+func (o *Options) DaemonEnabled(settings *config.Settings) bool {
 	return !o.NoDaemon && settings.DaemonEnabled()
 }

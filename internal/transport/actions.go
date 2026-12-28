@@ -10,13 +10,15 @@ import (
 // Actions is the server-side unary path for client requests that need an
 // answer: submitting a prompt, acquiring the agent for a session, replaying
 // its stored transcript, listing skills, searching mention files, reloading
-// prompt snapshots, and selecting the session's model and effort. Every call
-// addresses the session by its session ID; there is no separate agent ID.
-// SubmitInput returns the sequence the server assigned to the accepted input.
-// NewAgent acquires the agent for a fresh or, when resume is set, an existing
-// session. Reload returns how many agents were updated. SetModel sets the
-// session's model ref and effort level and returns the resolved pair. Cancel
-// stops the session's running turn.
+// prompt snapshots, selecting the session's model and effort, and listing the
+// configured models. Every call addresses the session by its session ID; there
+// is no separate agent ID. SubmitInput returns the sequence the server assigned
+// to the accepted input. NewAgent acquires the agent for a fresh or, when
+// resume is set, an existing session. Reload returns how many agents were
+// updated. SetModel sets the session's model ref and effort level and returns
+// the resolved pair. Models lists every configured model, or only the named
+// model with its supported effort levels. Cancel stops the session's running
+// turn.
 type Actions interface {
 	SubmitInput(ctx context.Context, sessionID, text string) (uint64, error)
 	NewAgent(ctx context.Context, parentSessionID, sessionID string, resume, noSession bool) (protocol.AgentRef, error)
@@ -25,6 +27,7 @@ type Actions interface {
 	Mentions(ctx context.Context, sessionID, query string, limit int) ([]protocol.MentionFile, error)
 	Reload(ctx context.Context) (int, error)
 	SetModel(ctx context.Context, sessionID, model, effort string) (protocol.ModelPayload, error)
+	Models(ctx context.Context, sessionID, model string) ([]protocol.ModelInfo, error)
 	Cancel(ctx context.Context, sessionID string) error
 }
 
@@ -122,6 +125,19 @@ func (s *actionsService) SetModel(ctx context.Context, req *pb.SetModelRequest) 
 		return nil, err
 	}
 	return &pb.SetModelResponse{Model: selection.Model, Effort: selection.Effort}, nil
+}
+
+// Models implements pb.ActionsService.
+func (s *actionsService) Models(ctx context.Context, req *pb.ModelsRequest) (*pb.ModelsResponse, error) {
+	list, err := s.actions.Models(ctx, req.GetSessionId(), req.GetModel())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*pb.ModelInfo, 0, len(list))
+	for _, info := range list {
+		out = append(out, &pb.ModelInfo{Ref: info.Ref, Name: info.Name, Efforts: info.Efforts})
+	}
+	return &pb.ModelsResponse{Models: out}, nil
 }
 
 // Cancel implements pb.ActionsService.
@@ -261,6 +277,27 @@ func (c *Client) SetModel(ctx context.Context, sessionID, model, effort string) 
 		return protocol.ModelPayload{}, err
 	}
 	return protocol.ModelPayload{Model: resp.GetModel(), Effort: resp.GetEffort()}, nil
+}
+
+// Models lists the configured models and their effort levels for sessionID.
+// A non-empty model narrows the answer to that one model, so the client can
+// filter effort completion without reading configuration itself.
+func (c *Client) Models(ctx context.Context, sessionID, model string) ([]protocol.ModelInfo, error) {
+	rpcLog.Infof("models session=%s model=%s", sessionID, model)
+	resp, err := c.actions.Models(ctx, &pb.ModelsRequest{SessionId: sessionID, Model: model})
+	if err != nil {
+		rpcLog.Warnf("models: %v", err)
+		return nil, err
+	}
+	out := make([]protocol.ModelInfo, 0, len(resp.GetModels()))
+	for _, info := range resp.GetModels() {
+		out = append(out, protocol.ModelInfo{
+			Ref:     info.GetRef(),
+			Name:    info.GetName(),
+			Efforts: append([]string(nil), info.GetEfforts()...),
+		})
+	}
+	return out, nil
 }
 
 // Cancel asks the server to stop the session's running turn. The turn ends

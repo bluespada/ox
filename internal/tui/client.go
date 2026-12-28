@@ -74,6 +74,7 @@ func (a *App) acquireAgent(ctx context.Context) error {
 	a.setSessionRef(ref)
 	a.setSeq(protocol.ChannelAgent, ref.Seq)
 	a.refreshSkills(ref.SessionID)
+	a.refreshModels(ref.SessionID)
 	a.applyRefSelection(ref)
 	a.applyInitialSelection(callCtx, client, ref.SessionID)
 	return nil
@@ -111,6 +112,7 @@ func (a *App) setSelection(selection protocol.ModelPayload) {
 		s.Model = selection.Model
 		s.Effort = selection.Effort
 	})
+	a.requestEfforts()
 }
 
 // attach makes sure the connected client has a live agent. The agent kept
@@ -123,6 +125,8 @@ func (a *App) attach(ctx context.Context) error {
 	defer unlock()
 	if id := a.sessionID(); id != "" && a.sessionAlive(ctx, id) {
 		a.refreshSkills(id)
+		a.refreshModels(id)
+		a.requestEfforts()
 		return nil
 	}
 	if err := a.acquireAgent(ctx); err != nil {
@@ -415,6 +419,9 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 		a.Threads.AppendError(tev.Error)
 	case protocol.TopicReload:
 		a.refreshSkills(a.sessionID())
+		a.refreshModels(a.sessionID())
+		a.efforts.Set(effortState{})
+		a.requestEfforts()
 	}
 }
 
@@ -561,7 +568,9 @@ func (a *App) startNewAgent(ctx context.Context) error {
 	})
 	a.clearSkills()
 	a.clearMentions()
+	a.clearModels()
 	a.refreshSkills(ref.SessionID)
+	a.refreshModels(ref.SessionID)
 	a.Threads.SetItems(nil)
 	indicators.Stop()
 	select {

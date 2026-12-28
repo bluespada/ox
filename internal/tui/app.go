@@ -16,6 +16,7 @@ import (
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/logger"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/composer"
@@ -46,6 +47,9 @@ type App struct {
 	skills        *ranch.Store[[]completion.Item]
 	mentions      *ranch.Store[mentionState]
 	mentionSeq    atomic.Uint64
+	models        *ranch.Store[[]protocol.ModelInfo]
+	efforts       *ranch.Store[effortState]
+	effortSeq     atomic.Uint64
 
 	indicatorCancel context.CancelFunc
 }
@@ -87,7 +91,7 @@ func (a *App) tickIndicator(ctx context.Context) {
 
 // NewTUI returns a screen over its own local components and the server
 // connection it was given.
-func NewTUI(opts Options) *App {
+func NewTUI(opts *Options) *App {
 	threadsPane := threads.New()
 	composerPane := composer.New()
 	shellPane := shell.New(threadsPane, composerPane)
@@ -96,6 +100,8 @@ func NewTUI(opts Options) *App {
 	}
 	skills := ranch.NewStore([]completion.Item(nil))
 	mentions := ranch.NewStore(mentionState{})
+	models := ranch.NewStore([]protocol.ModelInfo(nil))
+	efforts := ranch.NewStore(effortState{})
 	app := &App{
 		Client:        opts.Client,
 		Config:        opts.Config,
@@ -111,9 +117,11 @@ func NewTUI(opts Options) *App {
 		conn:          tuistate.NewClientState(),
 		attachToken:   make(chan struct{}, 1),
 		restart:       make(chan struct{}, 1),
-		completions:   newCompletionRegistry(skills, mentions),
+		completions:   newCompletionRegistry(skills, mentions, models, efforts),
 		skills:        skills,
 		mentions:      mentions,
+		models:        models,
+		efforts:       efforts,
 	}
 	app.attachToken <- struct{}{}
 	composerPane.OnSubmit = app.submit
@@ -123,6 +131,12 @@ func NewTUI(opts Options) *App {
 		app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())
 	})
 	mentions.Subscribe(func() {
+		app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())
+	})
+	models.Subscribe(func() {
+		app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())
+	})
+	efforts.Subscribe(func() {
 		app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())
 	})
 	return app

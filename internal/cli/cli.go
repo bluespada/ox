@@ -32,12 +32,7 @@ type Options struct {
 	DebugPprof int
 }
 
-// resumeVar requires a session ID or prefix: --resume <id> or --resume=<id>.
-func (f *FlagSet) ResumeVar(p *string, name string) {
-	f.StringVar(p, name, "", "resume the given session ID or prefix")
-}
-
-func (o Options) NonInteractive() bool { return o.Prompt != "" }
+func (o *Options) NonInteractive() bool { return o.Prompt != "" }
 
 type Command struct {
 	Use     string
@@ -64,6 +59,11 @@ type FlagSet struct {
 	fs      *flag.FlagSet
 	short   map[string]*flag.Flag
 	shortOf map[string]string
+}
+
+// ResumeVar requires a session ID or prefix: --resume <id> or --resume=<id>.
+func (f *FlagSet) ResumeVar(p *string, name string) {
+	f.StringVar(p, name, "", "resume the given session ID or prefix")
 }
 
 func NewFlagSet(name string) *FlagSet {
@@ -451,7 +451,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 			if run != nil {
 				return run(ctx, c, opts, args)
 			}
-			a := app.NewApp(app.Options{NoDaemon: opts.NoDaemon, ResumeID: opts.ResumeID, NoSession: opts.NoSession, Model: opts.Model, Effort: opts.Effort, DebugPprof: opts.DebugPprof})
+			a := app.NewApp(&app.Options{NoDaemon: opts.NoDaemon, ResumeID: opts.ResumeID, NoSession: opts.NoSession, Model: opts.Model, Effort: opts.Effort, DebugPprof: opts.DebugPprof, Models: opts.Models})
 			defer a.Shutdown()
 			return a.Run()
 		},

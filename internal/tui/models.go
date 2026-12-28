@@ -1,0 +1,124 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/bluespada/ranch"
+
+	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tui/components/completion"
+	tuistate "github.com/bluespada/ox/internal/tui/state"
+)
+
+const modelsTimeout = 5 * time.Second
+
+// effortState is the effort levels the server answered for one model ref.
+type effortState struct {
+	Model  string
+	Levels []string
+}
+
+// modelArgSource adapts the model and effort caches to the argument slot
+// after /model and /effort. The screen never reads configuration itself: both
+// lists come from the Models action, so the daemon and the embedded run answer
+// the same way.
+func modelArgSource(models *ranch.Store[[]protocol.ModelInfo], efforts *ranch.Store[effortState]) completion.Source {
+	return completion.NewArgFunc(completion.SigilArg, func(query completion.Query) []completion.Item {
+		var items []completion.Item
+		switch query.Command {
+		case "/model":
+			for _, info := range models.Get() {
+				items = append(items, completion.Item{Value: info.Ref, Detail: info.Name})
+			}
+		case "/effort":
+			for _, level := range efforts.Get().Levels {
+				items = append(items, completion.Item{Value: level})
+			}
+		default:
+			return nil
+		}
+		prefix := strings.ToLower(query.Text)
+		out := items[:0]
+		for _, item := range items {
+			if strings.HasPrefix(strings.ToLower(item.Value), prefix) {
+				out = append(out, item)
+			}
+		}
+		return out
+	})
+}
+
+// refreshModels fetches the configured models from the server and fills the
+// completion cache. A result for a session the screen already left is dropped,
+// and a failed fetch keeps the last cache: reconnect retries on attach.
+func (a *App) refreshModels(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	go func() {
+		client := a.currentClient()
+		if client == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), modelsTimeout)
+		defer cancel()
+		list, err := client.Models(ctx, sessionID, "")
+		if err != nil {
+			return
+		}
+		if a.sessionID() != sessionID {
+			return
+		}
+		a.models.Set(list)
+	}()
+}
+
+// requestEfforts asks the server which effort levels the currently selected
+// model offers, so /effort completes only those levels. An empty model or a
+// request that matches the cached one is skipped.
+func (a *App) requestEfforts() {
+	model := tuistate.UI.Get().Model
+	state := a.efforts.Get()
+	if model == "" {
+		if len(state.Levels) > 0 {
+			a.efforts.Set(effortState{})
+		}
+		return
+	}
+	if state.Model == model {
+		return
+	}
+	sessionID := a.sessionID()
+	if sessionID == "" {
+		return
+	}
+	seq := a.effortSeq.Add(1)
+	go func() {
+		client := a.currentClient()
+		if client == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), modelsTimeout)
+		defer cancel()
+		list, err := client.Models(ctx, sessionID, model)
+		if err != nil || a.effortSeq.Load() != seq || a.sessionID() != sessionID {
+			return
+		}
+		levels := protocol.EffortLevels
+		for _, info := range list {
+			if info.Ref == model {
+				levels = info.Efforts
+				break
+			}
+		}
+		a.efforts.Set(effortState{Model: model, Levels: append([]string(nil), levels...)})
+	}()
+}
+
+// clearModels drops the caches when the screen moves to another agent.
+func (a *App) clearModels() {
+	a.models.Set(nil)
+	a.efforts.Set(effortState{})
+}

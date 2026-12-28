@@ -121,6 +121,21 @@ message SetModelResponse {
   string effort = 2;
 }
 
+message ModelsRequest {
+  string session_id = 1;
+  string model = 2;
+}
+
+message ModelInfo {
+  string ref = 1;
+  string name = 2;
+  repeated string efforts = 3;
+}
+
+message ModelsResponse {
+  repeated ModelInfo models = 1;
+}
+
 message CancelRequest {
   string session_id = 1;
 }
@@ -135,5 +150,6 @@ service Actions {
   rpc Mentions(MentionsRequest) returns (MentionsResponse);
   rpc Reload(ReloadRequest) returns (ReloadResponse);
   rpc SetModel(SetModelRequest) returns (SetModelResponse);
+  rpc Models(ModelsRequest) returns (ModelsResponse);
   rpc Cancel(CancelRequest) returns (CancelResponse);
 }

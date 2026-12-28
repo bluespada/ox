@@ -23,6 +23,9 @@ const (
 	SigilSkill Sigil = '$'
 	// SigilChannel opens the channel mention source.
 	SigilChannel Sigil = '#'
+	// SigilArg opens the argument source of the slash command named in
+	// Query.Command, such as /model or /effort.
+	SigilArg Sigil = ' '
 )
 
 // Item is one completion candidate. Value is the token inserted into the
@@ -32,18 +35,56 @@ type Item struct {
 	Detail string
 }
 
-// Query is the completion token under the caret.
+// Query is the completion token under the caret. Command names the slash
+// command whose argument is being completed when Sigil is SigilArg.
 type Query struct {
-	Sigil Sigil
-	Text  string
-	Start int
-	End   int
+	Sigil   Sigil
+	Command string
+	Text    string
+	Start   int
+	End     int
 }
 
 // Source returns the candidates for one sigil.
 type Source interface {
 	Sigil() Sigil
 	Complete(text string) []Item
+}
+
+// ArgSource is a source that completes a slash command's argument and needs
+// the whole query to know which command asked.
+type ArgSource interface {
+	Source
+	CompleteArg(Query) []Item
+}
+
+// ArgFunc adapts a function to an ArgSource.
+type ArgFunc struct {
+	sigil    Sigil
+	complete func(Query) []Item
+	ranked   bool
+}
+
+// NewArgFunc returns an ArgSource backed by complete.
+func NewArgFunc(sigil Sigil, complete func(Query) []Item) *ArgFunc {
+	return &ArgFunc{sigil: sigil, complete: complete}
+}
+
+// Sigil implements Source.
+func (f *ArgFunc) Sigil() Sigil { return f.sigil }
+
+// Ranked reports whether the registry should keep the source order.
+func (f *ArgFunc) Ranked() bool { return f.ranked }
+
+// Complete implements Source.
+func (f *ArgFunc) Complete(string) []Item { return nil }
+
+// CompleteArg implements ArgSource.
+func (f *ArgFunc) CompleteArg(query Query) []Item {
+	if f.complete == nil {
+		return nil
+	}
+	return f.complete(query)
 }
 
 // Ranked marks a source that returns its candidates already ordered, such as
@@ -146,7 +187,12 @@ func (r *Registry) Complete(query Query) []Item {
 	if !ok {
 		return nil
 	}
-	items := source.Complete(query.Text)
+	var items []Item
+	if arg, ok := source.(ArgSource); ok && query.Sigil == SigilArg {
+		items = arg.CompleteArg(query)
+	} else {
+		items = source.Complete(query.Text)
+	}
 	if ranked, ok := source.(Ranked); !ok || !ranked.Ranked() {
 		sort.SliceStable(items, func(i, j int) bool {
 			left, right := strings.ToLower(items[i].Value), strings.ToLower(items[j].Value)
@@ -161,7 +207,8 @@ func (r *Registry) Complete(query Query) []Item {
 
 // Detect reports the completion token ending at cursor. A token starts at the
 // draft start or after whitespace, begins with a known sigil, and holds no
-// whitespace. Slash commands only open at the draft start.
+// whitespace. Slash commands only open at the draft start; an argument slot
+// after a slash command reports SigilArg with the command name in Command.
 func Detect(draft string, cursor ranch.InputCursor) (Query, bool) {
 	end := cursorOffset(draft, cursor)
 	start := end
@@ -173,16 +220,57 @@ func Detect(draft string, cursor ranch.InputCursor) (Query, bool) {
 		start -= size
 	}
 	if start == end {
+		if command, ok := commandArg(draft, cursor); ok {
+			return command, true
+		}
 		return Query{}, false
 	}
 	sigil, ok := sigilAt(draft[start])
 	if !ok {
+		if command, ok := commandArg(draft, cursor); ok {
+			return command, true
+		}
 		return Query{}, false
 	}
 	if sigil == SigilCommand && start != 0 {
 		return Query{}, false
 	}
 	return Query{Sigil: sigil, Text: draft[start+1 : end], Start: start, End: end}, true
+}
+
+// ArgCommands are the slash commands whose first argument completes from a
+// source instead of a local list.
+var ArgCommands = []string{"/model", "/effort"}
+
+// commandArg reports the completion query for the first argument of a slash
+// command on the draft's first line. A bare command name with a trailing
+// space opens the slot with an empty Text.
+func commandArg(draft string, cursor ranch.InputCursor) (Query, bool) {
+	line := draft
+	if nl := strings.IndexByte(draft, '\n'); nl >= 0 {
+		line = draft[:nl]
+	}
+	fields := strings.SplitN(line, " ", 2)
+	for _, name := range ArgCommands {
+		if fields[0] != name {
+			continue
+		}
+		space := len(name)
+		if len(line) < space || line[space] != ' ' {
+			return Query{}, false
+		}
+		argStart := space + 1
+		end := cursorOffset(draft, cursor)
+		if end < argStart {
+			return Query{}, false
+		}
+		text := draft[argStart:min(end, len(line))]
+		if strings.ContainsAny(text, " \t\n") {
+			return Query{}, false
+		}
+		return Query{Sigil: SigilArg, Command: name, Text: text, Start: argStart, End: min(end, len(line))}, true
+	}
+	return Query{}, false
 }
 
 func sigilAt(b byte) (Sigil, bool) {

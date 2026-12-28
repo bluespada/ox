@@ -40,6 +40,15 @@ func Hints() ranch.Element {
 	)
 }
 
+// ArgHints returns the footer hint row for a command argument picker: the
+// arrows move the selection and Tab inserts the candidate.
+func ArgHints() ranch.Element {
+	return HintRow(
+		Hint{Icon: "↕", Label: "move", Width: 1},
+		Hint{Icon: "⇥", Label: "complete", Width: 2},
+	)
+}
+
 func hint(icon, label string, width int, colors *uikit.Colors) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},

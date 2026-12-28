@@ -7,6 +7,6 @@ type App struct {
 }
 
 // NewApp returns an app with empty state.
-func NewApp(opts Options) *App {
-	return &App{state: NewState(), opts: opts}
+func NewApp(opts *Options) *App {
+	return &App{state: NewState(), opts: *opts}
 }

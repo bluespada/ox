@@ -23,7 +23,7 @@ type eventServer struct {
 
 // newEventServer builds and registers the event service on listener for cwd.
 // The caller owns the listener and calls Shutdown once.
-func newEventServer(ctx context.Context, listener net.Listener, cwd string, opts Options) (*eventServer, error) {
+func newEventServer(ctx context.Context, listener net.Listener, cwd string, opts *Options) (*eventServer, error) {
 	rt := newRuntimeService(cwd)
 	hub := transport.New()
 	pool := newAgentPool(ctx, hub, rt, opts)
