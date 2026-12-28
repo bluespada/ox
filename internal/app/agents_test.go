@@ -31,26 +31,19 @@ func TestShouldCreateNewAgentByDefaultAndReuseOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() second error = %v", err)
 	}
-	if first.ID == "" || second.ID == "" || first.ID == second.ID {
-		t.Fatalf("default NewAgent() ids = %q, %q, want two distinct agents", first.ID, second.ID)
+	if first.SessionID == "" || second.SessionID == "" || first.SessionID == second.SessionID {
+		t.Fatalf("default NewAgent() session ids = %q, %q, want two distinct sessions", first.SessionID, second.SessionID)
 	}
 	root, err := sessions.DefaultRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.SessionID != "" || second.SessionID != "" {
-		t.Fatalf("default session ids = %q, %q, want none before a turn", first.SessionID, second.SessionID)
-	}
 	if rows, err := sessions.List(root); err != nil || len(rows) != 0 {
 		t.Fatalf("sessions on disk = %d (err %v), want none before a turn", len(rows), err)
 	}
 
-	resumed, err := pool.NewAgent(ctx, "", "", true, false)
-	if err != nil {
-		t.Fatalf("NewAgent(resume) error = %v", err)
-	}
-	if resumed.ID != second.ID {
-		t.Fatalf("resume without session = %q, want live agent %q", resumed.ID, second.ID)
+	if _, err := pool.NewAgent(ctx, "", "", true, false); err == nil {
+		t.Fatal("NewAgent(resume without session) error = nil, want error")
 	}
 
 	store, err := sessions.CreateStore(root, cwd, sessions.StoreOptions{})
@@ -73,12 +66,127 @@ func TestShouldCreateNewAgentByDefaultAndReuseOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent(resume session) error = %v", err)
 	}
-	if scopedResume.ID != scoped.ID || scopedResume.SessionID != sessionID {
-		t.Fatalf("resume by session = %+v, want agent %q", scopedResume, scoped.ID)
+	if scopedResume.SessionID != sessionID {
+		t.Fatalf("resume by session = %+v, want session %q", scopedResume, sessionID)
 	}
 
-	if _, err := pool.SubmitInput(ctx, second.ID, "", "hello"); err != nil {
+	if _, err := pool.SubmitInput(ctx, second.SessionID, "hello"); err != nil {
 		t.Fatalf("SubmitInput() error = %v", err)
+	}
+}
+
+func TestShouldResolveExplicitResumeID(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ctx := context.Background()
+	cwd := t.TempDir()
+	root, err := sessions.DefaultRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := sessions.CreateStore(root, cwd, sessions.StoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := protocol.Message{Role: protocol.RoleUser, Text: "first"}
+	if _, err := old.AppendMessage(&msg, sessions.MessageMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	oldID := old.ID()
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	newest, err := sessions.CreateStore(root, cwd, sessions.StoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newest.AppendMessage(&msg, sessions.MessageMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := newest.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := transport.New()
+	defer hub.Close()
+	rt := newRuntimeService(cwd)
+	defer rt.shutdown()
+	pool := newAgentPool(ctx, hub, rt, Options{})
+	defer pool.Close()
+
+	ref, err := pool.NewAgent(ctx, "", oldID[:20], true, false)
+	if err != nil {
+		t.Fatalf("NewAgent(resume prefix) error = %v", err)
+	}
+	if ref.SessionID != oldID {
+		t.Fatalf("resumed session = %q, want %q", ref.SessionID, oldID)
+	}
+	if _, err := pool.NewAgent(ctx, "", "no-such-session", true, false); err == nil {
+		t.Fatal("NewAgent(resume unknown) error = nil, want error")
+	}
+}
+
+func TestShouldSeedTheSessionStoreWithTheMintedID(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ctx := context.Background()
+	cwd := t.TempDir()
+	hub := transport.New()
+	defer hub.Close()
+	rt := newRuntimeService(cwd)
+	defer rt.shutdown()
+	pool := newAgentPool(ctx, hub, rt, Options{})
+	defer pool.Close()
+
+	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	if err != nil {
+		t.Fatalf("NewAgent() error = %v", err)
+	}
+	svc := pool.agents[ref.SessionID]
+	if svc == nil {
+		t.Fatalf("pool has no agent under session %q", ref.SessionID)
+	}
+	store, err := svc.sessions.Ensure()
+	if err != nil {
+		t.Fatalf("Ensure() error = %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	if store.ID() != ref.SessionID {
+		t.Fatalf("session store ID = %q, want %q", store.ID(), ref.SessionID)
+	}
+	reopened, err := sessions.OpenStore(mustRoot(t), ref.SessionID, sessions.StoreOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("OpenStore(%q) error = %v", ref.SessionID, err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if reopened.ID() != ref.SessionID {
+		t.Fatalf("reopened session ID = %q, want %q", reopened.ID(), ref.SessionID)
+	}
+}
+
+func mustRoot(t *testing.T) string {
+	t.Helper()
+	root, err := sessions.DefaultRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestShouldRequireExistingSessionWhenResuming(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+	ctx := context.Background()
+	hub := transport.New()
+	defer hub.Close()
+	rt := newRuntimeService(cwd)
+	defer rt.shutdown()
+	pool := newAgentPool(ctx, hub, rt, Options{})
+	defer pool.Close()
+
+	if _, err := pool.NewAgent(ctx, "", "no-such-session", true, false); err == nil {
+		t.Fatal("NewAgent(resume unknown) error = nil, want error")
 	}
 }
 
@@ -125,12 +233,12 @@ func TestShouldSkipEmptySessionWhenResumingLatest(t *testing.T) {
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, Options{})
 	defer pool.Close()
-	ref, err := pool.NewAgent(ctx, "", "", true, false)
+	ref, err := pool.NewAgent(ctx, "", fullID, true, false)
 	if err != nil {
 		t.Fatalf("NewAgent(resume) error = %v", err)
 	}
 	if ref.SessionID != fullID {
-		t.Fatalf("resumed session = %q, want newest session with turns %q", ref.SessionID, fullID)
+		t.Fatalf("resumed session = %q, want %q", ref.SessionID, fullID)
 	}
 }
 
@@ -173,7 +281,7 @@ func TestShouldReplayDurableTranscriptForAgentBoundToSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
-	items, err := pool.Transcript(ctx, ref.ID)
+	items, err := pool.Transcript(ctx, ref.SessionID)
 	if err != nil {
 		t.Fatalf("Transcript() error = %v", err)
 	}

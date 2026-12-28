@@ -27,9 +27,14 @@ type Options struct {
 	NoSession bool
 	NoTools   bool
 	NoDaemon  bool
-	Resume    bool
+	ResumeID  string
 	// DebugPprof is the loopback port for net/http/pprof; 0 disables it.
 	DebugPprof int
+}
+
+// resumeVar requires a session ID or prefix: --resume <id> or --resume=<id>.
+func (f *FlagSet) ResumeVar(p *string, name string) {
+	f.StringVar(p, name, "", "resume the given session ID or prefix")
 }
 
 func (o Options) NonInteractive() bool { return o.Prompt != "" }
@@ -446,7 +451,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 			if run != nil {
 				return run(ctx, c, opts, args)
 			}
-			a := app.NewApp(app.Options{NoDaemon: opts.NoDaemon, Resume: opts.Resume, NoSession: opts.NoSession, Model: opts.Model, Effort: opts.Effort})
+			a := app.NewApp(app.Options{NoDaemon: opts.NoDaemon, ResumeID: opts.ResumeID, NoSession: opts.NoSession, Model: opts.Model, Effort: opts.Effort})
 			defer a.Shutdown()
 			return a.Run()
 		},
@@ -461,9 +466,9 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.BoolVarP(&opts.NoTools, "no-tools", "t", false, "run with no tools")
 	flags.PortVar(&opts.DebugPprof, "debug-pprof", DefaultDebugPprofPort, "serve net/http/pprof on 127.0.0.1:<port> (default 6060)")
 	flags.BoolVar(&opts.NoDaemon, "no-daemon", false, "run in-process without the daemon")
-	flags.BoolVar(&opts.Resume, "resume", false, "attach to an existing agent instead of creating a new one")
+	flags.ResumeVar(&opts.ResumeID, "resume")
 	cmd.AddCommand(NewDaemonCommand(func(ctx context.Context, action string, daemon DaemonOptions) error {
-		return app.Daemon(ctx, action, &app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Model: daemon.Model, Effort: daemon.Effort, Follow: daemon.Follow, LogLevel: daemon.LogLevel})
+		return app.Daemon(ctx, action, &app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Follow: daemon.Follow, LogLevel: daemon.LogLevel})
 	}))
 	return cmd
 }

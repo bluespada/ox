@@ -127,7 +127,7 @@ type Subscription struct {
 // Subscribe opens the stream for req and pumps events into the returned
 // channel until the stream ends or Cancel runs.
 func (c *Client) Subscribe(ctx context.Context, req protocol.SubscribeRequest) (*Subscription, error) {
-	rpcLog.Infof("subscribe channel=%s agent=%s from=%d", req.Channel, req.AgentID, req.FromSeq)
+	rpcLog.Infof("subscribe channel=%s session=%s from=%d", req.Channel, req.SessionID, req.FromSeq)
 	ctx, cancel := context.WithCancel(ctx)
 	stream, err := c.events.Subscribe(ctx, req.Proto())
 	if err != nil {

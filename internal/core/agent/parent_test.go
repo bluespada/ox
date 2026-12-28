@@ -24,11 +24,11 @@ func TestShouldPropagateParentIDFromTurnToAgent(t *testing.T) {
 		doneMessage(&protocol.AssistantMessage{Text: "hi", StopReason: protocol.StopReasonStop}),
 	}}}
 	turn := Turn{
-		AgentID:  "child",
-		ParentID: "parent",
-		Request:  turnRequest(),
-		Stream:   script.stream,
-		Hooks:    Hooks{OnAgent: func(a *Agent) { built = a }},
+		SessionID: "child",
+		ParentID:  "parent",
+		Request:   turnRequest(),
+		Stream:    script.stream,
+		Hooks:     Hooks{OnAgent: func(a *Agent) { built = a }},
 	}
 	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)

@@ -4,6 +4,9 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -24,22 +27,25 @@ import (
 
 // App is the ranch component for one ox screen.
 type App struct {
-	Client      *transport.Client
-	Config      *config.Snapshot
-	Threads     *threads.Threads
-	Composer    *composer.Component
-	shell       *shell.Shell
-	dial        func(context.Context) (*transport.Client, error)
-	redial      func(context.Context) (*transport.Client, error)
-	resume      bool
-	noSession   bool
-	conn        *ranch.Store[tuistate.ClientState]
-	attachToken chan struct{}
-	restart     chan struct{}
-	completions *completion.Registry
-	skills      *ranch.Store[[]completion.Item]
-	mentions    *ranch.Store[mentionState]
-	mentionSeq  atomic.Uint64
+	Client        *transport.Client
+	Config        *config.Snapshot
+	Threads       *threads.Threads
+	Composer      *composer.Component
+	shell         *shell.Shell
+	dial          func(context.Context) (*transport.Client, error)
+	redial        func(context.Context) (*transport.Client, error)
+	resumeID      string
+	noSession     bool
+	initialModel  string
+	initialEffort string
+	selectionSent bool
+	conn          *ranch.Store[tuistate.ClientState]
+	attachToken   chan struct{}
+	restart       chan struct{}
+	completions   *completion.Registry
+	skills        *ranch.Store[[]completion.Item]
+	mentions      *ranch.Store[mentionState]
+	mentionSeq    atomic.Uint64
 
 	indicatorCancel context.CancelFunc
 }
@@ -91,21 +97,23 @@ func NewTUI(opts Options) *App {
 	skills := ranch.NewStore([]completion.Item(nil))
 	mentions := ranch.NewStore(mentionState{})
 	app := &App{
-		Client:      opts.Client,
-		Config:      opts.Config,
-		Threads:     threadsPane,
-		Composer:    composerPane,
-		shell:       shellPane,
-		dial:        opts.Dial,
-		redial:      opts.Redial,
-		resume:      opts.Resume,
-		noSession:   opts.NoSession,
-		conn:        tuistate.NewClientState(),
-		attachToken: make(chan struct{}, 1),
-		restart:     make(chan struct{}, 1),
-		completions: newCompletionRegistry(skills, mentions),
-		skills:      skills,
-		mentions:    mentions,
+		Client:        opts.Client,
+		Config:        opts.Config,
+		Threads:       threadsPane,
+		Composer:      composerPane,
+		shell:         shellPane,
+		dial:          opts.Dial,
+		redial:        opts.Redial,
+		resumeID:      opts.ResumeID,
+		noSession:     opts.NoSession,
+		initialModel:  opts.Model,
+		initialEffort: opts.Effort,
+		conn:          tuistate.NewClientState(),
+		attachToken:   make(chan struct{}, 1),
+		restart:       make(chan struct{}, 1),
+		completions:   newCompletionRegistry(skills, mentions),
+		skills:        skills,
+		mentions:      mentions,
 	}
 	app.attachToken <- struct{}{}
 	composerPane.OnSubmit = app.submit
@@ -166,7 +174,25 @@ func (a *App) Run() error {
 	}
 	restoreLogs := logger.Disable()
 	defer restoreLogs()
-	return runtime.Render(provider)
+	runErr := runtime.Render(provider)
+	_ = runtime.Close()
+	a.printResumeHint(os.Stdout)
+	return runErr
+}
+
+// resumeHint is the banner printed after the screen closes. Only a durable
+// session can be resumed, and the session ID is the only identity.
+func (a *App) resumeHint() string {
+	if id := a.sessionID(); id != "" {
+		return "to resume this session:\nox --resume " + id
+	}
+	return ""
+}
+
+func (a *App) printResumeHint(w io.Writer) {
+	if hint := a.resumeHint(); hint != "" {
+		fmt.Fprintln(w, hint)
+	}
 }
 
 // theme returns the configured default theme name, or "" for the kit default.

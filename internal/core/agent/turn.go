@@ -82,9 +82,10 @@ func (DiscardOutput) Writer() io.Writer                    { return io.Discard }
 // Turn holds one turn's dependencies: the request and stream to run, the tool
 // slot to borrow, and the callbacks that publish events and persist steps.
 type Turn struct {
-	// AgentID stamps every published turn event.
-	AgentID ID
-	// ParentID marks the agent as a subagent of this agent ID.
+	// SessionID stamps every published turn event and names the session the
+	// turn runs for.
+	SessionID ID
+	// ParentID is the parent session ID for a subagent's turn.
 	ParentID ID
 	// Seq numbers the turn's events; nil starts a fresh sequence.
 	Seq *Seq
@@ -129,10 +130,25 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		if t.Emit == nil {
 			return
 		}
-		ev.Agent = t.AgentID.String()
+		ev.Session = t.SessionID.String()
 		ev.Seq = seq.Next()
 		t.Emit(ev)
 	}
+	ended := false
+	finish := func(topic protocol.Topic, errText string) {
+		if ended {
+			return
+		}
+		ended = true
+		publish(protocol.TurnEvent{Topic: topic, Error: errText, DurationMs: time.Since(started).Milliseconds()})
+	}
+	// Every return path ends the turn, so a client's turn indicator never stays
+	// active with the counters of a turn that already failed.
+	defer func() {
+		if !ended {
+			finish(protocol.TopicTurnEnd, "")
+		}
+	}()
 	printed := false
 	onEvent := func(ev protocol.Event) error {
 		switch ev.Type {
@@ -192,6 +208,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	if t.Store != nil {
 		user := protocol.Message{Role: protocol.RoleUser, Text: t.UserText}
 		if _, err := t.Store.StageMessage(&user, sessions.MessageMeta{}); err != nil {
+			finish(protocol.TopicTurnEnd, err.Error())
 			return nil, err
 		}
 		defer func() {
@@ -236,13 +253,14 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	if t.Borrow != nil {
 		tool, releaseTool, err := t.Borrow(ctx, out.Writer())
 		if err != nil {
+			finish(protocol.TopicTurnEnd, err.Error())
 			return nil, err
 		}
 		release = releaseTool
 		tools = []ModelTool{tool}
 	}
 	defer release()
-	built := New(t.AgentID, &Options{
+	built := New(t.SessionID, &Options{
 		ParentID:    t.ParentID,
 		Tools:       tools,
 		OnStep:      onStep,
@@ -254,12 +272,11 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		t.Hooks.OnAgent(built)
 	}
 	steps, err := built.Run(ctx, t.Stream, t.Request, onEvent)
-	duration := time.Since(started).Milliseconds()
 	if err != nil {
-		if errors.Is(err, ErrCanceled) {
-			publish(protocol.TurnEvent{Topic: protocol.TopicTurnCanceled, Error: "canceled", DurationMs: duration})
+		if errors.Is(err, ErrCanceled) || errors.Is(err, context.Canceled) {
+			finish(protocol.TopicTurnCanceled, "canceled")
 		} else {
-			publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, Error: err.Error(), DurationMs: duration})
+			finish(protocol.TopicTurnEnd, err.Error())
 		}
 		if printed {
 			_ = out.Newline()
@@ -268,12 +285,12 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	}
 	if t.Store != nil {
 		if err := t.Store.CommitTurn(); err != nil {
-			publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, Error: err.Error(), DurationMs: duration})
+			finish(protocol.TopicTurnEnd, err.Error())
 			return nil, err
 		}
 		turnCommitted = true
 	}
-	publish(protocol.TurnEvent{Topic: protocol.TopicTurnEnd, DurationMs: duration})
+	finish(protocol.TopicTurnEnd, "")
 	return steps, nil
 }
 

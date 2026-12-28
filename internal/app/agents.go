@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/logger"
@@ -25,17 +27,17 @@ const (
 	defaultIdleGrace         = 6 * time.Second
 )
 
-// agentPool owns the live agents of one daemon or local run. A client acquires
-// an agent through NewAgent: a fresh one by default, or the live one already
-// in the pool when resuming.
+// agentPool owns the live agents of one daemon or local run, one per session,
+// keyed by session ID. Everything outside the pool addresses a session by that
+// ID; there is no separate agent ID.
 type agentPool struct {
 	mu        sync.RWMutex
 	ctx       context.Context
 	hub       *transport.Hub
 	rt        *runtimeService
 	opts      Options
-	byID      map[agent.ID]*agentService
-	order     []agent.ID
+	agents    map[string]*agentService
+	order     []string
 	sweep     time.Duration
 	idleGrace time.Duration
 	done      chan struct{}
@@ -56,7 +58,7 @@ func newAgentPoolWith(ctx context.Context, hub *transport.Hub, rt *runtimeServic
 		hub:       hub,
 		rt:        rt,
 		opts:      opts,
-		byID:      map[agent.ID]*agentService{},
+		agents:    map[string]*agentService{},
 		sweep:     sweep,
 		idleGrace: idleGrace,
 		done:      make(chan struct{}),
@@ -66,36 +68,65 @@ func newAgentPoolWith(ctx context.Context, hub *transport.Hub, rt *runtimeServic
 	return p
 }
 
-// NewAgent implements transport.Actions. A fresh agent is created unless
-// resume is set and a live agent already matches sessionID or, with no
-// session filter, the pool has any live agent. When resume finds none, a new
-// agent is created carrying sessionID so the session store can be loaded.
-func (p *agentPool) NewAgent(_ context.Context, parentID, sessionID string, resume, noSession bool) (protocol.AgentRef, error) {
+// NewAgent implements transport.Actions. A fresh session ID is minted when
+// sessionID is empty. With resume set, sessionID must name an existing session
+// (exact, prefix, or unique substring). A named session returns its live agent
+// when one is in the pool, and otherwise starts one that reopen its stored
+// session.
+func (p *agentPool) NewAgent(_ context.Context, parentSessionID, sessionID string, resume, noSession bool) (protocol.AgentRef, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	noSession = noSession || p.opts.NoSession
 	if resume {
-		if existing := p.findLocked(sessionID); existing != nil {
-			return p.acquireRef(existing), nil
+		if noSession || sessionID == "" {
+			return protocol.AgentRef{}, errors.New("app: resume needs a session ID")
 		}
-		if sessionID == "" && !noSession {
-			sessionID = p.latestSessionLocked()
+		resolved, err := agent.NewSessionManager(agent.SessionConfig{CWD: p.rt.cwd}).Resolve(sessionID)
+		if err != nil {
+			return protocol.AgentRef{}, err
 		}
+		sessionID = resolved
 	}
-	svc, err := startAgentService(p.ctx, p.hub, p.rt, p.opts, agent.ID(parentID), sessionID, noSession)
+	fresh := sessionID == ""
+	if fresh {
+		minted, err := sessions.NewID(time.Now(), nil)
+		if err != nil {
+			return protocol.AgentRef{}, err
+		}
+		sessionID = minted
+	} else if existing := p.agents[sessionID]; existing != nil {
+		return p.acquireRef(existing), nil
+	}
+	svc, err := startAgentService(p.ctx, p.hub, p.rt, agent.ID(parentSessionID), sessionID, !fresh, noSession)
 	if err != nil {
 		return protocol.AgentRef{}, err
 	}
-	p.byID[svc.id] = svc
-	p.order = append(p.order, svc.id)
+	p.agents[sessionID] = svc
+	p.order = append(p.order, sessionID)
+	p.publishLifecycle(sessionID, protocol.TopicSessionStart)
 	return p.acquireRef(svc), nil
 }
 
-// acquireRef builds the reference a client subscribes from: the agent channel
-// sequence now marks the point after the replayed transcript, so the hub's
-// ring does not send already-replayed turns again.
+// publishLifecycle announces a session coming up or going down on its agent
+// channel. The envelope carries no payload beyond the topic and the session ID
+// already in the envelope, so every subscriber sees the same lifecycle event.
+func (p *agentPool) publishLifecycle(sessionID string, topic protocol.Topic) {
+	if p.hub == nil {
+		return
+	}
+	envelope := (&protocol.Envelope{
+		Channel:   protocol.ChannelAgent,
+		SessionID: sessionID,
+		Topic:     topic,
+	}).Marshal(protocol.TurnEvent{Topic: topic})
+	p.hub.Publish(&envelope)
+}
+
+// acquireRef builds the reference a client subscribes from: the session
+// channel sequence now marks the point after the replayed transcript, so the
+// hub's ring does not send already-replayed turns again.
 func (p *agentPool) acquireRef(svc *agentService) protocol.AgentRef {
-	ref := protocol.AgentRef{ID: svc.id.String(), SessionID: svc.sessionID()}
+	ref := protocol.AgentRef{SessionID: svc.session}
 	if p.hub != nil {
 		ref.Seq = p.hub.Seq(protocol.ChannelAgent)
 	}
@@ -103,26 +134,25 @@ func (p *agentPool) acquireRef(svc *agentService) protocol.AgentRef {
 }
 
 // Transcript implements transport.Actions: it returns the stored rows of the
-// agent's active session so a client attaching to it can replay the
-// conversation.
-func (p *agentPool) Transcript(_ context.Context, agentID string) ([]protocol.TranscriptItem, error) {
+// session so a client attaching to it can replay the conversation.
+func (p *agentPool) Transcript(_ context.Context, sessionID string) ([]protocol.TranscriptItem, error) {
 	p.mu.RLock()
-	defer p.mu.RUnlock()
-	svc := p.byID[agent.ID(agentID)]
+	svc := p.agents[sessionID]
+	p.mu.RUnlock()
 	if svc == nil {
-		return nil, errors.New("app: unknown agent " + agentID)
+		return nil, errors.New("app: unknown session " + sessionID)
 	}
 	return svc.service.Transcript(), nil
 }
 
 // Skills implements transport.Actions: it returns the invocable skills from
-// the agent's current prompt snapshot, the same list the model sees.
-func (p *agentPool) Skills(_ context.Context, agentID string) ([]protocol.Skill, error) {
+// the session's current prompt snapshot, the same list the model sees.
+func (p *agentPool) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
 	p.mu.RLock()
-	svc := p.byID[agent.ID(agentID)]
+	svc := p.agents[sessionID]
 	p.mu.RUnlock()
 	if svc == nil {
-		return nil, errors.New("app: unknown agent " + agentID)
+		return nil, errors.New("app: unknown session " + sessionID)
 	}
 	prompt := svc.prompts.Load()
 	if prompt == nil || len(prompt.skills) == 0 {
@@ -136,13 +166,13 @@ func (p *agentPool) Skills(_ context.Context, agentID string) ([]protocol.Skill,
 }
 
 // Mentions implements transport.Actions: it fuzzy-searches the files under the
-// agent's working directory for @mention completion.
-func (p *agentPool) Mentions(_ context.Context, agentID, query string, limit int) ([]protocol.MentionFile, error) {
+// session's working directory for @mention completion.
+func (p *agentPool) Mentions(_ context.Context, sessionID, query string, limit int) ([]protocol.MentionFile, error) {
 	p.mu.RLock()
-	svc := p.byID[agent.ID(agentID)]
+	svc := p.agents[sessionID]
 	p.mu.RUnlock()
 	if svc == nil {
-		return nil, errors.New("app: unknown agent " + agentID)
+		return nil, errors.New("app: unknown session " + sessionID)
 	}
 	cwd := p.rt.cwd
 	if prompt := svc.prompts.Load(); prompt != nil && prompt.cwd != "" {
@@ -159,25 +189,74 @@ func (p *agentPool) Mentions(_ context.Context, agentID, query string, limit int
 	return out, nil
 }
 
-// Reload implements transport.Actions: it rebuilds every live agent's prompt
-// snapshot from disk, swaps the pointer so in-flight turns keep the old
+// SetModel implements transport.Actions: it validates and stores the session's
+// model ref and effort level, publishes the resolved selection on the session
+// channel, and returns it. An empty model or effort falls back to the
+// configured default.
+func (p *agentPool) SetModel(_ context.Context, sessionID, model, effort string) (protocol.ModelPayload, error) {
+	p.mu.RLock()
+	svc := p.agents[sessionID]
+	p.mu.RUnlock()
+	if svc == nil {
+		return protocol.ModelPayload{}, errors.New("app: unknown session " + sessionID)
+	}
+	selection, err := resolveSelection(p.rt, svc, model, effort)
+	if err != nil {
+		return protocol.ModelPayload{}, err
+	}
+	svc.selection.Store(&selection)
+	if p.hub != nil {
+		message := (&protocol.Envelope{
+			Channel:   protocol.ChannelAgent,
+			SessionID: svc.session,
+			Topic:     protocol.TopicModelChanged,
+		}).Marshal(selection)
+		p.hub.Publish(&message)
+	}
+	return selection, nil
+}
+
+// resolveSelection validates the requested model ref and effort against the
+// config for the session's working directory and returns the resolved pair.
+func resolveSelection(rt *runtimeService, svc *agentService, model, effort string) (protocol.ModelPayload, error) {
+	effort = strings.TrimSpace(effort)
+	if _, err := protocol.EffortEnabled(effort); err != nil {
+		return protocol.ModelPayload{}, err
+	}
+	cwd := rt.cwd
+	if prompt := svc.prompts.Load(); prompt != nil && prompt.cwd != "" {
+		cwd = prompt.cwd
+	}
+	snapshot, err := config.Load(cwd)
+	if err != nil {
+		return protocol.ModelPayload{}, err
+	}
+	sel, err := config.Select(snapshot, strings.TrimSpace(model), effort)
+	if err != nil {
+		return protocol.ModelPayload{}, err
+	}
+	return protocol.ModelPayload{Model: sel.ProviderID + "/" + sel.ModelID, Effort: sel.Effort}, nil
+}
+
+// Reload implements transport.Actions: it rebuilds every live session's
+// prompt snapshot from disk, swaps the pointer so in-flight turns keep the old
 // snapshot and the next turn uses the new one, and publishes the reload topic
-// on each agent channel. Connections, sessions, and provider clients stay
-// alive. Every snapshot is built before any agent is swapped, so a failure
-// leaves all agents on their old snapshot.
+// on each session channel. Connections, sessions, and provider clients stay
+// alive. Every snapshot is built before any session is swapped, so a failure
+// leaves every session on its old snapshot.
 func (p *agentPool) Reload(_ context.Context) (int, error) {
 	p.mu.RLock()
-	agents := make([]*agentService, 0, len(p.order))
-	for _, id := range p.order {
-		if svc := p.byID[id]; svc != nil {
-			agents = append(agents, svc)
+	live := make([]*agentService, 0, len(p.order))
+	for _, sessionID := range p.order {
+		if svc := p.agents[sessionID]; svc != nil {
+			live = append(live, svc)
 		}
 	}
 	p.mu.RUnlock()
 
 	home := userHome()
-	snapshots := make([]*promptSnapshot, len(agents))
-	for i, svc := range agents {
+	snapshots := make([]*promptSnapshot, len(live))
+	for i, svc := range live {
 		cwd := p.rt.cwd
 		if old := svc.prompts.Load(); old != nil && old.cwd != "" {
 			cwd = old.cwd
@@ -188,86 +267,46 @@ func (p *agentPool) Reload(_ context.Context) (int, error) {
 		}
 		snapshots[i] = prompt
 	}
-	for i, svc := range agents {
+	for i, svc := range live {
 		svc.prompts.Store(snapshots[i])
 		if p.hub != nil {
 			envelope := protocol.Envelope{
-				Channel: protocol.ChannelAgent,
-				AgentID: svc.id.String(),
-				Topic:   protocol.TopicReload,
+				Channel:   protocol.ChannelAgent,
+				SessionID: svc.session,
+				Topic:     protocol.TopicReload,
 			}
 			p.hub.Publish(&envelope)
 		}
 	}
-	return len(agents), nil
+	return len(live), nil
 }
 
-// latestSessionLocked returns the newest stored session ID with at least one
-// turn for this working directory, or empty when none exists. A session that
-// never recorded a turn, such as one from a failed first submit, is skipped so
-// resume never lands on an empty conversation.
-func (p *agentPool) latestSessionLocked() string {
-	root, err := sessions.DefaultRoot()
-	if err != nil {
-		return ""
-	}
-	rows, err := sessions.Search(sessions.SessionQuery{Root: root, CWD: p.rt.cwd})
-	if err != nil {
-		return ""
-	}
-	for i := range rows {
-		if rows[i].Turns > 0 {
-			return rows[i].ID
-		}
-	}
-	return ""
-}
-
-func (p *agentPool) findLocked(sessionID string) *agentService {
-	if sessionID != "" {
-		for _, id := range p.order {
-			if svc := p.byID[id]; svc != nil && svc.sessionID() == sessionID {
-				return svc
-			}
-		}
-		return nil
-	}
-	for i := len(p.order) - 1; i >= 0; i-- {
-		if svc := p.byID[p.order[i]]; svc != nil {
-			return svc
-		}
-	}
-	return nil
-}
-
-// SubmitInput implements transport.Actions: it queues the prompt on the
-// addressed agent and returns the accepted sequence. A bare sessionID picks
-// the agent bound to that session; empty addresses the lone agent when the
-// pool has exactly one.
-func (p *agentPool) SubmitInput(_ context.Context, agentID, sessionID, text string) (uint64, error) {
+// SubmitInput implements transport.Actions: it queues the prompt on the live
+// agent of sessionID and returns the accepted sequence.
+func (p *agentPool) SubmitInput(_ context.Context, sessionID, text string) (uint64, error) {
 	if text == "" {
 		return 0, errors.New("app: empty input")
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	var svc *agentService
-	switch {
-	case agentID != "":
-		svc = p.byID[agent.ID(agentID)]
-	case sessionID != "":
-		for _, id := range p.order {
-			if candidate := p.byID[id]; candidate.sessionID() == sessionID {
-				svc = candidate
-				break
-			}
-		}
-	case len(p.order) == 1:
-		svc = p.byID[p.order[0]]
-	}
+	svc := p.agents[sessionID]
 	if svc == nil {
-		return 0, errors.New("app: unknown agent " + agentID)
+		return 0, errors.New("app: unknown session " + sessionID)
 	}
 	return svc.service.Submit(text)
+}
+
+// Cancel implements transport.Actions: it stops the running turn of sessionID.
+// The agent stays live, and its next turn starts from zero like any other.
+func (p *agentPool) Cancel(_ context.Context, sessionID string) error {
+	p.mu.RLock()
+	svc := p.agents[sessionID]
+	p.mu.RUnlock()
+	if svc == nil {
+		return errors.New("app: unknown session " + sessionID)
+	}
+	svc.service.Cancel()
+	return nil
 }
 
 // sweepIdleAgents closes agents that no client has subscribed to for
@@ -277,7 +316,7 @@ func (p *agentPool) sweepIdleAgents() {
 	defer close(p.sweepDone)
 	ticker := time.NewTicker(p.sweep)
 	defer ticker.Stop()
-	idleSince := map[agent.ID]time.Time{}
+	idleSince := map[string]time.Time{}
 	for {
 		select {
 		case <-p.done:
@@ -289,79 +328,81 @@ func (p *agentPool) sweepIdleAgents() {
 }
 
 // closeIdleAgents closes agents whose last subscriber left more than
-// p.idleGrace ago. It snapshots the agent IDs under the read lock, asks the
+// p.idleGrace ago. It snapshots the session IDs under the read lock, asks the
 // hub outside any lock, and takes the write lock only to drop the idle agents,
 // so neither the hub round-trip nor svc.Close blocks NewAgent or SubmitInput.
 // idleSince remembers when each idle agent was first seen; only the sweeper
 // goroutine touches it.
-func (p *agentPool) closeIdleAgents(now time.Time, idleSince map[agent.ID]time.Time) {
+func (p *agentPool) closeIdleAgents(now time.Time, idleSince map[string]time.Time) {
 	p.mu.RLock()
-	ids := append([]agent.ID(nil), p.order...)
+	ids := append([]string(nil), p.order...)
 	p.mu.RUnlock()
 
-	subscribed := make(map[agent.ID]bool, len(ids))
-	for _, id := range ids {
-		subscribed[id] = p.subscribed(id)
+	subscribed := make(map[string]bool, len(ids))
+	for _, sessionID := range ids {
+		subscribed[sessionID] = p.subscribed(sessionID)
 	}
 
 	p.mu.Lock()
-	kept := make([]agent.ID, 0, len(p.order))
+	kept := make([]string, 0, len(p.order))
 	var closing []*agentService
-	for _, id := range p.order {
-		svc := p.byID[id]
+	for _, sessionID := range p.order {
+		svc := p.agents[sessionID]
 		if svc == nil {
-			delete(idleSince, id)
+			delete(idleSince, sessionID)
 			continue
 		}
-		if busy, seen := subscribed[id]; !seen || busy {
+		if busy, seen := subscribed[sessionID]; !seen || busy {
 			// Busy now, or created after the snapshot and still gets a grace.
-			delete(idleSince, id)
-			kept = append(kept, id)
+			delete(idleSince, sessionID)
+			kept = append(kept, sessionID)
 			continue
 		}
-		since, seenIdle := idleSince[id]
+		since, seenIdle := idleSince[sessionID]
 		if !seenIdle {
-			idleSince[id] = now
-			agentLog.Infof("id=%s idle: no subscribed client", id)
-			kept = append(kept, id)
+			idleSince[sessionID] = now
+			agentLog.Infof("session=%s idle: no subscribed client", sessionID)
+			kept = append(kept, sessionID)
 			continue
 		}
 		if now.Sub(since) < p.idleGrace {
-			kept = append(kept, id)
+			kept = append(kept, sessionID)
 			continue
 		}
-		agentLog.Infof("id=%s close idle: no client for %s", id, now.Sub(since).Round(time.Millisecond))
-		delete(p.byID, id)
-		delete(idleSince, id)
+		agentLog.Infof("session=%s close idle: no client for %s", sessionID, now.Sub(since).Round(time.Millisecond))
+		delete(p.agents, sessionID)
+		delete(idleSince, sessionID)
 		closing = append(closing, svc)
 	}
 	p.order = kept
 	p.mu.Unlock()
 	for _, svc := range closing {
+		p.publishLifecycle(svc.session, protocol.TopicSessionEnd)
 		svc.Close()
 	}
 }
 
-func (p *agentPool) subscribed(id agent.ID) bool {
+func (p *agentPool) subscribed(sessionID string) bool {
 	if p.hub == nil {
 		return false
 	}
-	return p.hub.Subscribers(protocol.ChannelAgent, id.String()) > 0
+	return p.hub.Subscribers(protocol.ChannelAgent, sessionID) > 0
 }
 
 // Close stops the idle sweeper and every agent in the pool.
 func (p *agentPool) Close() {
 	p.stopOnce.Do(func() { close(p.done) })
 	p.mu.Lock()
-	services := make([]*agentService, 0, len(p.byID))
-	for _, svc := range p.byID {
+	services := make([]*agentService, 0, len(p.agents))
+	for _, svc := range p.agents {
 		services = append(services, svc)
 	}
-	p.byID = map[agent.ID]*agentService{}
+	p.agents = map[string]*agentService{}
 	p.order = nil
 	p.mu.Unlock()
 	agentLog.Infof("close pool agents=%d", len(services))
 	for _, svc := range services {
+		p.publishLifecycle(svc.session, protocol.TopicSessionEnd)
 		svc.Close()
 	}
 	<-p.sweepDone

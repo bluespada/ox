@@ -15,9 +15,10 @@ import (
 )
 
 type fakeActions struct {
-	agentID      string
 	sessionID    string
 	text         string
+	model        string
+	effort       string
 	err          error
 	items        []protocol.TranscriptItem
 	skills       []protocol.Skill
@@ -25,10 +26,11 @@ type fakeActions struct {
 	mentionQuery string
 	mentionDelay time.Duration
 	reloadAgents int
+	canceled     bool
 }
 
-func (f *fakeActions) SubmitInput(_ context.Context, agentID, sessionID, text string) (uint64, error) {
-	f.agentID, f.sessionID, f.text = agentID, sessionID, text
+func (f *fakeActions) SubmitInput(_ context.Context, sessionID, text string) (uint64, error) {
+	f.sessionID, f.text = sessionID, text
 	return 42, f.err
 }
 
@@ -36,27 +38,27 @@ func (f *fakeActions) NewAgent(_ context.Context, parentID, sessionID string, re
 	if f.err != nil {
 		return protocol.AgentRef{}, f.err
 	}
-	return protocol.AgentRef{ID: "agent-new", SessionID: sessionID, Seq: 7}, nil
+	return protocol.AgentRef{SessionID: sessionID, Seq: 7}, nil
 }
 
-func (f *fakeActions) Transcript(_ context.Context, agentID string) ([]protocol.TranscriptItem, error) {
-	f.agentID = agentID
+func (f *fakeActions) Transcript(_ context.Context, sessionID string) ([]protocol.TranscriptItem, error) {
+	f.sessionID = sessionID
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.items, nil
 }
 
-func (f *fakeActions) Skills(_ context.Context, agentID string) ([]protocol.Skill, error) {
-	f.agentID = agentID
+func (f *fakeActions) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
+	f.sessionID = sessionID
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.skills, nil
 }
 
-func (f *fakeActions) Mentions(_ context.Context, agentID, query string, _ int) ([]protocol.MentionFile, error) {
-	f.agentID = agentID
+func (f *fakeActions) Mentions(_ context.Context, sessionID, query string, _ int) ([]protocol.MentionFile, error) {
+	f.sessionID = sessionID
 	f.mentionQuery = query
 	if f.mentionDelay > 0 {
 		time.Sleep(f.mentionDelay)
@@ -72,6 +74,20 @@ func (f *fakeActions) Reload(_ context.Context) (int, error) {
 		return 0, f.err
 	}
 	return f.reloadAgents, nil
+}
+
+func (f *fakeActions) SetModel(_ context.Context, sessionID, model, effort string) (protocol.ModelPayload, error) {
+	f.sessionID, f.model, f.effort = sessionID, model, effort
+	if f.err != nil {
+		return protocol.ModelPayload{}, f.err
+	}
+	return protocol.ModelPayload{Model: model, Effort: effort}, nil
+}
+
+func (f *fakeActions) Cancel(_ context.Context, sessionID string) error {
+	f.sessionID = sessionID
+	f.canceled = true
+	return f.err
 }
 
 func TestShouldSubmitInputThroughActionsRPC(t *testing.T) {
@@ -102,15 +118,91 @@ func TestShouldSubmitInputThroughActionsRPC(t *testing.T) {
 	defer client.Close()
 	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer callCancel()
-	seq, err := client.SubmitInput(callCtx, "agent-1", "session-1", "hello")
+	seq, err := client.SubmitInput(callCtx, "session-1", "hello")
 	if err != nil {
 		t.Fatalf("SubmitInput() error = %v", err)
 	}
 	if seq != 42 {
 		t.Fatalf("SubmitInput() seq = %d, want 42", seq)
 	}
-	if actions.agentID != "agent-1" || actions.sessionID != "session-1" || actions.text != "hello" {
+	if actions.sessionID != "session-1" || actions.text != "hello" {
 		t.Fatalf("actions got = %+v", actions)
+	}
+}
+
+func TestShouldSetModelThroughActionsRPC(t *testing.T) {
+	hub := New()
+	defer hub.Close()
+	mem := network.NewMemory()
+	defer mem.Close()
+	listener, err := mem.Listen("ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(listener, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := &fakeActions{}
+	server.RegisterActions(actions)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = server.Serve(ctx) }()
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
+
+	conn, err := mem.Dial(ctx, "ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(conn)
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer callCancel()
+	selection, err := client.SetModel(callCtx, "session-1", "openai/gpt", "high")
+	if err != nil {
+		t.Fatalf("SetModel() error = %v", err)
+	}
+	if selection.Model != "openai/gpt" || selection.Effort != "high" {
+		t.Fatalf("SetModel() = %+v, want openai/gpt high", selection)
+	}
+	if actions.sessionID != "session-1" || actions.model != "openai/gpt" || actions.effort != "high" {
+		t.Fatalf("actions got session=%q model=%q effort=%q", actions.sessionID, actions.model, actions.effort)
+	}
+}
+
+func TestShouldCancelTurnThroughActionsRPC(t *testing.T) {
+	hub := New()
+	defer hub.Close()
+	mem := network.NewMemory()
+	defer mem.Close()
+	listener, err := mem.Listen("ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(listener, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := &fakeActions{}
+	server.RegisterActions(actions)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = server.Serve(ctx) }()
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
+
+	conn, err := mem.Dial(ctx, "ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(conn)
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer callCancel()
+	if err := client.Cancel(callCtx, "session-1"); err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+	if !actions.canceled || actions.sessionID != "session-1" {
+		t.Fatalf("actions got canceled=%t session=%q", actions.canceled, actions.sessionID)
 	}
 }
 
@@ -144,8 +236,8 @@ func TestShouldCreateAgentThroughActionsRPC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
-	if ref.ID != "agent-new" || ref.SessionID != "session-1" || ref.Seq != 7 {
-		t.Fatalf("ref = %+v, want agent-new/session-1 seq 7", ref)
+	if ref.SessionID != "session-1" || ref.Seq != 7 {
+		t.Fatalf("ref = %+v, want session-1 seq 7", ref)
 	}
 }
 
@@ -179,12 +271,12 @@ func TestShouldReturnTranscriptThroughActionsRPC(t *testing.T) {
 	defer client.Close()
 	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer callCancel()
-	items, err := client.Transcript(callCtx, "agent-1")
+	items, err := client.Transcript(callCtx, "session-1")
 	if err != nil {
 		t.Fatalf("Transcript() error = %v", err)
 	}
-	if actions.agentID != "agent-1" {
-		t.Fatalf("transcript agent = %q, want agent-1", actions.agentID)
+	if actions.sessionID != "session-1" {
+		t.Fatalf("transcript session = %q, want session-1", actions.sessionID)
 	}
 	if len(items) != 2 || items[0].Kind != protocol.TranscriptUser || items[1].Name != "read" {
 		t.Fatalf("transcript items = %+v, want user row and read tool row", items)
@@ -255,12 +347,12 @@ func TestShouldListSkillsThroughActionsRPC(t *testing.T) {
 	defer client.Close()
 	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer callCancel()
-	skills, err := client.Skills(callCtx, "agent-1")
+	skills, err := client.Skills(callCtx, "session-1")
 	if err != nil {
 		t.Fatalf("Skills() error = %v", err)
 	}
-	if actions.agentID != "agent-1" {
-		t.Fatalf("skills agent = %q, want agent-1", actions.agentID)
+	if actions.sessionID != "session-1" {
+		t.Fatalf("skills session = %q, want session-1", actions.sessionID)
 	}
 	if len(skills) != 1 || skills[0].Name != "teach-me" || skills[0].Description != "explain a concept" {
 		t.Fatalf("skills = %+v, want teach-me", skills)
@@ -294,12 +386,12 @@ func TestShouldSearchMentionsThroughActionsRPC(t *testing.T) {
 	defer client.Close()
 	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer callCancel()
-	files, err := client.Mentions(callCtx, "agent-1", "om", 5)
+	files, err := client.Mentions(callCtx, "session-1", "om", 5)
 	if err != nil {
 		t.Fatalf("Mentions() error = %v", err)
 	}
-	if actions.agentID != "agent-1" || actions.mentionQuery != "om" {
-		t.Fatalf("mentions got agent %q query %q, want agent-1 and om", actions.agentID, actions.mentionQuery)
+	if actions.sessionID != "session-1" || actions.mentionQuery != "om" {
+		t.Fatalf("mentions got session %q query %q, want session-1 and om", actions.sessionID, actions.mentionQuery)
 	}
 	if len(files) != 1 || files[0].Path != "cmd/ox/main.go" {
 		t.Fatalf("mentions = %+v, want cmd/ox/main.go", files)
@@ -346,7 +438,7 @@ func TestShouldRouteLateTTRPCResponsesThroughTheOxLogger(t *testing.T) {
 
 	callCtx, callCancel := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer callCancel()
-	if _, err := client.Mentions(callCtx, "agent-1", "q", 5); err == nil {
+	if _, err := client.Mentions(callCtx, "session-1", "q", 5); err == nil {
 		t.Fatal("Mentions() error = nil, want deadline exceeded")
 	}
 	select {

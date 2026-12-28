@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 )
@@ -29,12 +28,12 @@ func TestShouldSwapAgentPromptSnapshotAndPublishOnReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
-	svc := pool.byID[agent.ID(ref.ID)]
+	svc := pool.agents[ref.SessionID]
 	before := svc.prompts.Load()
 	if before == nil || len(before.skills) != 1 || before.skills[0].Name != "alpha" {
 		t.Fatalf("initial snapshot skills = %+v, want alpha", before)
 	}
-	stream, unsubscribe := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: ref.ID})
+	stream, unsubscribe := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, SessionID: ref.SessionID, FromSeq: hub.Seq(protocol.ChannelAgent)})
 	defer unsubscribe()
 
 	writePromptFile(t, filepath.Join(cwd, ".agents", "skills", "beta", "SKILL.md"),

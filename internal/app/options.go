@@ -6,14 +6,15 @@ import "github.com/bluespada/ox/internal/config"
 type Options struct {
 	// NoDaemon forces the in-process app even when settings enable the daemon.
 	NoDaemon bool
-	// Resume attaches to an existing agent in the pool instead of creating a
-	// new agent for this run.
-	Resume bool
+	// ResumeID resumes an existing session by ID or prefix. Empty starts a
+	// new session.
+	ResumeID string
 	// NoSession keeps the agent's session in memory instead of on disk.
 	NoSession bool
 	// CWD is the workspace directory; empty uses the current directory.
 	CWD string
-	// Model and Effort are the CLI selections; empty leaves them blank.
+	// Model and Effort are the initial session selection sent to the server
+	// through the SetModel action; empty leaves the configured default.
 	Model  string
 	Effort string
 }

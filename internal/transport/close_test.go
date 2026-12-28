@@ -9,7 +9,7 @@ import (
 
 func TestShouldCloseSubscriptionsWhenHubCloses(t *testing.T) {
 	hub := New()
-	ch, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: "a1"})
+	ch, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, SessionID: "s1"})
 	hub.Close()
 	select {
 	case _, ok := <-ch:

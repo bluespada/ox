@@ -5,8 +5,8 @@ import "encoding/json"
 // TurnEvent is one ordered event published while a turn runs. Topic names
 // the event kind and Seq orders the turn's events.
 type TurnEvent struct {
-	// Agent is the ID of the agent that produced the event.
-	Agent      string          `json:"agent,omitempty"`
+	// Session is the session ID of the agent that produced the event.
+	Session    string          `json:"session,omitempty"`
 	Seq        uint64          `json:"seq"`
 	Topic      Topic           `json:"topic"`
 	Text       string          `json:"text,omitempty"`

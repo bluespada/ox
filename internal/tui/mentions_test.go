@@ -19,7 +19,7 @@ func TestShouldCompleteMentionsFromTheServerSearch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
-	waitFor(t, "attach", func() bool { return app.agent() == "agent-1" })
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
 
 	app.Composer.Replace(0, 0, "see @ma")
 	waitFor(t, "mention menu", func() bool {
@@ -38,7 +38,7 @@ func TestShouldDebounceMentionSearches(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
-	waitFor(t, "attach", func() bool { return app.agent() == "agent-1" })
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
 
 	setDraft := func(text string) {
 		app.Composer.Replace(0, len(app.Composer.Draft()), text)
@@ -68,7 +68,7 @@ func TestShouldDrillIntoAFolderWhenAcceptingAMentionDirectory(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
-	waitFor(t, "attach", func() bool { return app.agent() == "agent-1" })
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
 
 	app.Composer.Replace(0, 0, "@")
 	waitFor(t, "folder listing", func() bool {

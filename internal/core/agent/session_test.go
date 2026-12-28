@@ -46,6 +46,20 @@ func TestShouldReturnMemoryStoreWhenNoSessionConfigured(t *testing.T) {
 	}
 }
 
+func TestShouldSeedCreatedSessionWithConfiguredID(t *testing.T) {
+	root := t.TempDir()
+	m := NewSessionManager(SessionConfig{Root: root, CWD: "/work/proj", ID: "0193a7b2-0000-7000-8000-000000000001"})
+
+	store, err := m.Ensure()
+	if err != nil {
+		t.Fatalf("Ensure error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	if store.ID() != m.cfg.ID {
+		t.Fatalf("session ID = %q, want %q", store.ID(), m.cfg.ID)
+	}
+}
+
 func TestShouldReturnNilFromActiveWhenNoSessionYet(t *testing.T) {
 	m := NewSessionManager(SessionConfig{Root: t.TempDir(), CWD: "/work/proj"})
 

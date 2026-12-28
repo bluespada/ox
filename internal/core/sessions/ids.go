@@ -9,6 +9,17 @@ import (
 
 const uuidFormatBytes = 16
 
+// NewID builds a session ID (UUIDv7) from now and r. A nil r reads the system
+// randomness. Callers that address a live agent before its first turn mints
+// the session store use this ID for both, so the runtime identity is the
+// session ID from the start.
+func NewID(now time.Time, r io.Reader) (string, error) {
+	if r == nil {
+		r = defaultRand()
+	}
+	return newSessionID(now, r)
+}
+
 // newSessionID builds a UUIDv7 from now and r. The 48-bit millisecond
 // timestamp makes IDs sort chronologically.
 func newSessionID(now time.Time, r io.Reader) (string, error) {

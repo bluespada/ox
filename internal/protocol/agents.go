@@ -8,13 +8,12 @@ const (
 	TranscriptTool      = "tool"
 )
 
-// AgentRef identifies one agent in the daemon's pool and the session it is
-// bound to, if any. Seq is the agent channel sequence when the agent was
-// acquired: a client subscribing from it receives only events published after
-// acquisition, so an already-replayed transcript is not duplicated by the ring.
+// AgentRef identifies the live agent a client acquired by its session ID. Seq
+// is the session channel sequence when the agent was acquired: a client
+// subscribing from it receives only events published after acquisition, so an
+// already-replayed transcript is not duplicated by the ring.
 type AgentRef struct {
-	ID        string `json:"id"`
-	SessionID string `json:"sessionId,omitempty"`
+	SessionID string `json:"sessionId"`
 	Seq       uint64 `json:"seq,omitempty"`
 }
 

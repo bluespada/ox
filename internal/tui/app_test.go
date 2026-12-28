@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/bluespada/ranch"
 	"github.com/bluespada/ranch/pkg/rentest"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tui/state"
 )
 
@@ -60,5 +62,36 @@ func TestShouldRenderShellAndAppendSubmittedPrompt(t *testing.T) {
 	h.Key(ranch.KeyEnter)
 	if !h.WaitText("┃ hello") {
 		t.Fatalf("screen = %q, want submitted user row", h.Text())
+	}
+}
+
+func TestShouldPrintResumeHintForTheLiveSession(t *testing.T) {
+	app := NewTUI(Options{})
+	app.conn.Update(func(s *state.ClientState) {
+		s.Session = "0193a7b2-0000-7000-8000-000000000001"
+	})
+	var out bytes.Buffer
+	app.printResumeHint(&out)
+	want := "to resume this session:\nox --resume 0193a7b2-0000-7000-8000-000000000001\n"
+	if out.String() != want {
+		t.Fatalf("hint = %q, want %q", out.String(), want)
+	}
+}
+
+func TestShouldNotPrintResumeHintWithoutASession(t *testing.T) {
+	app := NewTUI(Options{})
+	var out bytes.Buffer
+	app.printResumeHint(&out)
+	if out.Len() != 0 {
+		t.Fatalf("hint = %q, want none without a session", out.String())
+	}
+}
+
+func TestShouldRecordSessionFromEnvelope(t *testing.T) {
+	app := NewTUI(Options{})
+	ev := protocol.Envelope{Channel: protocol.ChannelAgent, Topic: protocol.TopicTextDelta, SessionID: "session-1"}
+	app.handleEnvelope(&ev)
+	if got := app.sessionID(); got != "session-1" {
+		t.Fatalf("session = %q, want session-1", got)
 	}
 }

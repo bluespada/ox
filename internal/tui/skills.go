@@ -58,12 +58,12 @@ func skillSource(skills *ranch.Store[[]completion.Item]) completion.Source {
 	})
 }
 
-// refreshSkills fetches the agent's invocable skills over the unary Actions
-// RPC and fills the completion cache. A result for an agent the screen already
-// left is dropped, and a failed fetch keeps the last cache: reconnect retries
-// on attach.
-func (a *App) refreshSkills(agentID string) {
-	if agentID == "" {
+// refreshSkills fetches the session's invocable skills over the unary Actions
+// RPC and fills the completion cache. A result for a session the screen
+// already left is dropped, and a failed fetch keeps the last cache: reconnect
+// retries on attach.
+func (a *App) refreshSkills(sessionID string) {
+	if sessionID == "" {
 		return
 	}
 	go func() {
@@ -73,11 +73,11 @@ func (a *App) refreshSkills(agentID string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), skillsTimeout)
 		defer cancel()
-		list, err := client.Skills(ctx, agentID)
+		list, err := client.Skills(ctx, sessionID)
 		if err != nil {
 			return
 		}
-		if a.agent() != agentID {
+		if a.sessionID() != sessionID {
 			return
 		}
 		items := make([]completion.Item, 0, len(list))

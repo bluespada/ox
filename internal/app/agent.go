@@ -13,46 +13,37 @@ import (
 	"github.com/bluespada/ox/internal/transport"
 )
 
-// agentService wires one agent.Service to the transport: turn events go out
-// on the agent channel, and the agent pool routes unary calls to it.
+// agentService is the live agent of one session: its ID is the session ID, so
+// the pool, the event channel, and the unary actions all address it by that
+// one value. The session store itself is created on the first turn, seeded
+// with the same ID, so merely attaching leaves nothing on disk.
 type agentService struct {
-	id       agent.ID
-	parent   agent.ID
-	sessions *agent.SessionManager
-	hub      *transport.Hub
-	service  *agent.Service
-	prompts  atomic.Pointer[promptSnapshot]
-	cancel   context.CancelFunc
-	closeOne sync.Once
+	session   string
+	sessions  *agent.SessionManager
+	hub       *transport.Hub
+	service   *agent.Service
+	prompts   atomic.Pointer[promptSnapshot]
+	selection atomic.Pointer[protocol.ModelPayload]
+	cancel    context.CancelFunc
+	closeOne  sync.Once
 }
 
-// sessionID returns the durable session the agent is bound to. It is empty
-// until the first turn creates one, so merely attaching an agent leaves no
-// session on disk.
-func (s *agentService) sessionID() string {
-	if store := s.sessions.Active(); store != nil {
-		return store.ID()
-	}
-	return ""
-}
-
-func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts Options, parentID agent.ID, sessionID string, noSession bool) (*agentService, error) {
+// startAgentService starts the live agent for sessionID. reopen opens the
+// session store already on disk; a fresh session gets its store on the first
+// turn, seeded with sessionID.
+func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeService, parentID agent.ID, sessionID string, reopen, noSession bool) (*agentService, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	id, err := agent.NewID(time.Now(), nil)
-	if err != nil {
-		return nil, err
-	}
 	bctx, cancel := context.WithCancel(ctx)
-	sessionsMgr := agent.NewSessionManager(agent.SessionConfig{CWD: rt.cwd, NoSession: noSession})
-	if sessionID != "" {
+	sessionsMgr := agent.NewSessionManager(agent.SessionConfig{CWD: rt.cwd, NoSession: noSession, ID: sessionID})
+	if reopen {
 		if err := sessionsMgr.Resume(sessionID); err != nil {
 			cancel()
 			return nil, err
 		}
 	}
-	s := &agentService{id: id, parent: parentID, sessions: sessionsMgr, hub: hub, cancel: cancel}
+	s := &agentService{session: sessionID, sessions: sessionsMgr, hub: hub, cancel: cancel}
 	prompt, err := buildPromptSnapshot(userHome(), rt.cwd)
 	if err != nil {
 		cancel()
@@ -60,31 +51,38 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 	}
 	s.prompts.Store(prompt)
 	s.service = agent.NewService(bctx, agent.ServiceOptions{
-		ID:       id,
+		ID:       agent.ID(sessionID),
 		ParentID: parentID,
 		Sessions: sessionsMgr,
 		Emit: func(ev protocol.TurnEvent) {
-			ev.Agent = id.String()
-			envelope := protocol.Envelope{
-				Channel: protocol.ChannelAgent,
-				AgentID: id.String(),
-				Topic:   ev.Topic,
-			}
-			message := envelope.Marshal(ev)
+			ev.Session = sessionID
+			message := (&protocol.Envelope{
+				Channel:   protocol.ChannelAgent,
+				SessionID: sessionID,
+				Topic:     ev.Topic,
+			}).Marshal(ev)
 			hub.Publish(&message)
 		},
-		Setup: turnSetup(rt, opts, &s.prompts),
+		Setup: turnSetup(rt, &s.selection, &s.prompts),
 	})
 	return s, nil
 }
 
-func turnSetup(rt *runtimeService, opts Options, prompts *atomic.Pointer[promptSnapshot]) func() (agent.TurnSetup, error) {
+// turnSetup resolves each turn's model, effort, system prompt, provider, and
+// cost. The session's stored selection wins when set; otherwise config
+// defaults apply. Config is reloaded every turn, so edits land on the next
+// turn.
+func turnSetup(rt *runtimeService, selection *atomic.Pointer[protocol.ModelPayload], prompts *atomic.Pointer[promptSnapshot]) func() (agent.TurnSetup, error) {
 	return func() (agent.TurnSetup, error) {
 		snapshot, err := config.Load(rt.cwd)
 		if err != nil {
 			return agent.TurnSetup{}, err
 		}
-		sel, err := config.Select(snapshot, opts.Model, opts.Effort)
+		model, effort := "", ""
+		if current := selection.Load(); current != nil {
+			model, effort = current.Model, current.Effort
+		}
+		sel, err := config.Select(snapshot, model, effort)
 		if err != nil {
 			return agent.TurnSetup{}, err
 		}

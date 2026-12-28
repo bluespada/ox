@@ -13,11 +13,11 @@ import (
 
 func TestShouldReplayEventsAfterFromSeqForMatchingScope(t *testing.T) {
 	hub := New()
-	hub.Publish(&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "first"})
-	hub.Publish(&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "a2", Topic: "other"})
-	hub.Publish(&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "second"})
+	hub.Publish(&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "s1", Topic: "first"})
+	hub.Publish(&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "s2", Topic: "other"})
+	hub.Publish(&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "s1", Topic: "second"})
 
-	ch, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: "a1", FromSeq: 1})
+	ch, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, SessionID: "s1", FromSeq: 1})
 	defer cancel()
 	select {
 	case ev := <-ch:
@@ -25,7 +25,7 @@ func TestShouldReplayEventsAfterFromSeqForMatchingScope(t *testing.T) {
 			t.Fatalf("replayed event = %+v, want topic second seq 3", ev)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("no replayed event for agent a1")
+		t.Fatal("no replayed event for session s1")
 	}
 }
 
@@ -58,18 +58,18 @@ func TestShouldStreamEventsOverMemoryConnection(t *testing.T) {
 	}
 	client := NewClient(conn)
 	defer client.Close()
-	sub, err := client.Subscribe(ctx, protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: "a1"})
+	sub, err := client.Subscribe(ctx, protocol.SubscribeRequest{Channel: protocol.ChannelAgent, SessionID: "s1"})
 	if err != nil {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
 	defer sub.Cancel()
-	if _, err := client.Publish(ctx, &protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "a1", Topic: "hello"}); err != nil {
+	if _, err := client.Publish(ctx, &protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "s1", Topic: "hello"}); err != nil {
 		t.Fatalf("Publish() error = %v", err)
 	}
 	select {
 	case ev := <-sub.C:
-		if ev.Topic != "hello" || ev.AgentID != "a1" {
-			t.Fatalf("event = %+v, want hello for a1", ev)
+		if ev.Topic != "hello" || ev.SessionID != "s1" {
+			t.Fatalf("event = %+v, want hello for s1", ev)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no event received over memory connection")

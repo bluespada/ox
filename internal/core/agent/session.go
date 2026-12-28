@@ -33,6 +33,9 @@ type SessionConfig struct {
 	Root      string
 	CWD       string
 	NoSession bool
+	// ID seeds the first created session with this ID instead of minting a
+	// fresh one.
+	ID string
 }
 
 // sessionSlot is the active store plus the ownership flag that says whether
@@ -69,7 +72,7 @@ func (m *SessionManager) Ensure() (*sessions.Store, error) {
 		return slot.store, nil
 	}
 	if m.cfg.NoSession {
-		store, err := sessions.CreateMemoryStore(m.cfg.CWD, sessions.StoreOptions{})
+		store, err := sessions.CreateMemoryStore(m.cfg.CWD, sessions.StoreOptions{ID: m.cfg.ID})
 		if err != nil {
 			return nil, err
 		}
@@ -83,7 +86,7 @@ func (m *SessionManager) Ensure() (*sessions.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store, err := sessions.CreateStore(root, m.cfg.CWD, sessions.StoreOptions{})
+	store, err := sessions.CreateStore(root, m.cfg.CWD, sessions.StoreOptions{ID: m.cfg.ID})
 	if err != nil {
 		return nil, err
 	}

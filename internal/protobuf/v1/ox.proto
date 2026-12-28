@@ -6,19 +6,17 @@ option go_package = "github.com/bluespada/ox/internal/protobuf/v1;protobuf";
 
 message SubscribeRequest {
   string channel = 1;
-  string agent_id = 2;
-  string session_id = 3;
-  uint64 from_seq = 4;
+  string session_id = 2;
+  uint64 from_seq = 3;
 }
 
 message Event {
   string channel = 1;
-  string agent_id = 2;
-  string session_id = 3;
-  uint64 seq = 4;
-  string topic = 5;
-  bytes payload = 6;
-  uint64 revision = 7;
+  string session_id = 2;
+  uint64 seq = 3;
+  string topic = 4;
+  bytes payload = 5;
+  uint64 revision = 6;
 }
 
 message PublishResponse {
@@ -31,9 +29,8 @@ service Events {
 }
 
 message InputRequest {
-  string agent_id = 1;
-  string session_id = 2;
-  string text = 3;
+  string session_id = 1;
+  string text = 2;
 }
 
 message InputResponse {
@@ -41,20 +38,19 @@ message InputResponse {
 }
 
 message NewAgentRequest {
-  string parent_id = 1;
+  string parent_session_id = 1;
   string session_id = 2;
   bool resume = 3;
   bool no_session = 4;
 }
 
 message NewAgentResponse {
-  string agent_id = 1;
-  string session_id = 2;
-  uint64 seq = 3;
+  string session_id = 1;
+  uint64 seq = 2;
 }
 
 message TranscriptRequest {
-  string agent_id = 1;
+  string session_id = 1;
 }
 
 message TranscriptItem {
@@ -69,7 +65,7 @@ message TranscriptResponse {
 }
 
 message SkillsRequest {
-  string agent_id = 1;
+  string session_id = 1;
 }
 
 message Skill {
@@ -82,7 +78,7 @@ message SkillsResponse {
 }
 
 message MentionsRequest {
-  string agent_id = 1;
+  string session_id = 1;
   string query = 2;
   int32 limit = 3;
 }
@@ -101,6 +97,23 @@ message ReloadResponse {
   uint64 agents = 1;
 }
 
+message SetModelRequest {
+  string session_id = 1;
+  string model = 2;
+  string effort = 3;
+}
+
+message SetModelResponse {
+  string model = 1;
+  string effort = 2;
+}
+
+message CancelRequest {
+  string session_id = 1;
+}
+
+message CancelResponse {}
+
 service Actions {
   rpc SubmitInput(InputRequest) returns (InputResponse);
   rpc NewAgent(NewAgentRequest) returns (NewAgentResponse);
@@ -108,4 +121,6 @@ service Actions {
   rpc Skills(SkillsRequest) returns (SkillsResponse);
   rpc Mentions(MentionsRequest) returns (MentionsResponse);
   rpc Reload(ReloadRequest) returns (ReloadResponse);
+  rpc SetModel(SetModelRequest) returns (SetModelResponse);
+  rpc Cancel(CancelRequest) returns (CancelResponse);
 }

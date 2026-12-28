@@ -44,7 +44,7 @@ func TestShouldStampAgentAndSequenceOnPublishedEventsWhenTurnRuns(t *testing.T) 
 		doneMessage(&protocol.AssistantMessage{Text: "hello", StopReason: protocol.StopReasonStop}),
 	}}}
 	var got []protocol.TurnEvent
-	turn := Turn{AgentID: "agent-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
+	turn := Turn{SessionID: "session-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 
 	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
@@ -53,8 +53,8 @@ func TestShouldStampAgentAndSequenceOnPublishedEventsWhenTurnRuns(t *testing.T) 
 		t.Fatalf("published events = %d (%+v), want 3", len(got), got)
 	}
 	for i, ev := range got {
-		if ev.Agent != "agent-1" {
-			t.Errorf("event %d Agent = %q, want agent-1", i, ev.Agent)
+		if ev.Session != "session-1" {
+			t.Errorf("event %d Session = %q, want session-1", i, ev.Session)
 		}
 		if ev.Seq != uint64(i+1) {
 			t.Errorf("event %d Seq = %d, want %d", i, ev.Seq, i+1)
@@ -296,8 +296,8 @@ func TestShouldReturnBorrowErrorBeforeRunningWhenBorrowFails(t *testing.T) {
 	if len(script.requests) != 0 {
 		t.Errorf("provider requests = %d, want 0", len(script.requests))
 	}
-	if len(got) != 0 {
-		t.Errorf("published events = %+v, want none", got)
+	if len(got) != 1 || got[0].Topic != protocol.TopicTurnEnd || got[0].Error != borrowErr.Error() {
+		t.Errorf("published events = %+v, want one turn end carrying the borrow error", got)
 	}
 }
 
@@ -484,7 +484,7 @@ func TestShouldPublishStepAndTurnUsageWithDuration(t *testing.T) {
 		}),
 	}}}
 	var got []protocol.TurnEvent
-	turn := Turn{AgentID: "agent-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
+	turn := Turn{SessionID: "session-1", Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
 	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}

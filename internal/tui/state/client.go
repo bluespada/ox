@@ -62,12 +62,11 @@ func (s *Seqs) Set(channel protocol.Channel, seq uint64) {
 }
 
 // ClientState is the live connection the screen talks to: the ttrpc client
-// pointer, the agent and session this screen is bound to, and the resume
-// sequences per channel. Components that need the connection read the client
-// pointer straight from this store instead of going through the app shell.
+// pointer, the session this screen is bound to, and the resume sequences per
+// channel. Components that need the connection read the client pointer
+// straight from this store instead of going through the app shell.
 type ClientState struct {
 	Client  *transport.Client
-	AgentID string
 	Session string
 	Seqs    Seqs
 }

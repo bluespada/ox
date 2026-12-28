@@ -13,8 +13,8 @@ type ThemePayload struct {
 	Revision uint64 `json:"revision,omitempty"`
 }
 
-// ModelPayload is the payload of a model or effort switch: TopicModelSet
-// carries Model and TopicEffortSet carries Effort.
+// ModelPayload is a session's resolved model ref and effort level: the reply
+// of the SetModel action and the payload of the TopicModelChanged event.
 type ModelPayload struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`

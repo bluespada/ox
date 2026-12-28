@@ -35,6 +35,7 @@ func DefaultRoot() (string, error) {
 type StoreOptions struct {
 	Clock    func() time.Time
 	Rand     io.Reader
+	ID       string
 	Fsync    bool
 	ReadOnly bool
 }
@@ -79,7 +80,6 @@ type Store struct {
 	parent    string
 	model     string
 	effort    string
-	agentID   string
 
 	storage Storage
 	session *Session
@@ -114,9 +114,13 @@ func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 		return nil, err
 	}
 	now := opts.clock()
-	id, err := newSessionID(now, opts.rand())
-	if err != nil {
-		return nil, err
+	id := opts.ID
+	if id == "" {
+		var err error
+		id, err = newSessionID(now, opts.rand())
+		if err != nil {
+			return nil, err
+		}
 	}
 	createdAt := now.UTC().Format(time.RFC3339Nano)
 	base := filepath.Join(root, slug, sessionDirName(createdAt, id))
@@ -181,9 +185,13 @@ func CreateMemoryStore(cwd string, opts StoreOptions) (*Store, error) {
 	}
 	absCWD = filepath.Clean(absCWD)
 	now := opts.clock()
-	id, err := newSessionID(now, opts.rand())
-	if err != nil {
-		return nil, err
+	id := opts.ID
+	if id == "" {
+		var err error
+		id, err = newSessionID(now, opts.rand())
+		if err != nil {
+			return nil, err
+		}
 	}
 	createdAt := now.UTC().Format(time.RFC3339Nano)
 	storage := NewMemoryStorage()
@@ -300,9 +308,6 @@ func (s *Store) applyMeta(meta JSONObject) {
 	}
 	if value, ok := meta["effort"].(string); ok {
 		s.effort = value
-	}
-	if value, ok := meta["agentID"].(string); ok {
-		s.agentID = value
 	}
 
 	if value, ok := meta["conversationId"]; ok {

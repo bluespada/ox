@@ -16,12 +16,12 @@ type replayActions struct {
 	transcript []protocol.TranscriptItem
 }
 
-func (a *replayActions) SubmitInput(context.Context, string, string, string) (uint64, error) {
+func (a *replayActions) SubmitInput(context.Context, string, string) (uint64, error) {
 	return 1, nil
 }
 
 func (a *replayActions) NewAgent(context.Context, string, string, bool, bool) (protocol.AgentRef, error) {
-	return protocol.AgentRef{ID: "agent-1", SessionID: "session-1", Seq: a.hub.Seq(protocol.ChannelAgent)}, nil
+	return protocol.AgentRef{SessionID: "session-1", Seq: a.hub.Seq(protocol.ChannelAgent)}, nil
 }
 
 func (a *replayActions) Transcript(context.Context, string) ([]protocol.TranscriptItem, error) {
@@ -40,6 +40,14 @@ func (a *replayActions) Mentions(context.Context, string, string, int) ([]protoc
 	return nil, nil
 }
 
+func (a *replayActions) SetModel(context.Context, string, string, string) (protocol.ModelPayload, error) {
+	return protocol.ModelPayload{}, nil
+}
+
+func (a *replayActions) Cancel(context.Context, string) error {
+	return nil
+}
+
 func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	mem, hub, server := startTestServer(t)
 	server.RegisterActions(&replayActions{hub: hub, transcript: []protocol.TranscriptItem{
@@ -47,7 +55,7 @@ func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 		{Kind: protocol.TranscriptReasoning, Text: "old thought"},
 		{Kind: protocol.TranscriptAssistant, Text: "old answer"},
 	}})
-	stale := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTextDelta}
+	stale := protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "session-1", Topic: protocol.TopicTextDelta}
 	staleEvent := stale.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " stale"})
 	hub.Publish(&staleEvent)
 
@@ -67,7 +75,7 @@ func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	}
 	app.subscribe(ctx)
 
-	fresh := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTextDelta}
+	fresh := protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "session-1", Topic: protocol.TopicTextDelta}
 	freshEvent := fresh.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " fresh"})
 	hub.Publish(&freshEvent)
 	waitFor(t, "fresh delta", func() bool { return strings.Contains(transcriptText(app), "fresh") })

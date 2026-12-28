@@ -10,10 +10,10 @@ import (
 
 func benchTurn(stream StreamFunc) Turn {
 	return Turn{
-		AgentID: "bench",
-		Request: turnRequest(),
-		Stream:  stream,
-		Emit:    func(protocol.TurnEvent) {},
+		SessionID: "bench",
+		Request:   turnRequest(),
+		Stream:    stream,
+		Emit:      func(protocol.TurnEvent) {},
 	}
 }
 

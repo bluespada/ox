@@ -93,6 +93,11 @@ func (a *App) handleCompletionKey(key ranch.Key) bool {
 		}
 	}
 	if _, ok := a.shell.Completions.Selected(); !ok {
+		// With the menu closed, Esc stops a running turn.
+		if key.Code == ranch.KeyEsc && tuistate.Indicator.Get().Active {
+			a.cancelTurn()
+			return true
+		}
 		return false
 	}
 	switch key.Code {

@@ -28,7 +28,7 @@ func TestShouldListInvocableSkillsFromTheAgentSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
-	skills, err := pool.Skills(ctx, ref.ID)
+	skills, err := pool.Skills(ctx, ref.SessionID)
 	if err != nil {
 		t.Fatalf("Skills() error = %v", err)
 	}

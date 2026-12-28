@@ -23,7 +23,7 @@ func startSkillsApp(t *testing.T, skills ...protocol.Skill) (*App, *poolFake) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	app.subscribe(ctx)
-	waitFor(t, "attach", func() bool { return app.agent() == "agent-1" })
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
 	waitFor(t, "skills", func() bool { return len(app.skills.Get()) == len(skills) })
 	return app, fake
 }
@@ -89,9 +89,9 @@ func TestShouldRefreshSkillsWhenReloadIsPublished(t *testing.T) {
 	fake.mu.Unlock()
 
 	envelope := protocol.Envelope{
-		Channel: protocol.ChannelAgent,
-		AgentID: "agent-1",
-		Topic:   protocol.TopicReload,
+		Channel:   protocol.ChannelAgent,
+		SessionID: "session-1",
+		Topic:     protocol.TopicReload,
 	}
 	fake.hub.Publish(&envelope)
 	waitFor(t, "refreshed skills", func() bool {

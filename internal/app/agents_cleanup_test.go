@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 )
@@ -33,19 +32,19 @@ func TestShouldCloseIdleAgentWithoutSubscriberAfterGrace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent(watched) error = %v", err)
 	}
-	_, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: watched.ID})
+	_, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, SessionID: watched.SessionID})
 	defer cancel()
 
-	idleSince := map[agent.ID]time.Time{}
+	idleSince := map[string]time.Time{}
 	now := time.Now()
 	pool.closeIdleAgents(now, idleSince)
 	pool.closeIdleAgents(now.Add(pool.idleGrace), idleSince)
 
-	if _, err := pool.Transcript(ctx, idle.ID); err == nil {
-		t.Fatal("idle agent still in pool after grace, want closed")
+	if _, err := pool.Transcript(ctx, idle.SessionID); err == nil {
+		t.Fatal("idle session still in pool after grace, want closed")
 	}
-	if _, err := pool.Transcript(ctx, watched.ID); err != nil {
-		t.Fatalf("subscribed agent closed: %v", err)
+	if _, err := pool.Transcript(ctx, watched.SessionID); err != nil {
+		t.Fatalf("subscribed session closed: %v", err)
 	}
 }
 
@@ -57,7 +56,7 @@ func TestShouldSweepIdleAgentsInBackground(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if _, err := pool.Transcript(ctx, ref.ID); err != nil {
+		if _, err := pool.Transcript(ctx, ref.SessionID); err != nil {
 			return
 		}
 		if time.Now().After(deadline) {

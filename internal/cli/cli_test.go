@@ -168,6 +168,30 @@ func TestShouldLeaveDebugPprofOffWhenFlagAbsent(t *testing.T) {
 	}
 }
 
+func TestShouldRequireSessionIDAfterResume(t *testing.T) {
+	cmd := New("dev", nil)
+	cmd.SetArgs([]string{"--resume"})
+	cmd.SetOut(io.Discard)
+	if err := cmd.ExecuteContext(context.Background()); err == nil {
+		t.Error("Execute error = nil, want missing value error")
+	}
+}
+
+func TestShouldResumeGivenSessionID(t *testing.T) {
+	for _, argv := range [][]string{
+		{"--resume", "01a2bb1e-28bf-7e66-a0d9-a356ecfb101f"},
+		{"--resume=01a2bb1e-28bf-7e66-a0d9-a356ecfb101f"},
+	} {
+		got, args := runWith(t, argv)
+		if got.ResumeID != "01a2bb1e-28bf-7e66-a0d9-a356ecfb101f" {
+			t.Errorf("%q: ResumeID=%q, want the session ID", argv, got.ResumeID)
+		}
+		if len(args) != 0 {
+			t.Errorf("%q: args = %q, want none", argv, args)
+		}
+	}
+}
+
 func TestShouldRejectInvalidDebugPprofPort(t *testing.T) {
 	cmd := New("dev", nil)
 	cmd.SetArgs([]string{"--debug-pprof=70000"})

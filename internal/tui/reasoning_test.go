@@ -17,9 +17,9 @@ func TestShouldRenderReasoningDeltasIntoOneReasoningRow(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
-	waitFor(t, "attach", func() bool { return app.agent() != "" })
+	waitFor(t, "attach", func() bool { return app.sessionID() != "" })
 
-	ev := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicReasoningDelta}
+	ev := protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicReasoningDelta}
 	first := ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicReasoningDelta, Text: "think"})
 	second := ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicReasoningDelta, Text: "ing"})
 	hub.Publish(&first)

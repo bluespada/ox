@@ -13,7 +13,6 @@ import (
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/network/ipc"
-	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/util/resolve"
 )
 
@@ -52,10 +51,6 @@ func serveDaemon(ctx context.Context, opts *DaemonOptions) error {
 		_ = os.Remove(resolver.PIDFile())
 	}()
 
-	hub := transport.New()
-	defer hub.Close()
-	stopLogStream := streamLogsToHub(hub)
-	defer stopLogStream()
 	if opts.Mode == "" {
 		opts.Mode = config.DaemonIPC
 	}
@@ -64,25 +59,21 @@ func serveDaemon(ctx context.Context, opts *DaemonOptions) error {
 	if err != nil {
 		return err
 	}
-	rt := newRuntimeService(cwd)
-	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{Model: opts.Model, Effort: opts.Effort})
-	defer pool.Close()
 	listener, err := ipc.New(resolver).Listen("")
 	if err != nil {
 		return err
 	}
-	daemonLog.Infof("serve listening socket=%s cwd=%s", resolver.Socket(), cwd)
-	server, err := transport.NewServer(listener, hub)
+	srv, err := newEventServer(ctx, listener, cwd, Options{})
 	if err != nil {
 		_ = listener.Close()
 		return err
 	}
-	server.RegisterActions(pool)
+	defer func() { _ = srv.Shutdown() }()
+	daemonLog.Infof("serve listening socket=%s cwd=%s", resolver.Socket(), cwd)
 	ctx, stop := signal.NotifyContext(ctx, daemonSignals()...)
 	defer stop()
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- server.Serve(ctx) }()
+	go func() { serveErr <- srv.Serve(ctx) }()
 
 	var runErr error
 	select {
@@ -92,7 +83,7 @@ func serveDaemon(ctx context.Context, opts *DaemonOptions) error {
 			runErr = nil
 		}
 	}
-	shutdownErr := server.Shutdown(nil) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
+	shutdownErr := srv.Shutdown()
 	daemonLog.Infof("serve stopped err=%v shutdown=%v", runErr, shutdownErr)
 	if runErr != nil {
 		return runErr

@@ -46,8 +46,6 @@ var (
 type DaemonOptions struct {
 	Mode     string
 	Port     int
-	Model    string
-	Effort   string
 	Follow   bool
 	LogLevel string
 }
@@ -148,14 +146,7 @@ func startDaemon(ctx context.Context, opts *DaemonOptions) error {
 	if err != nil {
 		return fmt.Errorf("app: daemon log: %w", err)
 	}
-	args := []string{"daemon", DaemonServe, "--mode", opts.Mode, "--port", strconv.Itoa(opts.Port)}
-	args = append(args, "--log-level", opts.LogLevel)
-	if opts.Model != "" {
-		args = append(args, "--model", opts.Model)
-	}
-	if opts.Effort != "" {
-		args = append(args, "--effort", opts.Effort)
-	}
+	args := []string{"daemon", DaemonServe, "--mode", opts.Mode, "--port", strconv.Itoa(opts.Port), "--log-level", opts.LogLevel}
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile

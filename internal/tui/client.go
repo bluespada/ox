@@ -29,15 +29,19 @@ func (a *App) lockAttach() func() {
 	return func() { a.attachToken <- struct{}{} }
 }
 
-func (a *App) agent() string { return a.conn.Get().AgentID }
-
 func (a *App) sessionID() string { return a.conn.Get().Session }
 
-func (a *App) setAgentRef(ref protocol.AgentRef) {
-	a.conn.Update(func(s *tuistate.ClientState) {
-		s.AgentID = ref.ID
-		s.Session = ref.SessionID
-	})
+// noteSession records the session an event envelope names, so the screen
+// stays bound to the session the server reports.
+func (a *App) noteSession(id string) {
+	if id == "" || a.sessionID() == id {
+		return
+	}
+	a.conn.Update(func(s *tuistate.ClientState) { s.Session = id })
+}
+
+func (a *App) setSessionRef(ref protocol.AgentRef) {
+	a.conn.Update(func(s *tuistate.ClientState) { s.Session = ref.SessionID })
 }
 
 // setSeq moves the channel's resume point, discarding channel history at or
@@ -56,20 +60,47 @@ func (a *App) acquireAgent(ctx context.Context) error {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	// A reconnect keeps the bound session; --resume only applies to the
+	// initial acquisition and requires an explicit session ID.
 	session := a.sessionID()
-	resume := a.resume || session != ""
-	if a.noSession {
-		session = ""
-		resume = false
+	resume := false
+	if session == "" && !a.noSession {
+		session = a.resumeID
+		resume = session != ""
 	}
 	ref, err := client.NewAgent(callCtx, "", session, resume, a.noSession)
 	if err != nil {
 		return err
 	}
-	a.setAgentRef(ref)
+	a.setSessionRef(ref)
 	a.setSeq(protocol.ChannelAgent, ref.Seq)
-	a.refreshSkills(ref.ID)
+	a.refreshSkills(ref.SessionID)
+	a.applyInitialSelection(callCtx, client, ref.SessionID)
 	return nil
+}
+
+// applyInitialSelection sends the CLI --model and --effort selection once
+// through the SetModel action, the same path /model and /effort use.
+func (a *App) applyInitialSelection(ctx context.Context, client *transport.Client, sessionID string) {
+	if a.selectionSent || (a.initialModel == "" && a.initialEffort == "") {
+		return
+	}
+	a.selectionSent = true
+	selection, err := client.SetModel(ctx, sessionID, a.initialModel, a.initialEffort)
+	if err != nil {
+		a.Threads.AppendError(err.Error())
+		return
+	}
+	a.setSelection(selection)
+}
+
+// setSelection updates the displayed model and effort after the server
+// resolved a selection.
+func (a *App) setSelection(selection protocol.ModelPayload) {
+	tuistate.UI.Update(func(s *tuistate.UIState) {
+		s.Model = selection.Model
+		s.Effort = selection.Effort
+	})
 }
 
 // attach makes sure the connected client has a live agent. The agent kept
@@ -80,22 +111,26 @@ func (a *App) acquireAgent(ctx context.Context) error {
 func (a *App) attach(ctx context.Context) error {
 	unlock := a.lockAttach()
 	defer unlock()
-	if id := a.agent(); id != "" && a.agentAlive(ctx, id) {
+	if id := a.sessionID(); id != "" && a.sessionAlive(ctx, id) {
 		a.refreshSkills(id)
 		return nil
 	}
 	if err := a.acquireAgent(ctx); err != nil {
 		return err
 	}
+	// The old agent's turn died with it; clear its indicator so the next turn
+	// starts from zero instead of showing the previous turn's tokens.
+	indicators.Stop()
 	if err := a.replay(ctx); err != nil {
 		a.Threads.AppendError("transcript: " + err.Error())
 	}
 	return nil
 }
 
-// agentAlive reports whether the server still holds the agent. Transcript is
-// the probe: it fails when the pool no longer knows the ID.
-func (a *App) agentAlive(ctx context.Context, id string) bool {
+// sessionAlive reports whether the server still holds the live agent for the
+// session. Transcript is the probe: it fails when the pool no longer knows the
+// session ID.
+func (a *App) sessionAlive(ctx context.Context, id string) bool {
 	client := a.currentClient()
 	if client == nil {
 		return false
@@ -117,7 +152,7 @@ func (a *App) replay(ctx context.Context) error {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rows, err := client.Transcript(callCtx, a.agent())
+	rows, err := client.Transcript(callCtx, a.sessionID())
 	if err != nil {
 		return err
 	}
@@ -224,7 +259,7 @@ func (a *App) watch(ctx context.Context) {
 			}
 			continue
 		}
-		req := protocol.SubscribeRequest{Channel: protocol.ChannelAgent, AgentID: a.agent(), FromSeq: a.lastSeq(protocol.ChannelAgent)}
+		req := protocol.SubscribeRequest{Channel: protocol.ChannelAgent, SessionID: a.sessionID(), FromSeq: a.lastSeq(protocol.ChannelAgent)}
 		sub, err := client.Subscribe(ctx, req)
 		if err != nil {
 			a.dropClient(client)
@@ -298,6 +333,14 @@ func waitBackoff(ctx context.Context, backoff *time.Duration) bool {
 }
 
 func (a *App) handleEnvelope(ev *protocol.Envelope) {
+	a.noteSession(ev.SessionID)
+	if ev.Topic == protocol.TopicModelChanged {
+		var selection protocol.ModelPayload
+		if err := ev.Decode(&selection); err == nil {
+			a.setSelection(selection)
+		}
+		return
+	}
 	var tev protocol.TurnEvent
 	if err := ev.Decode(&tev); err != nil {
 		return
@@ -308,7 +351,7 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 	}
 	switch topic {
 	case protocol.TopicTurnStart:
-		a.Threads.Append(threads.Item{Kind: threads.KindUser, Text: tev.Text})
+		a.Threads.StartTurn(tev.Text)
 		indicators.Start()
 	case protocol.TopicReasoningDelta:
 		a.Threads.AppendReasoning(tev.Text)
@@ -331,12 +374,14 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 		}
 	case protocol.TopicTurnEnd:
 		a.Threads.FinishReasoning()
+		a.Threads.Commit()
 		if tev.Error != "" {
 			a.Threads.AppendError(tev.Error)
 		}
 		indicators.Stop()
 	case protocol.TopicTurnCanceled:
 		a.Threads.FinishReasoning()
+		a.Threads.Commit()
 		if tev.Error != "" {
 			a.Threads.AppendError(tev.Error)
 		}
@@ -344,7 +389,7 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 	case protocol.TopicError:
 		a.Threads.AppendError(tev.Error)
 	case protocol.TopicReload:
-		a.refreshSkills(a.agent())
+		a.refreshSkills(a.sessionID())
 	}
 }
 
@@ -391,9 +436,9 @@ func (a *App) submit(text string) {
 }
 
 // execCommand runs a slash command in this client. Commands are local to the
-// screen that issued them, so they never travel over the transport: /quit ends
-// this screen's runtime and /new asks the server for this client's next agent.
-func (a *App) execCommand(topic protocol.Topic, _ string) {
+// screen that issued them, so they never travel over the transport except
+// /model and /effort, which call the SetModel action the CLI flags also use.
+func (a *App) execCommand(topic protocol.Topic, args string) {
 	switch topic {
 	case protocol.TopicClientExit:
 		ranch.Quit()
@@ -401,7 +446,45 @@ func (a *App) execCommand(topic protocol.Topic, _ string) {
 		a.newAgent()
 	case protocol.TopicReload:
 		a.reload()
+	case protocol.TopicModelSet:
+		a.changeSelection(args, "", "usage: /model <provider>/<model>")
+	case protocol.TopicEffortSet:
+		a.changeSelection("", args, "usage: /effort <level>")
 	}
+}
+
+// changeSelection sends a model or effort change through the SetModel action,
+// the same path the CLI flags use. The field the command does not name keeps
+// the screen's current selection.
+func (a *App) changeSelection(model, effort, usage string) {
+	model, effort = strings.TrimSpace(model), strings.TrimSpace(effort)
+	if model == "" && effort == "" {
+		a.Threads.AppendError(usage)
+		return
+	}
+	client := a.currentClient()
+	if client == nil {
+		a.Threads.AppendError("not connected to daemon")
+		return
+	}
+	current := tuistate.UI.Get()
+	if model == "" {
+		model = current.Model
+	}
+	if effort == "" {
+		effort = current.Effort
+	}
+	sessionID := a.sessionID()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		selection, err := client.SetModel(ctx, sessionID, model, effort)
+		if err != nil {
+			a.Threads.AppendError(err.Error())
+			return
+		}
+		a.setSelection(selection)
+	}()
 }
 
 // reload asks the server to rebuild every agent's prompt snapshot from disk.
@@ -417,6 +500,24 @@ func (a *App) reload() {
 			return
 		}
 		if _, err := client.Reload(ctx); err != nil {
+			a.Threads.AppendError(err.Error())
+		}
+	}()
+}
+
+// cancelTurn asks the server to stop the bound session's running turn. The
+// server ends the turn with TopicTurnCanceled, which stops the indicator on
+// every attached screen.
+func (a *App) cancelTurn() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		client := a.currentClient()
+		if client == nil {
+			a.Threads.AppendError("not connected to daemon")
+			return
+		}
+		if err := client.Cancel(ctx, a.sessionID()); err != nil {
 			a.Threads.AppendError(err.Error())
 		}
 	}()
@@ -450,14 +551,14 @@ func (a *App) startNewAgent(ctx context.Context) error {
 		return err
 	}
 	a.conn.Update(func(s *tuistate.ClientState) {
-		s.AgentID = ref.ID
 		s.Session = ref.SessionID
 		s.Seqs = tuistate.Seqs{Agent: ref.Seq}
 	})
 	a.clearSkills()
 	a.clearMentions()
-	a.refreshSkills(ref.ID)
+	a.refreshSkills(ref.SessionID)
 	a.Threads.SetItems(nil)
+	indicators.Stop()
 	select {
 	case a.restart <- struct{}{}:
 	default:
@@ -474,7 +575,7 @@ func (a *App) send(ctx context.Context, text string) error {
 	if client == nil {
 		return errors.New("not connected to daemon")
 	}
-	_, err := client.SubmitInput(ctx, a.agent(), "", text)
+	_, err := client.SubmitInput(ctx, a.sessionID(), text)
 	if err == nil {
 		return nil
 	}
@@ -485,7 +586,7 @@ func (a *App) send(ctx context.Context, text string) error {
 	if next == nil {
 		return err
 	}
-	if _, retryErr := next.SubmitInput(ctx, a.agent(), "", text); retryErr != nil {
+	if _, retryErr := next.SubmitInput(ctx, a.sessionID(), text); retryErr != nil {
 		return retryErr
 	}
 	return nil

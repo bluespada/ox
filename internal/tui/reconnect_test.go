@@ -14,6 +14,7 @@ import (
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/tui/components/threads"
+	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 func startTestServer(t *testing.T) (*network.Memory, *transport.Hub, *transport.Server) {
@@ -50,19 +51,23 @@ func startServerOn(t *testing.T, mem *network.Memory, actions transport.Actions)
 	return hub, server
 }
 
-// poolFake mimics the daemon's agent pool across a restart: agents live in
-// memory, sessions and their stored transcript survive a restart.
+// poolFake mimics the daemon's agent pool across a restart: live agents live in
+// memory keyed by session ID, and sessions and their stored transcript survive
+// a restart.
 type poolFake struct {
 	mu       sync.Mutex
 	hub      *transport.Hub
 	next     int
 	latest   string
-	agents   map[string]string // agent ID -> session ID
+	sessions map[string]bool
 	rows     map[string][]protocol.TranscriptItem
 	accepted []string
 	reloads  int
 	skills   []protocol.Skill
 	mentions []protocol.MentionFile
+
+	selection protocol.ModelPayload
+	canceled  []string
 
 	mentionResults map[string][]protocol.MentionFile
 
@@ -71,7 +76,7 @@ type poolFake struct {
 }
 
 func newPoolFake() *poolFake {
-	return &poolFake{agents: map[string]string{}, rows: map[string][]protocol.TranscriptItem{}}
+	return &poolFake{sessions: map[string]bool{}, rows: map[string][]protocol.TranscriptItem{}}
 }
 
 func (f *poolFake) useHub(hub *transport.Hub) {
@@ -83,7 +88,7 @@ func (f *poolFake) useHub(hub *transport.Hub) {
 func (f *poolFake) restart() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.agents = map[string]string{}
+	f.sessions = map[string]bool{}
 }
 
 func (f *poolFake) setRows(sessionID string, rows ...protocol.TranscriptItem) {
@@ -102,46 +107,42 @@ func (f *poolFake) acceptedInput() []string {
 func (f *poolFake) NewAgent(_ context.Context, parentID, sessionID string, resume, noSession bool) (protocol.AgentRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if resume {
-		if sessionID == "" {
-			sessionID = f.latest
-		}
-		for id, session := range f.agents {
-			if session == sessionID {
-				return protocol.AgentRef{ID: id, SessionID: session, Seq: f.hub.Seq(protocol.ChannelAgent)}, nil
-			}
-		}
+	if resume && sessionID == "" {
+		sessionID = f.latest
 	}
-	f.next++
-	id := fmt.Sprintf("agent-%d", f.next)
-	f.agents[id] = sessionID
-	return protocol.AgentRef{ID: id, SessionID: sessionID, Seq: f.hub.Seq(protocol.ChannelAgent)}, nil
+	if sessionID == "" {
+		f.next++
+		sessionID = fmt.Sprintf("session-%d", f.next)
+	} else if f.sessions[sessionID] {
+		return protocol.AgentRef{SessionID: sessionID, Seq: f.hub.Seq(protocol.ChannelAgent)}, nil
+	}
+	f.sessions[sessionID] = true
+	return protocol.AgentRef{SessionID: sessionID, Seq: f.hub.Seq(protocol.ChannelAgent)}, nil
 }
 
-func (f *poolFake) Transcript(_ context.Context, agentID string) ([]protocol.TranscriptItem, error) {
+func (f *poolFake) Transcript(_ context.Context, sessionID string) ([]protocol.TranscriptItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	session, ok := f.agents[agentID]
-	if !ok {
-		return nil, errors.New("app: unknown agent " + agentID)
+	if !f.sessions[sessionID] {
+		return nil, errors.New("app: unknown session " + sessionID)
 	}
-	return append([]protocol.TranscriptItem(nil), f.rows[session]...), nil
+	return append([]protocol.TranscriptItem(nil), f.rows[sessionID]...), nil
 }
 
-func (f *poolFake) Skills(_ context.Context, agentID string) ([]protocol.Skill, error) {
+func (f *poolFake) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.agents[agentID]; !ok {
-		return nil, errors.New("app: unknown agent " + agentID)
+	if !f.sessions[sessionID] {
+		return nil, errors.New("app: unknown session " + sessionID)
 	}
 	return append([]protocol.Skill(nil), f.skills...), nil
 }
 
-func (f *poolFake) Mentions(_ context.Context, agentID, query string, _ int) ([]protocol.MentionFile, error) {
+func (f *poolFake) Mentions(_ context.Context, sessionID, query string, _ int) ([]protocol.MentionFile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.agents[agentID]; !ok {
-		return nil, errors.New("app: unknown agent " + agentID)
+	if !f.sessions[sessionID] {
+		return nil, errors.New("app: unknown session " + sessionID)
 	}
 	f.mentionCalls++
 	f.mentionQuery = query
@@ -161,7 +162,39 @@ func (f *poolFake) Reload(_ context.Context) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reloads++
-	return len(f.agents), nil
+	return len(f.sessions), nil
+}
+
+func (f *poolFake) SetModel(_ context.Context, sessionID, model, effort string) (protocol.ModelPayload, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.sessions[sessionID] {
+		return protocol.ModelPayload{}, errors.New("app: unknown session " + sessionID)
+	}
+	f.selection = protocol.ModelPayload{Model: model, Effort: effort}
+	return f.selection, nil
+}
+
+func (f *poolFake) Cancel(_ context.Context, sessionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.sessions[sessionID] {
+		return errors.New("app: unknown session " + sessionID)
+	}
+	f.canceled = append(f.canceled, sessionID)
+	return nil
+}
+
+func (f *poolFake) canceledSessions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.canceled...)
+}
+
+func (f *poolFake) modelSelection() protocol.ModelPayload {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.selection
 }
 
 func (f *poolFake) reloadCount() int {
@@ -170,14 +203,20 @@ func (f *poolFake) reloadCount() int {
 	return f.reloads
 }
 
-func (f *poolFake) SubmitInput(_ context.Context, agentID, sessionID, text string) (uint64, error) {
+func (f *poolFake) SubmitInput(_ context.Context, sessionID, text string) (uint64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.agents[agentID]; !ok {
-		return 0, errors.New("app: unknown agent " + agentID)
+	if !f.sessions[sessionID] {
+		return 0, errors.New("app: unknown session " + sessionID)
 	}
-	f.accepted = append(f.accepted, agentID+":"+text)
+	f.accepted = append(f.accepted, sessionID+":"+text)
 	return 1, nil
+}
+
+func (f *poolFake) live(sessionID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sessions[sessionID]
 }
 
 func testDialer(mem *network.Memory) func(context.Context) (*transport.Client, error) {
@@ -215,16 +254,16 @@ func TestShouldRenderUserTurnStartBroadcastOnEveryClient(t *testing.T) {
 	fake := newPoolFake()
 	fake.useHub(hub)
 	server.RegisterActions(fake)
-	left := NewTUI(Options{Dial: testDialer(mem), Resume: true})
-	right := NewTUI(Options{Dial: testDialer(mem), Resume: true})
+	left := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
+	right := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	left.subscribe(ctx)
 	right.subscribe(ctx)
-	waitFor(t, "left attach", func() bool { return left.agent() == "agent-1" })
-	waitFor(t, "right attach", func() bool { return right.agent() == "agent-1" })
+	waitFor(t, "left attach", func() bool { return left.sessionID() == "session-1" })
+	waitFor(t, "right attach", func() bool { return right.sessionID() == "session-1" })
 
-	ev := (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-1", Topic: protocol.TopicTurnStart}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi halo"})
+	ev := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "session-1", Topic: protocol.TopicTurnStart}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi halo"})
 	hub.Publish(&ev)
 	waitFor(t, "left user row", func() bool { return strings.Contains(transcriptText(left), "hi halo") })
 	waitFor(t, "right user row", func() bool { return strings.Contains(transcriptText(right), "hi halo") })
@@ -239,9 +278,9 @@ func TestShouldReconnectAndResumeFromLastSequence(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
-	waitFor(t, "attach", func() bool { return app.agent() != "" })
+	waitFor(t, "attach", func() bool { return app.sessionID() != "" })
 
-	ev := (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicTextDelta}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: "first"})
+	ev := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicTextDelta}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: "first"})
 	hub.Publish(&ev)
 	waitFor(t, "first delta", func() bool { return strings.Contains(transcriptText(app), "first") })
 
@@ -255,9 +294,46 @@ func TestShouldReconnectAndResumeFromLastSequence(t *testing.T) {
 		return current != nil && current != firstClient
 	})
 
-	ev = (&protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: app.agent(), Topic: protocol.TopicTextDelta}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " second"})
+	ev = (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicTextDelta}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " second"})
 	hub.Publish(&ev)
 	waitFor(t, "delta after reconnect", func() bool { return strings.Contains(transcriptText(app), "first second") })
+}
+
+func TestShouldClearTheTurnIndicatorWhenTheAgentIsReacquired(t *testing.T) {
+	previous := tuistate.Indicator.Get()
+	t.Cleanup(func() { tuistate.Indicator.Set(previous) })
+	tuistate.Indicator.Set(tuistate.IndicatorState{})
+	mem := network.NewMemory()
+	t.Cleanup(mem.Close)
+	fake := newPoolFake()
+	hub1, server1 := startServerOn(t, mem, fake)
+	fake.useHub(hub1)
+
+	app := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
+
+	start := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicTurnStart}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi"})
+	hub1.Publish(&start)
+	usage := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicUsage}).Marshal(protocol.TurnEvent{
+		Topic:     protocol.TopicUsage,
+		TurnUsage: &protocol.Usage{Input: 1200, Output: 340},
+	})
+	hub1.Publish(&usage)
+	waitFor(t, "active usage", func() bool { return tuistate.Indicator.Get().Input == 1200 })
+
+	_ = server1.Close()
+	hub1.Close()
+	fake.restart()
+	hub2, _ := startServerOn(t, mem, fake)
+	fake.useHub(hub2)
+	waitFor(t, "reattach", func() bool { return fake.live("session-1") })
+	waitFor(t, "indicator cleared", func() bool {
+		state := tuistate.Indicator.Get()
+		return !state.Active && state.Input == 0 && state.Output == 0
+	})
 }
 
 func TestShouldReacquireSessionAfterDaemonRestart(t *testing.T) {
@@ -271,12 +347,12 @@ func TestShouldReacquireSessionAfterDaemonRestart(t *testing.T) {
 	hub1, server1 := startServerOn(t, mem, fake)
 	fake.useHub(hub1)
 
-	app := NewTUI(Options{Dial: testDialer(mem), Resume: true})
+	app := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
 	waitFor(t, "initial attach", func() bool {
-		return app.agent() == "agent-1" && strings.Contains(transcriptText(app), "old answer")
+		return app.sessionID() == "session-1" && strings.Contains(transcriptText(app), "old answer")
 	})
 
 	_ = server1.Close()
@@ -285,7 +361,7 @@ func TestShouldReacquireSessionAfterDaemonRestart(t *testing.T) {
 	hub2, _ := startServerOn(t, mem, fake)
 	fake.useHub(hub2)
 
-	waitFor(t, "reattach after restart", func() bool { return app.agent() == "agent-2" })
+	waitFor(t, "reattach after restart", func() bool { return fake.live("session-1") })
 
 	want := []threads.Item{
 		{Kind: threads.KindUser, Text: "old prompt"},
@@ -295,7 +371,7 @@ func TestShouldReacquireSessionAfterDaemonRestart(t *testing.T) {
 		t.Fatalf("transcript = %+v, want %+v", got, want)
 	}
 
-	ev := protocol.Envelope{Channel: protocol.ChannelAgent, AgentID: "agent-2", Topic: protocol.TopicTextDelta}
+	ev := protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "session-1", Topic: protocol.TopicTextDelta}
 	fresh := ev.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " fresh"})
 	hub2.Publish(&fresh)
 	waitFor(t, "fresh delta after restart", func() bool {
@@ -305,7 +381,7 @@ func TestShouldReacquireSessionAfterDaemonRestart(t *testing.T) {
 	app.submit("after restart")
 	waitFor(t, "submit accepted", func() bool {
 		got := fake.acceptedInput()
-		return len(got) == 1 && got[0] == "agent-2:after restart"
+		return len(got) == 1 && got[0] == "session-1:after restart"
 	})
 }
 
@@ -319,17 +395,17 @@ func TestShouldReacquireAgentBeforeRetryingSubmit(t *testing.T) {
 	hub, _ := startServerOn(t, mem, fake)
 	fake.useHub(hub)
 
-	app := NewTUI(Options{Dial: testDialer(mem), Resume: true})
+	app := NewTUI(Options{Dial: testDialer(mem), ResumeID: "session-1"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
-	waitFor(t, "initial attach", func() bool { return app.agent() == "agent-1" })
+	waitFor(t, "initial attach", func() bool { return app.sessionID() == "session-1" })
 
 	fake.restart()
 	app.submit("hi again")
-	waitFor(t, "submit retried on new agent", func() bool {
+	waitFor(t, "submit retried on the reacquired session", func() bool {
 		got := fake.acceptedInput()
-		return len(got) == 1 && got[0] == "agent-2:hi again"
+		return len(got) == 1 && got[0] == "session-1:hi again"
 	})
 	if got := transcriptText(app); !strings.Contains(got, "old prompt") {
 		t.Fatalf("transcript = %q, want replayed old prompt", got)

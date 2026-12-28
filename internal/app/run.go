@@ -57,7 +57,15 @@ func (a *App) Run() error {
 	}
 	defer conn.Cleanup()
 	runLog.Infof("attach cwd=%s daemon=%t", cwd, daemon)
-	return tui.NewTUI(tui.Options{Config: snapshot, Dial: conn.Dial, Redial: conn.Redial, Resume: a.opts.Resume, NoSession: a.opts.NoSession}).Run()
+	return tui.NewTUI(tui.Options{
+		Config:    snapshot,
+		Dial:      conn.Dial,
+		Redial:    conn.Redial,
+		ResumeID:  a.opts.ResumeID,
+		NoSession: a.opts.NoSession,
+		Model:     a.opts.Model,
+		Effort:    a.opts.Effort,
+	}).Run()
 }
 
 // wire starts the local services when the daemon is disabled by --no-daemon
@@ -75,10 +83,10 @@ func (a *App) wire(_ context.Context, cwd string, daemon bool, snapshot *config.
 	}, nil
 }
 
-// daemonOptions maps the settings daemon mode and port plus the CLI model and
-// effort onto the daemon the app spawns on first attach.
+// daemonOptions maps the settings daemon mode and port onto the daemon the app
+// spawns on first attach.
 func (a *App) daemonOptions(snapshot *config.Snapshot) DaemonOptions {
-	opts := DaemonOptions{Mode: config.DaemonIPC, Port: config.DefaultDaemonPort, Model: a.opts.Model, Effort: a.opts.Effort}
+	opts := DaemonOptions{Mode: config.DaemonIPC, Port: config.DefaultDaemonPort}
 	if snapshot != nil && snapshot.Settings != nil {
 		opts.Mode = snapshot.Settings.Daemon.Mode()
 		opts.Port = snapshot.Settings.Daemon.PortValue()
@@ -87,28 +95,19 @@ func (a *App) daemonOptions(snapshot *config.Snapshot) DaemonOptions {
 }
 
 func (a *App) wireLocal(cwd string) (connection, error) {
-	rt := newRuntimeService(cwd)
 	mem := network.NewMemory()
 	listener, err := mem.Listen("ox")
 	if err != nil {
-		rt.shutdown()
 		mem.Close()
 		return connection{}, err
 	}
-	hub := transport.New()
-	pool := newAgentPool(context.Background(), hub, rt, a.opts)
-	server, err := transport.NewServer(listener, hub)
+	srv, err := newEventServer(context.Background(), listener, cwd, a.opts)
 	if err != nil {
-		pool.Close()
-		hub.Close()
 		_ = listener.Close()
-		rt.shutdown()
 		mem.Close()
 		return connection{}, err
 	}
-	server.RegisterActions(pool)
-	serveCtx, cancel := context.WithCancel(context.Background())
-	go func() { _ = server.Serve(serveCtx) }()
+	go func() { _ = srv.Serve(context.Background()) }()
 	dial := func(ctx context.Context) (*transport.Client, error) {
 		conn, err := mem.Dial(ctx, "ox")
 		if err != nil {
@@ -119,11 +118,7 @@ func (a *App) wireLocal(cwd string) (connection, error) {
 		return transport.NewClient(conn), nil
 	}
 	cleanup := func() {
-		cancel()
-		_ = server.Shutdown(nil) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
-		hub.Close()
-		pool.Close()
-		rt.shutdown()
+		_ = srv.Shutdown()
 		mem.Close()
 	}
 	return connection{Dial: dial, Cleanup: cleanup}, nil

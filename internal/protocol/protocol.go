@@ -22,21 +22,21 @@ const (
 	ChannelLogs       Channel = "logs"
 )
 
-// SubscribeRequest asks a server for one channel, scoped to an agent or
-// session when set, resuming after FromSeq.
+// SubscribeRequest asks a server for one channel, scoped to a session when
+// set, resuming after FromSeq. The session ID is the only identity: the live
+// agent running that session is addressed by it.
 type SubscribeRequest struct {
 	Channel   Channel
-	AgentID   string
 	SessionID string
 	FromSeq   uint64
 }
 
-// Envelope is one published message. Seq is assigned by the hub; Revision
-// orders state-like channels such as config and theme. Payload may be nil for
-// topics that carry no data, such as session_new and agent_close.
+// Envelope is one published message. SessionID names the session the event
+// belongs to. Seq is assigned by the hub; Revision orders state-like channels
+// such as config and theme. Payload may be nil for topics that carry no data,
+// such as session_new and agent_close.
 type Envelope struct {
 	Channel   Channel
-	AgentID   string
 	SessionID string
 	Seq       uint64
 	Revision  uint64
@@ -71,7 +71,6 @@ func (e *Envelope) Decode(v any) error {
 func (r SubscribeRequest) Proto() *pb.SubscribeRequest {
 	return &pb.SubscribeRequest{
 		Channel:   string(r.Channel),
-		AgentId:   r.AgentID,
 		SessionId: r.SessionID,
 		FromSeq:   r.FromSeq,
 	}
@@ -84,7 +83,6 @@ func SubscribeFromProto(p *pb.SubscribeRequest) SubscribeRequest {
 	}
 	return SubscribeRequest{
 		Channel:   Channel(p.Channel),
-		AgentID:   p.AgentId,
 		SessionID: p.SessionId,
 		FromSeq:   p.FromSeq,
 	}
@@ -94,7 +92,6 @@ func SubscribeFromProto(p *pb.SubscribeRequest) SubscribeRequest {
 func (e *Envelope) Proto() *pb.Event {
 	return &pb.Event{
 		Channel:   string(e.Channel),
-		AgentId:   e.AgentID,
 		SessionId: e.SessionID,
 		Seq:       e.Seq,
 		Revision:  e.Revision,
@@ -114,7 +111,6 @@ func EnvelopeFromProto(p *pb.Event) Envelope {
 	}
 	return Envelope{
 		Channel:   Channel(p.Channel),
-		AgentID:   p.AgentId,
 		SessionID: p.SessionId,
 		Seq:       p.Seq,
 		Revision:  p.Revision,

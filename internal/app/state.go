@@ -8,7 +8,8 @@ import (
 
 // State is the process-lifetime global state shared across the app, like a
 // game-server engine holding its rooms. The read-write mutex guards the agent
-// map so one writer at a time can change it while readers list it.
+// map, keyed by session ID, so one writer at a time can change it while
+// readers list it.
 type State struct {
 	mu     sync.RWMutex
 	Agents map[agent.ID]*agent.Agent

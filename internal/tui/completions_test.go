@@ -21,8 +21,8 @@ func TestShouldShowSlashCommandsAndAcceptThemWithTab(t *testing.T) {
 	}
 	h.Key(ranch.KeyDown)
 	h.Key(ranch.KeyTab)
-	if got := app.Composer.Draft(); got != "/quit " {
-		t.Fatalf("draft = %q, want %q after accepting the second row", got, "/quit ")
+	if got := app.Composer.Draft(); got != "/model " {
+		t.Fatalf("draft = %q, want %q after accepting the second row", got, "/model ")
 	}
 }
 

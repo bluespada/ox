@@ -42,9 +42,9 @@ func TestShouldWireDaemonConnectionWhenSettingsEnableDaemon(t *testing.T) {
 
 func TestShouldMapDaemonSettingsIntoStartOptions(t *testing.T) {
 	snapshot := &config.Snapshot{Settings: &config.Settings{Daemon: &config.Daemon{Type: config.DaemonIPC, Port: 9100}}}
-	app := NewApp(Options{Model: "p/m", Effort: "high"})
+	app := NewApp(Options{})
 	got := app.daemonOptions(snapshot)
-	want := DaemonOptions{Mode: config.DaemonIPC, Port: 9100, Model: "p/m", Effort: "high"}
+	want := DaemonOptions{Mode: config.DaemonIPC, Port: 9100}
 	if got != want {
 		t.Fatalf("daemonOptions() = %+v, want %+v", got, want)
 	}

@@ -45,6 +45,7 @@ type Service struct {
 	nextSeq  atomic.Uint64
 	wg       sync.WaitGroup
 	history  []protocol.Message
+	turnStop atomic.Pointer[context.CancelFunc]
 	closeOne sync.Once
 }
 
@@ -94,6 +95,14 @@ func (s *Service) Submit(text string) (uint64, error) {
 	}
 }
 
+// Cancel stops the running turn. The worker stays alive and the next queued
+// prompt runs as a new turn; an idle service ignores it.
+func (s *Service) Cancel() {
+	if stop := s.turnStop.Load(); stop != nil {
+		(*stop)()
+	}
+}
+
 // ID returns the agent service's ID.
 func (s *Service) ID() ID { return s.opts.ID }
 
@@ -120,11 +129,17 @@ func (s *Service) emit(ev *protocol.TurnEvent) {
 
 func (s *Service) runTurn(text string) {
 	logScope.Infof("id=%s prompt chars=%d", s.opts.ID, len(text))
-	s.emit(&protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnStart, Text: text})
+	turnCtx, stop := context.WithCancel(s.ctx)
+	s.turnStop.Store(&stop)
+	defer func() {
+		s.turnStop.Store(nil)
+		stop()
+	}()
+	s.emit(&protocol.TurnEvent{Session: s.opts.ID.String(), Topic: protocol.TopicTurnStart, Text: text})
 	setup, err := s.opts.Setup()
 	if err != nil {
 		logScope.Errorf("id=%s setup failed: %v", s.opts.ID, err)
-		s.emit(&protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
+		s.emit(&protocol.TurnEvent{Session: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
 		return
 	}
 	var store *sessions.Store
@@ -133,10 +148,9 @@ func (s *Service) runTurn(text string) {
 		store, err = s.opts.Sessions.Ensure()
 		if err != nil {
 			logScope.Errorf("id=%s session store: %v", s.opts.ID, err)
-			s.emit(&protocol.TurnEvent{Agent: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
+			s.emit(&protocol.TurnEvent{Session: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
 			return
 		}
-		_ = store.SetAgentID(s.opts.ID.String())
 	}
 	history := slices.Clone(s.history)
 	if store != nil {
@@ -145,7 +159,7 @@ func (s *Service) runTurn(text string) {
 	messages := slices.Clone(history)
 	messages = append(messages, protocol.Message{Role: protocol.RoleUser, Text: text})
 	turn := Turn{
-		AgentID:       s.opts.ID,
+		SessionID:     s.opts.ID,
 		ParentID:      s.opts.ParentID,
 		Request:       &protocol.Request{Model: setup.Model, System: setup.System, Messages: messages, Effort: setup.Effort},
 		Stream:        setup.Stream,
@@ -156,7 +170,7 @@ func (s *Service) runTurn(text string) {
 		Cost:          setup.Cost,
 		Borrow:        setup.Borrow,
 	}
-	steps, err := RunTurn(s.ctx, &turn, DiscardOutput{})
+	steps, err := RunTurn(turnCtx, &turn, DiscardOutput{})
 	if err != nil {
 		logScope.Warnf("id=%s turn failed: %v", s.opts.ID, err)
 		return

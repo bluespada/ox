@@ -63,8 +63,8 @@ func (a *App) requestMentions(query string) {
 	if state.Ready && state.Query == query {
 		return
 	}
-	agentID := a.agent()
-	if agentID == "" {
+	sessionID := a.sessionID()
+	if sessionID == "" {
 		return
 	}
 	seq := a.mentionSeq.Add(1)
@@ -81,8 +81,8 @@ func (a *App) requestMentions(query string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), mentionTimeout)
 		defer cancel()
-		files, err := client.Mentions(ctx, agentID, query, mention.DefaultLimit)
-		if a.mentionSeq.Load() != seq || a.agent() != agentID {
+		files, err := client.Mentions(ctx, sessionID, query, mention.DefaultLimit)
+		if a.mentionSeq.Load() != seq || a.sessionID() != sessionID {
 			return
 		}
 		if err != nil {

@@ -23,7 +23,7 @@ func TestShouldSearchMentionFilesFromTheAgentWorkingDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
-	files, err := pool.Mentions(ctx, ref.ID, "main", 5)
+	files, err := pool.Mentions(ctx, ref.SessionID, "main", 5)
 	if err != nil {
 		t.Fatalf("Mentions() error = %v", err)
 	}

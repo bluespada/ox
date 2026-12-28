@@ -52,11 +52,11 @@ type seqRequest struct {
 }
 
 // countRequest counts the subscribers on one channel, optionally narrowed to
-// one agent.
+// one session.
 type countRequest struct {
-	channel protocol.Channel
-	agentID string
-	reply   chan int
+	channel   protocol.Channel
+	sessionID string
+	reply     chan int
 }
 
 type cancelRequest struct {
@@ -164,7 +164,7 @@ func (h *Hub) run() {
 			n := 0
 			if s := channels[r.channel]; s != nil {
 				for _, sub := range s.subs {
-					if r.agentID == "" || sub.req.AgentID == r.agentID {
+					if r.sessionID == "" || sub.req.SessionID == r.sessionID {
 						n++
 					}
 				}
@@ -224,13 +224,13 @@ func (h *Hub) Seq(channel protocol.Channel) uint64 {
 	return <-reply
 }
 
-// Subscribers returns how many live subscriptions on channel carry agentID;
-// an empty agentID counts every subscription on the channel. A closed hub
+// Subscribers returns how many live subscriptions on channel carry sessionID;
+// an empty sessionID counts every subscription on the channel. A closed hub
 // returns zero.
-func (h *Hub) Subscribers(channel protocol.Channel, agentID string) int {
+func (h *Hub) Subscribers(channel protocol.Channel, sessionID string) int {
 	reply := make(chan int, 1)
 	select {
-	case h.count <- countRequest{channel: channel, agentID: agentID, reply: reply}:
+	case h.count <- countRequest{channel: channel, sessionID: sessionID, reply: reply}:
 	case <-h.stop:
 		return 0
 	}
@@ -251,9 +251,6 @@ func (h *Hub) Publish(ev *protocol.Envelope) uint64 {
 }
 
 func matches(req protocol.SubscribeRequest, ev *protocol.Envelope) bool {
-	if req.AgentID != "" && ev.AgentID != req.AgentID {
-		return false
-	}
 	if req.SessionID != "" && ev.SessionID != req.SessionID {
 		return false
 	}
