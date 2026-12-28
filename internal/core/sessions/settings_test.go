@@ -185,7 +185,7 @@ func TestShouldCarrySettingsToForkWhenForked(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	user := userMessage("hi")
-	entry, err := store.AppendMessage(&user, MessageMeta{})
+	entry, err := store.AppendMessage(&user, &MessageMeta{})
 	if err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}

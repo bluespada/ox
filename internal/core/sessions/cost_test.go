@@ -19,7 +19,7 @@ func TestShouldPersistCostWhenAppendingMessageWithUsage(t *testing.T) {
 		TotalTokens: 1200,
 		Cost:        &protocol.Cost{Input: 0.003, Output: 0.003, Total: 0.006},
 	}
-	if _, err := store.AppendMessage(ptrMessage(assistantMessage("two")), MessageMeta{Model: "m", Usage: usage}); err != nil {
+	if _, err := store.AppendMessage(ptrMessage(assistantMessage("two")), &MessageMeta{Model: "m", Usage: usage}); err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}
 	if err := store.Close(); err != nil {
@@ -52,7 +52,7 @@ func TestShouldNotAliasCallerCostWhenStagingMessage(t *testing.T) {
 
 	cost := &protocol.Cost{Total: 1}
 	usage := &protocol.Usage{Input: 1, Cost: cost}
-	entry, err := store.StageMessage(ptrMessage(assistantMessage("two")), MessageMeta{Usage: usage})
+	entry, err := store.StageMessage(ptrMessage(assistantMessage("two")), &MessageMeta{Usage: usage})
 	if err != nil {
 		t.Fatalf("StageMessage() error = %v", err)
 	}

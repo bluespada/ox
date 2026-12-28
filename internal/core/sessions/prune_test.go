@@ -247,7 +247,7 @@ func TestShouldReportPruneFailureFromCompact(t *testing.T) {
 		compactionMessage(protocol.RoleAssistant, longText(400)),
 		compactionMessage(protocol.RoleUser, "tail"),
 	} {
-		if _, err := store.AppendMessage(&msg, MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&msg, &MessageMeta{}); err != nil {
 			t.Fatalf("AppendMessage() error = %v", err)
 		}
 	}

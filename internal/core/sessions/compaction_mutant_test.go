@@ -33,7 +33,7 @@ func TestShouldLeaveContextUntouchedWhenCheckpointCommitFails(t *testing.T) {
 		compactionMessage(protocol.RoleUser, "tail"),
 	}
 	for i := range before {
-		if _, err := store.AppendMessage(&before[i], MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&before[i], &MessageMeta{}); err != nil {
 			t.Fatal(err)
 		}
 	}

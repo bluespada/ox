@@ -22,7 +22,7 @@ func benchmarkTranscript(b *testing.B, count int) *Store {
 			role = protocol.RoleAssistant
 		}
 		message := protocol.Message{Role: role, Text: text}
-		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&message, &MessageMeta{}); err != nil {
 			b.Fatal(err)
 		}
 	}

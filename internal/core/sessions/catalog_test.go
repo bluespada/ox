@@ -16,7 +16,7 @@ func createForCatalog(t *testing.T, root, cwd string, at time.Time, randByte byt
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	for _, text := range messages {
-		if _, err := store.AppendMessage(ptrMessage(userMessage(text)), MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(ptrMessage(userMessage(text)), &MessageMeta{}); err != nil {
 			t.Fatalf("AppendMessage(%q) error = %v", text, err)
 		}
 	}
@@ -79,7 +79,7 @@ func TestShouldOrderByLastActivityWhenEntriesAreNewerThanCreation(t *testing.T) 
 	}
 	t.Cleanup(func() { _ = first.Close() })
 	now = base.Add(2 * time.Hour)
-	if _, err := first.AppendMessage(ptrMessage(userMessage("late follow-up")), MessageMeta{}); err != nil {
+	if _, err := first.AppendMessage(ptrMessage(userMessage("late follow-up")), &MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	createForCatalog(t, root, "/work/two", base.Add(time.Hour), 2, "early")

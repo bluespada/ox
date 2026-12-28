@@ -102,7 +102,7 @@ func TestStorageFaults(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = store.Close() })
 		message := protocol.Message{Role: protocol.RoleTool, Text: "out"}
-		if _, err := store.StageMessage(&message, MessageMeta{}); err == nil {
+		if _, err := store.StageMessage(&message, &MessageMeta{}); err == nil {
 			t.Fatal("StageMessage() error = nil, want validation error")
 		}
 		if got := len(store.Entries()); got != 0 {
