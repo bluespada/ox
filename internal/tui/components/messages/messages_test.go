@@ -37,19 +37,19 @@ func TestShouldPulseTheToolGlyphWhileRunningAndColorItByResult(t *testing.T) {
 		Danger:     ranch.ColorHex("FF0000"),
 		Success:    ranch.ColorHex("00FF00"),
 	}
-	running, ok := renderTool(Item{Kind: KindTool, Name: "shell", Running: true}, &colors, false).(components.MessageContent)
+	running, ok := renderTool(Item{Kind: KindTool, Name: "shell", Running: true}, &colors, false).(*messageRow)
 	if !ok {
-		t.Fatal("renderTool = not a MessageContent")
+		t.Fatal("renderTool = not a messageRow")
 	}
-	if running.Finished || running.PrefixStyle != components.PrefixPulsating {
+	if running.finished || running.prefixStyle != components.PrefixPulsating {
 		t.Fatalf("running tool = %+v, want a pulsing prefix", running)
 	}
-	failed, ok := renderTool(Item{Kind: KindTool, Name: "shell", Failed: true}, &colors, false).(components.MessageContent)
+	failed, ok := renderTool(Item{Kind: KindTool, Name: "shell", Failed: true}, &colors, false).(*messageRow)
 	if !ok {
-		t.Fatal("renderTool = not a MessageContent")
+		t.Fatal("renderTool = not a messageRow")
 	}
-	if gutter, ok := failed.Prefix.(components.Gutter); !ok || gutter.Color != colors.Danger {
-		t.Fatalf("failed tool prefix = %+v, want a Danger gutter", failed.Prefix)
+	if gutter, ok := failed.prefix.(components.Gutter); !ok || gutter.Color != colors.Danger {
+		t.Fatalf("failed tool prefix = %+v, want a Danger gutter", failed.prefix)
 	}
 }
 

@@ -64,37 +64,21 @@ type Options struct {
 // Render builds one transcript row, or nil for an empty row. The doc is the
 // row's reusable markdown renderer, owned by the caller.
 func Render(doc *components.Markdown, item Item, colors *uikit.Colors, width int, opt Options) ranch.Element {
-	switch item.Kind {
-	case KindAssistant:
-		return renderAssistant(doc, item, colors, width, opt.SinceMs, opt.Streaming)
-	case KindReasoning:
-		return renderReasoning(doc, item, colors, width, opt.SinceMs, opt.Streaming, opt.ShowReasoning)
-	case KindTool:
-		return renderTool(item, colors, opt.Expanded)
-	case KindUser:
-		return renderUser(doc, item, colors, width)
-	default:
-		return nil
-	}
+	el, _ := renderRow(doc, item, colors, width, opt)
+	return el
 }
 
-// assistantGutter is the dim bullet drawn in front of an assistant row, the
+// assistantGutter is the bold bullet drawn in front of an assistant row, the
 // same agent gutter the kit's codex example uses.
 func assistantGutter(colors *uikit.Colors) ranch.Element {
-	return ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground, Dim: true}, Child: "•"}
+	return ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground, Bold: true}, Child: "•"}
 }
 
-// renderUser renders a user row through the row's markdown renderer so the
-// prompt text keeps markdown formatting. A heavy bar on the left spans every
-// line the markdown wraps to, so the prompt reads as one block.
-func renderUser(doc *components.Markdown, item Item, colors *uikit.Colors, width int) ranch.Element {
-	if item.Text == "" {
-		return nil
-	}
-	style := colors.MarkdownStyle()
-	doc.Style = style
-	doc.Content = item.Text
-	content := highlightSigils(doc.Static(max(width-gutterWidth, 1)), style.Palette.Text, colors.Accent)
+// renderUser renders a user row from its markdown element so the prompt text
+// keeps markdown formatting. A heavy bar on the left spans every line the
+// markdown wraps to, so the prompt reads as one block.
+func renderUser(style *components.MarkdownStyle, raw ranch.Element, colors *uikit.Colors) ranch.Element {
+	content := highlightSigils(raw, style.Palette.Text, colors.Accent)
 	return ranch.Box{
 		Style: ranch.BoxStyle{
 			Flex:    ranch.StyleFlexCol,
@@ -106,30 +90,16 @@ func renderUser(doc *components.Markdown, item Item, colors *uikit.Colors, width
 	}
 }
 
-// renderAssistant renders an assistant row through the row's markdown renderer
-// behind the agent bullet. A freshly streamed row fades its newest runes in
-// with the opacity effect; once the settle window passes Live returns the still
+// renderAssistant renders an assistant row from its markdown element behind
+// the agent bullet. A freshly streamed row fades its newest runes in with the
+// opacity effect; once the settle window passes Live returns the still
 // document.
-func renderAssistant(doc *components.Markdown, item Item, colors *uikit.Colors, width int, sinceMs int64, streaming bool) ranch.Element {
-	if item.Text == "" {
-		return nil
-	}
-	style := colors.MarkdownStyle()
-	doc.Style = style
-	doc.Effect = components.Opacity
-	doc.Content = item.Text
-	inner := max(width-gutterWidth, 1)
-	var content ranch.Element
-	if streaming {
-		content = doc.Live(inner, int(sinceMs), MarkdownSpeed)
-	} else {
-		content = doc.Static(inner)
-	}
-	return components.MessageContent{
-		PrefixStyle: components.PrefixShimmerWave,
-		Prefix:      assistantGutter(colors),
-		Content:     highlightSigils(content, style.Palette.Text, colors.Accent),
-		Style:       colors.StreamStyle(),
-		Finished:    !streaming,
+func renderAssistant(style *components.MarkdownStyle, raw ranch.Element, colors *uikit.Colors, streaming bool) ranch.Element {
+	return &messageRow{
+		prefixStyle: components.PrefixShimmerWave,
+		prefix:      assistantGutter(colors),
+		content:     highlightSigils(raw, style.Palette.Text, colors.Accent),
+		style:       colors.StreamStyle(),
+		finished:    !streaming,
 	}
 }

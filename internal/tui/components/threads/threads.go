@@ -73,6 +73,10 @@ type Threads struct {
 	// clock ticks while a markdown row settles so the frame redraws the fade.
 	clock *ranch.Store[int64]
 	live  *ranch.Store[liveState]
+	// frozenRows and deltaRows memoize row elements and measured heights, so
+	// re-measuring an unchanged row is a lookup rather than a rebuild.
+	frozenRows *messages.RowRenderer
+	deltaRows  *messages.RowRenderer
 	// reasoningStart is the unix millisecond the trailing reasoning row began
 	// streaming, or zero when no reasoning row is open.
 	reasoningStart atomic.Int64
@@ -93,11 +97,13 @@ type liveState struct {
 func New(items ...Item) *Threads {
 	offset := ranch.NewStore(0)
 	threads := &Threads{
-		store:  ranch.NewStore(state{Frozen: append([]Item(nil), items...)}),
-		offset: offset,
-		follow: components.NewFollower(offset),
-		clock:  ranch.NewStore(int64(0)),
-		live:   ranch.NewStore(liveState{Times: make(map[int]int64)}),
+		store:      ranch.NewStore(state{Frozen: append([]Item(nil), items...)}),
+		offset:     offset,
+		follow:     components.NewFollower(offset),
+		clock:      ranch.NewStore(int64(0)),
+		live:       ranch.NewStore(liveState{Times: make(map[int]int64)}),
+		frozenRows: &messages.RowRenderer{},
+		deltaRows:  &messages.RowRenderer{},
 	}
 	threads.frozen = &frozenPane{threads: threads}
 	threads.delta = &deltaPane{threads: threads}
@@ -118,14 +124,20 @@ func (t *Threads) frozenViewport() int {
 }
 
 // touch marks a row as freshly streamed and keeps the fade ticker running
-// until every touched row has settled.
+// until every touched row has settled. Only the trailing streaming row fades:
+// a row that already settled, or an earlier row the stream moved past, is
+// dropped here so its cached element keeps painting without a per-tick
+// rebuild.
 func (t *Threads) touch(index int) {
 	now := time.Now().UnixMilli()
 	start := false
+	last := len(t.store.Get().Delta) - 1
 	t.live.Update(func(s *liveState) {
-		next := make(map[int]int64, len(s.Times)+1)
-		for index, at := range s.Times {
-			next[index] = at
+		next := make(map[int]int64, 2)
+		for at, since := range s.Times {
+			if at == last || at == index {
+				next[at] = since
+			}
 		}
 		next[index] = now
 		s.Times = next
@@ -433,8 +445,8 @@ func (p *frozenPane) Render() ranch.Element {
 		// The trailing row of the transcript skips its bottom pad when no
 		// delta follows, so the shell's gap is the only blank before the
 		// composer.
-		last := i == len(items)-1 && len(t.store.Get().Delta) == 0
-		return row(&t.docs, i, items[i], &colors, width, messages.Options{Expanded: expanded, ShowReasoning: showReasoning}, last)
+		last := i == len(items)-1 && !t.hasDelta()
+		return t.frozenRows.Render(i, markdownAt(&t.docs, i), items[i], &colors, width, messages.Options{Expanded: expanded, ShowReasoning: showReasoning}, last)
 	}
 	list := ranch.ListView{
 		Offset: t.offset,
@@ -444,18 +456,47 @@ func (p *frozenPane) Render() ranch.Element {
 	}
 	viewport := t.frozenViewport()
 	if int(t.clip.Load()) > 0 {
-		extent, _ := list.ScrollExtent(ranch.Size{Width: width, Height: viewport}, ranch.Env{})
+		extent, cached := t.cachedExtent(len(items), width)
+		if !cached {
+			// The first frame for a row list measures every row once; later
+			// frames sum the memoized heights and skip the measure pass.
+			extent, _ = list.ScrollExtent(ranch.Size{Width: width, Height: viewport}, ranch.Env{})
+		}
 		t.extent.Store(int64(extent))
 		t.follow.Follow(extent, viewport)
 	} else {
-		// Inline drawing lays every row out, so build the rows here once per
-		// frozen change to register each markdown renderer's document store as
-		// a dependency of this scope.
+		// Inline drawing lays every row out, so build the memoized rows here
+		// once per frozen change to register each markdown renderer's document
+		// store as a dependency of this scope.
 		for i := range items {
 			row(i)
 		}
 	}
 	return list
+}
+
+// hasDelta reports whether a streaming region is present, which decides
+// whether the trailing frozen row keeps its bottom pad.
+func (t *Threads) hasDelta() bool {
+	return len(t.store.Get().Delta) > 0
+}
+
+// cachedExtent reports the frozen list extent from the memoized row heights.
+// It reports ok false when any row was never built, so the caller falls back
+// to a real measure.
+func (t *Threads) cachedExtent(count, width int) (extent int, ok bool) {
+	for i := 0; i < count; i++ {
+		row := t.frozenRows.Get(i)
+		if row == nil {
+			return 0, false
+		}
+		height := row.MeasureHeight(width)
+		if height == 0 {
+			return 0, false
+		}
+		extent += height
+	}
+	return extent, true
 }
 
 // deltaPane renders the in-flight delta rows as an append-only column. It runs
@@ -488,9 +529,13 @@ func (p *deltaPane) Render() ranch.Element {
 
 // renderDelta builds the append-only delta region from the in-flight rows and
 // reports its height so the frozen list gets the rows the delta leaves over.
+// Rows are memoized by the delta renderer and each cached row reports its
+// measured height, so the height is a sum of known row heights without
+// re-measuring the element tree in Render.
 func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now int64, live map[int]int64, expanded, showReasoning bool, clip int) (el ranch.Element, height int) {
 	syncDocs(&t.deltaDocs, &t.deltaDocsLen, len(items))
 	if len(items) == 0 {
+		t.deltaRows.Reset()
 		return nil, 0
 	}
 	children := make([]ranch.Element, 0, len(items))
@@ -499,7 +544,7 @@ func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now
 		if at, ok := live[i]; ok {
 			sinceMs, streaming = now-at, true
 		}
-		row := row(&t.deltaDocs, i, item, colors, width, messages.Options{
+		row := t.deltaRows.Render(i, markdownAt(&t.deltaDocs, i), item, colors, width, messages.Options{
 			Expanded:      expanded,
 			ShowReasoning: showReasoning,
 			SinceMs:       sinceMs,
@@ -518,23 +563,30 @@ func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now
 		Children: children,
 	}
 	if clip > 0 {
-		height = el.Measure(ranch.Constraints{MaxWidth: width, MaxHeight: clip}).Height
+		height = t.deltaHeightOf(items, width, clip)
 	}
 	return el, height
 }
 
-// row renders one transcript row through the messages package and pads it so
-// successive rows keep a blank line between them; the scroll list itself has
-// no row gap. The last row skips the pad so nothing extra shows below it.
-func row(docs *[]*components.Markdown, i int, item Item, colors *uikit.Colors, width int, opt messages.Options, last bool) ranch.Element {
-	el := messages.Render(markdownAt(docs, i), item, colors, width, opt)
-	if el == nil || last {
-		return el
+// deltaHeightOf sums the memoized delta row heights, measuring only rows whose
+// height is not yet known for this width.
+func (t *Threads) deltaHeightOf(items []Item, width, clip int) int {
+	height := 0
+	for i := range items {
+		row := t.deltaRows.Get(i)
+		if row == nil {
+			continue
+		}
+		rowHeight := row.MeasureHeight(width)
+		if rowHeight <= 0 {
+			continue
+		}
+		height += rowHeight
+		if height >= clip {
+			return clip
+		}
 	}
-	return ranch.Box{
-		Style:    ranch.BoxStyle{Padding: ranch.Padding{Bottom: 1}},
-		Children: []ranch.Element{el},
-	}
+	return min(height, clip)
 }
 
 // markdownAt returns the row's markdown renderer, creating it on first paint.

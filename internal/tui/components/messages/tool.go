@@ -3,6 +3,7 @@ package messages
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -51,15 +52,15 @@ func renderTool(item Item, colors *uikit.Colors, expanded bool) ranch.Element {
 			})
 		}
 	}
-	return components.MessageContent{
-		PrefixStyle: components.PrefixPulsating,
-		Prefix:      toolGutter(item, colors),
-		Content: ranch.Box{
+	return &messageRow{
+		prefixStyle: components.PrefixPulsating,
+		prefix:      toolGutter(item, colors),
+		content: ranch.Box{
 			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
 			Children: content,
 		},
-		Style:    colors.StreamStyle(),
-		Finished: !item.Running,
+		style:    colors.StreamStyle(),
+		finished: !item.Running,
 	}
 }
 
@@ -79,23 +80,73 @@ func toolGutter(item Item, colors *uikit.Colors) ranch.Element {
 
 // toolCalls lists the functions the row calls, joined with ", ". A codemode
 // row lists the functions its JavaScript code invokes; any other tool is named
-// directly.
+// directly. A codemode label is parsed from its arguments once per distinct
+// args string and reused, so a repaint never re-parses the call JSON.
 func toolCalls(item Item) string {
 	name := item.Name
 	if name == "codemode" {
-		calls := codemodeCalls(codemodeCode(item.Args))
-		if len(calls) == 0 {
-			return "Codemode"
+		if label := codemodeLabel(item.Args); label != "" {
+			return label
 		}
-		for i, call := range calls {
-			calls[i] = displayCall(call)
-		}
-		return strings.Join(calls, ", ")
+		return "Codemode"
 	}
 	if name == "" {
 		return "Tool"
 	}
 	return displayCall(name)
+}
+
+// codemodeLabel returns the comma-joined display names of the functions the
+// codemode arguments invoke, or "" when none are found. Results are cached
+// per arguments string in a bounded map, so a repainted tool row never
+// re-parses its JSON.
+func codemodeLabel(args string) string {
+	if label, ok := toolLabelCache.get(args); ok {
+		return label
+	}
+	calls := codemodeCalls(codemodeCode(args))
+	label := ""
+	if len(calls) > 0 {
+		for i, call := range calls {
+			calls[i] = displayCall(call)
+		}
+		label = strings.Join(calls, ", ")
+	}
+	toolLabelCache.put(args, label)
+	return label
+}
+
+// labelCache is a bounded map from a codemode args string to its label.
+type labelCache struct {
+	mu      sync.Mutex
+	entries map[string]string
+	order   []string
+}
+
+// toolLabelRetain bounds the cached codemode labels.
+const toolLabelRetain = 256
+
+var toolLabelCache = &labelCache{entries: map[string]string{}}
+
+func (c *labelCache) get(key string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	label, ok := c.entries[key]
+	return label, ok
+}
+
+func (c *labelCache) put(key, label string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[key]; exists {
+		return
+	}
+	if len(c.order) >= toolLabelRetain {
+		delete(c.entries, c.order[0])
+		c.order = c.order[1:]
+	}
+	c.entries[key] = label
+	c.order = append(c.order, key)
 }
 
 // codemodeCode returns the code argument of a codemode call, or "" when the

@@ -25,27 +25,30 @@ func renderReasoning(doc *components.Markdown, item Item, colors *uikit.Colors, 
 	doc.Effect = components.Opacity
 	doc.Content = item.Text
 	inner := max(width-reasoningChrome, 1)
+	var raw ranch.Element
 	if streaming {
-		return reasoningRow(doc.Live(inner, int(sinceMs), MarkdownSpeed), colors, false)
+		raw = doc.Live(inner, int(sinceMs), MarkdownSpeed)
+	} else {
+		raw = doc.Static(inner)
 	}
-	return reasoningRow(doc.Static(inner), colors, true)
+	return reasoningRow(raw, colors, !streaming)
 }
 
 // reasoningChrome is the columns a reasoning row spends on its message
 // prefix, suffix, and the gaps around them.
 const reasoningChrome = 4
 
-// reasoningRow lays a reasoning row out through MessageContent with blank
-// prefix and suffix placeholders, so a visual style can swap them for gutters
-// or labels without touching the reasoning content.
+// reasoningRow lays a reasoning row out with blank prefix and suffix
+// placeholders, so a visual style can swap them for gutters or labels without
+// touching the reasoning content.
 func reasoningRow(content ranch.Element, colors *uikit.Colors, finished bool) ranch.Element {
-	return components.MessageContent{
-		PrefixStyle: components.PrefixPulsating,
-		Prefix:      ranch.Text{Child: " "},
-		Content:     content,
-		Suffix:      ranch.Text{Child: " "},
-		Style:       colors.StreamStyle(),
-		Finished:    finished,
+	return &messageRow{
+		prefixStyle: components.PrefixPulsating,
+		prefix:      ranch.Text{Child: " "},
+		content:     content,
+		suffix:      ranch.Text{Child: " "},
+		style:       colors.StreamStyle(),
+		finished:    finished,
 	}
 }
 
