@@ -1,4 +1,4 @@
-package threads
+package messages
 
 import (
 	"fmt"
@@ -26,7 +26,7 @@ func renderReasoning(doc *components.Markdown, item Item, colors *uikit.Colors, 
 	doc.Content = item.Text
 	inner := max(width-reasoningChrome, 1)
 	if streaming {
-		return reasoningRow(doc.Live(inner, int(sinceMs), markdownSpeed), colors, false)
+		return reasoningRow(doc.Live(inner, int(sinceMs), MarkdownSpeed), colors, false)
 	}
 	return reasoningRow(doc.Static(inner), colors, true)
 }

@@ -1,4 +1,4 @@
-package threads
+package messages
 
 import (
 	"github.com/bluespada/ranch"

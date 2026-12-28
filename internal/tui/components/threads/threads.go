@@ -9,49 +9,27 @@ import (
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/components"
 
+	"github.com/bluespada/ox/internal/tui/components/messages"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
-
-// markdownSpeed is the runes per second the opacity window spreads over, so
-// the newest runes fade in across DefaultWindow runes of stream time.
-const markdownSpeed = 120
 
 // docRetain is how many trailing rows keep their markdown renderer. Older docs
 // are dropped so a long transcript does not hold renderers for rows the list
 // clipped away.
 const docRetain = 256
 
-// Kind selects how one transcript row renders.
-type Kind uint8
+// Kind and Item are the row model of the messages package; the aliases keep
+// the pane's public surface stable.
+type Kind = messages.Kind
 
 const (
-	// KindUser is a user message.
-	KindUser Kind = iota
-	// KindAssistant is an assistant message rendered as markdown.
-	KindAssistant
-	// KindTool is one tool call row.
-	KindTool
-	// KindReasoning is assistant reasoning rendered as muted markdown.
-	KindReasoning
+	KindUser      = messages.KindUser
+	KindAssistant = messages.KindAssistant
+	KindTool      = messages.KindTool
+	KindReasoning = messages.KindReasoning
 )
 
-// Item is one transcript row.
-type Item struct {
-	Kind Kind
-	Name string
-	Text string
-	// Args holds a tool row's call arguments as received when the call
-	// started; Text holds its result once Finished.
-	Args string
-	// Running marks a tool row whose call has not finished yet, so its glyph
-	// keeps pulsing until the result arrives.
-	Running bool
-	// Failed marks a tool row whose call ended with an error.
-	Failed bool
-	// DurationMs is how long a finished reasoning row streamed, shown in the
-	// collapsed "Thought for Ns" summary.
-	DurationMs int64
-}
+type Item = messages.Item
 
 // state holds the transcript in two regions: Frozen is the locally stored
 // transcript, replaced only when a request commits (or a replay loads rows),
@@ -165,7 +143,7 @@ func (t *Threads) touch(index int) {
 func (t *Threads) tick() {
 	ticker := time.NewTicker(components.DefaultFrameMs * time.Millisecond)
 	defer ticker.Stop()
-	settle := int64(components.DefaultWindow*1000/markdownSpeed + components.DefaultFrameMs)
+	settle := int64(components.DefaultWindow*1000/messages.MarkdownSpeed + components.DefaultFrameMs)
 	for range ticker.C {
 		now := time.Now().UnixMilli()
 		active := false
@@ -420,10 +398,10 @@ func (t *Threads) Render() ranch.Element {
 		height = clip
 	}
 	return ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Height: height, Gap: 1},
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Height: height},
 		Children: []ranch.Element{
 			ranch.Box{
-				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Gap: 1},
+				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
 				Children: []ranch.Element{ranch.Mount(t.frozen)},
 			},
 			ranch.Mount(t.delta),
@@ -452,7 +430,11 @@ func (p *frozenPane) Render() ranch.Element {
 		if i < 0 || i >= len(items) {
 			return nil
 		}
-		return renderFrozenRow(&t.docs, i, items[i], &colors, width, expanded, showReasoning)
+		// The trailing row of the transcript skips its bottom pad when no
+		// delta follows, so the shell's gap is the only blank before the
+		// composer.
+		last := i == len(items)-1 && len(t.store.Get().Delta) == 0
+		return row(&t.docs, i, items[i], &colors, width, messages.Options{Expanded: expanded, ShowReasoning: showReasoning}, last)
 	}
 	list := ranch.ListView{
 		Offset: t.offset,
@@ -517,7 +499,12 @@ func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now
 		if at, ok := live[i]; ok {
 			sinceMs, streaming = now-at, true
 		}
-		row := renderDeltaRow(&t.deltaDocs, i, item, colors, width, sinceMs, streaming, expanded, showReasoning)
+		row := row(&t.deltaDocs, i, item, colors, width, messages.Options{
+			Expanded:      expanded,
+			ShowReasoning: showReasoning,
+			SinceMs:       sinceMs,
+			Streaming:     streaming,
+		}, i == len(items)-1)
 		if row == nil {
 			continue
 		}
@@ -537,35 +524,17 @@ func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now
 	return el, height
 }
 
-func renderFrozenRow(docs *[]*components.Markdown, i int, item Item, colors *uikit.Colors, width int, expanded, showReasoning bool) ranch.Element {
-	doc := markdownAt(docs, i)
-	switch item.Kind {
-	case KindAssistant:
-		return renderAssistant(doc, item, colors, width, 0, false)
-	case KindReasoning:
-		return renderReasoning(doc, item, colors, width, 0, false, showReasoning)
-	case KindTool:
-		return renderTool(item, colors, expanded)
-	case KindUser:
-		return renderUser(doc, item, colors, width)
-	default:
-		return nil
+// row renders one transcript row through the messages package and pads it so
+// successive rows keep a blank line between them; the scroll list itself has
+// no row gap. The last row skips the pad so nothing extra shows below it.
+func row(docs *[]*components.Markdown, i int, item Item, colors *uikit.Colors, width int, opt messages.Options, last bool) ranch.Element {
+	el := messages.Render(markdownAt(docs, i), item, colors, width, opt)
+	if el == nil || last {
+		return el
 	}
-}
-
-func renderDeltaRow(docs *[]*components.Markdown, i int, item Item, colors *uikit.Colors, width int, sinceMs int64, streaming bool, expanded, showReasoning bool) ranch.Element {
-	doc := markdownAt(docs, i)
-	switch item.Kind {
-	case KindAssistant:
-		return renderAssistant(doc, item, colors, width, sinceMs, streaming)
-	case KindReasoning:
-		return renderReasoning(doc, item, colors, width, sinceMs, streaming, showReasoning)
-	case KindTool:
-		return renderTool(item, colors, expanded)
-	case KindUser:
-		return renderUser(doc, item, colors, width)
-	default:
-		return nil
+	return ranch.Box{
+		Style:    ranch.BoxStyle{Padding: ranch.Padding{Bottom: 1}},
+		Children: []ranch.Element{el},
 	}
 }
 
