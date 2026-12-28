@@ -4,9 +4,11 @@ go 1.27.5
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
+	github.com/bluespada/butil v0.0.0-20261227055424-dc5659b5cba0
 	github.com/bluespada/qjs v0.1.8
-	github.com/bluespada/ranch v0.0.15
+	github.com/bluespada/ranch v0.0.18
 	github.com/bluespada/ranch-ui-kit v0.0.5
+	github.com/containerd/log v0.1.0
 	github.com/containerd/ttrpc v1.2.10
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/openai/openai-go/v3 v3.111.0
@@ -21,7 +23,6 @@ require (
 	github.com/buger/jsonparser v1.1.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
-	github.com/containerd/log v0.1.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.2.1 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
