@@ -51,6 +51,12 @@ func serveDaemon(ctx context.Context, opts *DaemonOptions) error {
 		_ = os.Remove(resolver.PIDFile())
 	}()
 
+	stopPprof, err := startPprof(opts.DebugPprof)
+	if err != nil {
+		return err
+	}
+	defer stopPprof()
+
 	if opts.Mode == "" {
 		opts.Mode = config.DaemonIPC
 	}

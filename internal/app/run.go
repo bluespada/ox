@@ -31,6 +31,11 @@ func resolveCWD(cwd string) (string, error) {
 func (a *App) Run() error {
 	restoreLogs := logger.Disable()
 	defer restoreLogs()
+	stopPprof, err := startPprof(a.opts.DebugPprof)
+	if err != nil {
+		return err
+	}
+	defer stopPprof()
 	ctx := context.Background()
 	cwd, err := resolveCWD(a.opts.CWD)
 	if err != nil {

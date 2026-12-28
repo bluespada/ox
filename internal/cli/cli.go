@@ -451,7 +451,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 			if run != nil {
 				return run(ctx, c, opts, args)
 			}
-			a := app.NewApp(app.Options{NoDaemon: opts.NoDaemon, ResumeID: opts.ResumeID, NoSession: opts.NoSession, Model: opts.Model, Effort: opts.Effort})
+			a := app.NewApp(app.Options{NoDaemon: opts.NoDaemon, ResumeID: opts.ResumeID, NoSession: opts.NoSession, Model: opts.Model, Effort: opts.Effort, DebugPprof: opts.DebugPprof})
 			defer a.Shutdown()
 			return a.Run()
 		},
@@ -468,7 +468,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.BoolVarP(&opts.NoDaemon, "no-daemon", "d", false, "run in-process without the daemon")
 	flags.ResumeVar(&opts.ResumeID, "resume")
 	cmd.AddCommand(NewDaemonCommand(func(ctx context.Context, action string, daemon DaemonOptions) error {
-		return app.Daemon(ctx, action, &app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Follow: daemon.Follow, LogLevel: daemon.LogLevel})
+		return app.Daemon(ctx, action, &app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Follow: daemon.Follow, LogLevel: daemon.LogLevel, DebugPprof: daemon.DebugPprof})
 	}))
 	return cmd
 }

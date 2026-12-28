@@ -88,3 +88,41 @@ func TestShouldSetNoDaemonFlagFromMergedShortFlags(t *testing.T) {
 		t.Errorf("NoDaemon = %v NoSession = %v NoSkills = %v NoTools = %v, want all true", got.NoDaemon, got.NoSession, got.NoSkills, got.NoTools)
 	}
 }
+func TestShouldParseDebugPprofOnDaemonStart(t *testing.T) {
+	_, opts, called, err := runDaemonCommand(t, []string{"daemon", "start", "--debug-pprof"})
+	if err != nil || !called {
+		t.Fatalf("daemon start error: %v called=%v", err, called)
+	}
+	if opts.DebugPprof != DefaultDebugPprofPort {
+		t.Errorf("DebugPprof = %d, want %d", opts.DebugPprof, DefaultDebugPprofPort)
+	}
+	_, opts, _, err = runDaemonCommand(t, []string{"daemon", "start", "--debug-pprof=9090"})
+	if err != nil {
+		t.Fatalf("daemon start error: %v", err)
+	}
+	if opts.DebugPprof != 9090 {
+		t.Errorf("DebugPprof = %d, want 9090", opts.DebugPprof)
+	}
+}
+
+func TestShouldParseDebugPprofOnDaemonRestartAndServe(t *testing.T) {
+	for _, name := range []string{"restart", "serve"} {
+		_, opts, called, err := runDaemonCommand(t, []string{"daemon", name, "--debug-pprof=9090"})
+		if err != nil || !called {
+			t.Fatalf("daemon %s error: %v called=%v", name, err, called)
+		}
+		if opts.DebugPprof != 9090 {
+			t.Errorf("daemon %s DebugPprof = %d, want 9090", name, opts.DebugPprof)
+		}
+	}
+}
+
+func TestShouldLeaveDaemonDebugPprofOffWhenAbsent(t *testing.T) {
+	_, opts, _, err := runDaemonCommand(t, []string{"daemon", "start"})
+	if err != nil {
+		t.Fatalf("daemon start error: %v", err)
+	}
+	if opts.DebugPprof != 0 {
+		t.Errorf("DebugPprof = %d, want 0", opts.DebugPprof)
+	}
+}

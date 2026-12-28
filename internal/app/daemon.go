@@ -44,10 +44,11 @@ var (
 
 // DaemonOptions are the flags shared by the daemon subcommands.
 type DaemonOptions struct {
-	Mode     string
-	Port     int
-	Follow   bool
-	LogLevel string
+	Mode       string
+	Port       int
+	Follow     bool
+	LogLevel   string
+	DebugPprof int
 }
 
 // daemonDefaults validates the transport mode and port and fills the defaults
@@ -70,6 +71,9 @@ func daemonDefaults(opts *DaemonOptions) (*DaemonOptions, error) {
 	}
 	if opts.Port < 1 || opts.Port > 65535 {
 		return opts, fmt.Errorf("%w: port %d must be 1-65535", ErrDaemonInvalidMode, opts.Port)
+	}
+	if opts.DebugPprof < 0 || opts.DebugPprof > 65535 {
+		return opts, fmt.Errorf("%w: pprof port %d must be 1-65535", ErrDaemonInvalidMode, opts.DebugPprof)
 	}
 	if opts.LogLevel == "" {
 		opts.LogLevel = logger.LevelWarn.String()
@@ -147,6 +151,7 @@ func startDaemon(ctx context.Context, opts *DaemonOptions) error {
 		return fmt.Errorf("app: daemon log: %w", err)
 	}
 	args := []string{"daemon", DaemonServe, "--mode", opts.Mode, "--port", strconv.Itoa(opts.Port), "--log-level", opts.LogLevel}
+	args = append(args, daemonPprofArgs(opts.DebugPprof)...)
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile

@@ -17,6 +17,8 @@ type Options struct {
 	// through the SetModel action; empty leaves the configured default.
 	Model  string
 	Effort string
+	// DebugPprof is the loopback port for net/http/pprof; 0 disables it.
+	DebugPprof int
 }
 
 // DaemonEnabled reports whether this run should attach to the daemon. The
