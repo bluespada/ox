@@ -14,14 +14,13 @@ import (
 // the frame past the screen while it streams. Ctrl+T (ShowReasoning) swaps the
 // summary for the whole thought as muted markdown, streaming with the opacity
 // effect until it settles.
-func (t *Threads) renderReasoning(i int, item Item, colors *uikit.Colors, width int, sinceMs int64, streaming, show bool) ranch.Element {
+func renderReasoning(doc *components.Markdown, item Item, colors *uikit.Colors, width int, sinceMs int64, streaming, show bool) ranch.Element {
 	if item.Text == "" {
 		return nil
 	}
 	if !show {
 		return reasoningRow(reasoningSummary(item, colors), colors, !streaming)
 	}
-	doc := t.markdown(i)
 	doc.Style = mutedMarkdownStyle(colors)
 	doc.Effect = components.Opacity
 	doc.Content = item.Text

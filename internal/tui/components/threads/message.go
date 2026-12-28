@@ -19,12 +19,11 @@ func assistantGutter(colors *uikit.Colors) ranch.Element {
 // renderUser renders a user row through the row's markdown renderer so the
 // prompt text keeps markdown formatting. A heavy bar on the left spans every
 // line the markdown wraps to, so the prompt reads as one block.
-func (t *Threads) renderUser(i int, item Item, colors *uikit.Colors, width int) ranch.Element {
+func renderUser(doc *components.Markdown, item Item, colors *uikit.Colors, width int) ranch.Element {
 	if item.Text == "" {
 		return nil
 	}
 	style := colors.MarkdownStyle()
-	doc := t.markdown(i)
 	doc.Style = style
 	doc.Content = item.Text
 	content := highlightSigils(doc.Static(max(width-gutterWidth, 1)), style.Palette.Text, colors.Accent)
@@ -43,12 +42,11 @@ func (t *Threads) renderUser(i int, item Item, colors *uikit.Colors, width int) 
 // behind the agent bullet. A freshly streamed row fades its newest runes in
 // with the opacity effect; once the settle window passes Live returns the still
 // document.
-func (t *Threads) renderAssistant(i int, item Item, colors *uikit.Colors, width int, sinceMs int64, streaming bool) ranch.Element {
+func renderAssistant(doc *components.Markdown, item Item, colors *uikit.Colors, width int, sinceMs int64, streaming bool) ranch.Element {
 	if item.Text == "" {
 		return nil
 	}
 	style := colors.MarkdownStyle()
-	doc := t.markdown(i)
 	doc.Style = style
 	doc.Effect = components.Opacity
 	doc.Content = item.Text

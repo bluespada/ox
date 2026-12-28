@@ -34,22 +34,27 @@ func New(threadsPane *threads.Threads, composerPane *composer.Component) *Shell 
 	}
 }
 
-// Render implements ranch.Component. The indicator renders inline in the shell
-// scope so every indicator update (status, usage, and the per-second elapsed
-// tick) revalidates the shell and its children together. The render path stays
-// formatting only: no loops over the transcript, files, or clock.
+// Render implements ranch.Component. The indicator is mounted through a
+// retained scope and the shell selects only its Active flag, so its status,
+// usage, and per-second elapsed updates redraw only the indicator without
+// rebuilding the shell or its children. The render path stays formatting only:
+// no loops over the transcript, files, or clock.
 func (s *Shell) Render() ranch.Element {
 	width := max(ranch.TerminalSize().Width, 1)
 	constraints := ranch.Constraints{MaxWidth: width}
 	composerEl := s.Composer.Render()
-	indicatorEl := s.Indicator.Render()
+	active := ranch.Use(tuistate.Indicator, func(state *tuistate.IndicatorState) bool { return state.Active })
+	var indicatorEl ranch.Element
+	if active {
+		indicatorEl = ranch.Mount(s.Indicator)
+	}
 	statusEl := s.Status.Render()
 	menuEl := s.Completions.Render()
 	viewport := 0
 	if s.Fullscreen {
 		chrome := composerEl.Measure(constraints).Height
-		if indicatorEl != nil {
-			chrome += indicatorEl.Measure(constraints).Height
+		if active {
+			chrome += indicators.Height
 		}
 		if menuEl != nil {
 			chrome += menuEl.Measure(constraints).Height

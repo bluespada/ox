@@ -233,3 +233,22 @@ func TestShouldFuzzyMatchFoldersAheadOfFiles(t *testing.T) {
 		t.Fatalf("Search(src) = %+v, want src/, src.go, src/main.go", got)
 	}
 }
+
+func TestShouldRankSiblingPathAboveDeepSubsequenceMatches(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "project")
+	writeFile(t, filepath.Join(root, "main.go"), "x")
+	writeFile(t, filepath.Join(base, "butil", "README.md"), "x")
+	for i := range 60 {
+		writeFile(t, filepath.Join(base, "codex", "a", "b", "c", "d", "async-utils-"+strconv.Itoa(i)+".go"), "x")
+	}
+	resetTreeCache()
+
+	got, err := Search(root, "../util", 10)
+	if err != nil {
+		t.Fatalf("Search(../util) error = %v", err)
+	}
+	if len(got) == 0 || got[0].Path != "../butil/" {
+		t.Fatalf("Search(../util) = %+v, want ../butil/ first", got)
+	}
+}

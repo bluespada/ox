@@ -93,6 +93,16 @@ func TestShouldOnlyAdvanceElapsedWhenTheTickerTicks(t *testing.T) {
 	}
 }
 
+func TestShouldResetUsageWhenATurnStartsAgain(t *testing.T) {
+	resetIndicator(t)
+	Start()
+	SetUsage(1200, 340)
+	Start()
+	if state := tuistate.Indicator.Get(); state.Input != 0 || state.Output != 0 {
+		t.Fatalf("state after the second turn start = %+v, want usage reset to 0", state)
+	}
+}
+
 func TestShouldIgnoreStatusAndUsageWhileIdle(t *testing.T) {
 	resetIndicator(t)
 	SetStatus("reasoning")

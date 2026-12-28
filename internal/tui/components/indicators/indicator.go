@@ -21,8 +21,8 @@ import (
 // now returns the clock the elapsed time is read from; tests replace it.
 var now = time.Now
 
-// Start resets the indicator for a new turn: active, working, with the
-// elapsed clock starting now.
+// Start resets the indicator for a new turn: active, working, token counters
+// zeroed, and the elapsed clock starting now.
 func Start() {
 	tuistate.Indicator.Set(tuistate.IndicatorState{
 		Active:    true,
@@ -58,26 +58,34 @@ func Stop() {
 
 // Tick advances the elapsed field from the turn start and the wall clock. The
 // app ticker calls it once per second, off the render path, so Render only
-// formats stored state and never reads the clock.
+// formats stored state and never reads the clock. The elapsed time is derived
+// inside the update from the state's own start time, so a turn start landing
+// between the idle check and the update cannot inherit the previous turn's
+// elapsed value.
 func Tick() {
-	state := tuistate.Indicator.Get()
-	if !state.Active || state.StartedMs == 0 {
+	if state := tuistate.Indicator.Get(); !state.Active || state.StartedMs == 0 {
 		return
 	}
-	elapsed := now().Sub(time.UnixMilli(state.StartedMs))
-	if elapsed < 0 {
-		elapsed = 0
-	}
 	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) {
-		if s.Active {
-			s.ElapsedMs = elapsed.Milliseconds()
+		if !s.Active || s.StartedMs == 0 {
+			return
 		}
+		elapsed := now().Sub(time.UnixMilli(s.StartedMs))
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		s.ElapsedMs = elapsed.Milliseconds()
 	})
 }
 
+// Height is the single row the indicator occupies while a turn is active.
+// Callers that reserve layout space for it use this constant instead of
+// measuring the mounted scope.
+const Height = 1
+
 // Component draws the indicator row from the global indicator store while a
-// turn is active. It renders inline in the shell scope, so its status, usage,
-// and elapsed updates revalidate the shell.
+// turn is active. Mount it through a retained scope: its status, usage, and
+// per-second elapsed updates redraw only the indicator, not the parent screen.
 type Component struct{}
 
 // New returns the turn indicator.
@@ -114,6 +122,7 @@ func (c *Component) Render() ranch.Element {
 				},
 			},
 			ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: counters(input, output, elapsed)},
+			ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: "esc to cancel"},
 		},
 	}
 }

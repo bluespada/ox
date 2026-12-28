@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -224,5 +225,33 @@ func TestShouldPaintEveryReasoningMarkdownColorMuted(t *testing.T) {
 	}
 	if pal.CodeBG != ranch.ColorDefault || pal.CodeBlockBorder != ranch.ColorDefault {
 		t.Fatalf("code block background/border = %v/%v, want unset", pal.CodeBG, pal.CodeBlockBorder)
+	}
+}
+
+func TestShouldKeepDeltasOutOfTheFrozenTranscriptUntilCommit(t *testing.T) {
+	pane := New(Item{Kind: KindUser, Text: "stored"})
+	pane.StartTurn("prompt")
+	pane.AppendText("answer")
+
+	before := pane.store.Get()
+	if want := []Item{{Kind: KindUser, Text: "stored"}}; !reflect.DeepEqual(before.Frozen, want) {
+		t.Fatalf("frozen after delta = %+v, want %+v", before.Frozen, want)
+	}
+	if want := []Item{{Kind: KindUser, Text: "prompt"}, {Kind: KindAssistant, Text: "answer"}}; !reflect.DeepEqual(before.Delta, want) {
+		t.Fatalf("delta after stream = %+v, want %+v", before.Delta, want)
+	}
+
+	pane.Commit()
+	after := pane.store.Get()
+	want := []Item{
+		{Kind: KindUser, Text: "stored"},
+		{Kind: KindUser, Text: "prompt"},
+		{Kind: KindAssistant, Text: "answer"},
+	}
+	if !reflect.DeepEqual(after.Frozen, want) {
+		t.Fatalf("frozen after commit = %+v, want %+v", after.Frozen, want)
+	}
+	if len(after.Delta) != 0 {
+		t.Fatalf("delta after commit = %+v, want empty", after.Delta)
 	}
 }

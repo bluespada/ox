@@ -47,8 +47,16 @@ type File struct {
 // directory, so browsing a path never walks the whole tree. A query with a
 // term fuzzy-matches files and folders under the resolved directory.
 
-// folderBonus ranks a folder ahead of a file with the same fuzzy score.
-const folderBonus = 8
+const (
+	// folderBonus ranks a folder ahead of a file with the same fuzzy score.
+	folderBonus = 8
+	// segmentBonus rewards a path segment containing the query.
+	segmentBonus = 6
+	// prefixBonus favors paths under the "../" chain the user typed.
+	prefixBonus = 24
+	// depthPenalty discounts deep matches so shallow sibling paths win.
+	depthPenalty = 8
+)
 
 func Search(root, query string, limit int) ([]File, error) {
 	if root == "" {
@@ -78,6 +86,7 @@ func Search(root, query string, limit int) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
+	prefix := searchDirPrefix(query)
 	var matches []File
 	for _, entry := range entries {
 		p := displayPath(root, entry.path, absolute)
@@ -85,9 +94,9 @@ func Search(root, query string, limit int) ([]File, error) {
 		if !ok {
 			continue
 		}
+		score = rankScore(score, p, term, prefix, entry.dir)
 		if entry.dir {
 			p += "/"
-			score += folderBonus
 		}
 		matches = append(matches, File{Path: p, Score: score})
 	}
@@ -106,6 +115,38 @@ func Search(root, query string, limit int) ([]File, error) {
 		matches = matches[:limit]
 	}
 	return matches, nil
+}
+
+// rankScore refines butil's greedy fuzzy score with path locality signals so
+// shallow paths matching the typed directory prefix outrank deep incidental
+// subsequence hits.
+func rankScore(score int, p, term, prefix string, dir bool) int {
+	if dir {
+		score += folderBonus
+	}
+	if prefix != "" && strings.HasPrefix(p, prefix) {
+		score += prefixBonus
+	}
+	folded := strings.ToLower(term)
+	for _, seg := range strings.Split(strings.TrimSuffix(p, "/"), "/") {
+		if strings.Contains(strings.ToLower(seg), folded) {
+			score += segmentBonus
+			break
+		}
+	}
+	score -= depthPenalty * strings.Count(p, "/")
+	score -= len(p) / 8
+	return score
+}
+
+// searchDirPrefix returns the leading "../" chain in query.
+func searchDirPrefix(query string) string {
+	var prefix string
+	for strings.HasPrefix(query, "../") {
+		prefix += "../"
+		query = query[3:]
+	}
+	return prefix
 }
 
 // displayPath renders full relative to root, or absolute when the query was
