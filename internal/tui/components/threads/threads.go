@@ -420,10 +420,10 @@ func (t *Threads) Render() ranch.Element {
 		height = clip
 	}
 	return ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Height: height},
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Height: height, Gap: 1},
 		Children: []ranch.Element{
 			ranch.Box{
-				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
+				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Gap: 1},
 				Children: []ranch.Element{ranch.Mount(t.frozen)},
 			},
 			ranch.Mount(t.delta),
@@ -452,14 +452,7 @@ func (p *frozenPane) Render() ranch.Element {
 		if i < 0 || i >= len(items) {
 			return nil
 		}
-		el := renderFrozenRow(&t.docs, i, items[i], &colors, width, expanded, showReasoning)
-		if el == nil {
-			return nil
-		}
-		return ranch.Box{
-			Style:    ranch.BoxStyle{Padding: ranch.Padding{Bottom: 1}},
-			Children: []ranch.Element{el},
-		}
+		return renderFrozenRow(&t.docs, i, items[i], &colors, width, expanded, showReasoning)
 	}
 	list := ranch.ListView{
 		Offset: t.offset,
@@ -528,10 +521,7 @@ func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now
 		if row == nil {
 			continue
 		}
-		children = append(children, ranch.Box{
-			Style:    ranch.BoxStyle{Padding: ranch.Padding{Bottom: 1}},
-			Children: []ranch.Element{row},
-		})
+		children = append(children, row)
 	}
 	if len(children) == 0 {
 		return nil, 0

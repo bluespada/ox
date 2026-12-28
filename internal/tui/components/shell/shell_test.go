@@ -73,7 +73,7 @@ func TestShouldLeaveShellUntouchedWhenIndicatorStateChanges(t *testing.T) {
 	indicators.SetStatus("read file")
 	indicators.SetUsage(1200, 340)
 	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) { s.ElapsedMs = 5000 })
-	if !h.WaitText("Read file ↑1.2k ↓340 5s") {
+	if !h.WaitText("Read file (↑1.2k ↓340 5s)") {
 		t.Fatalf("screen = %q, want the updated indicator row", h.Text())
 	}
 	if got := host.renders.Load(); got != before {

@@ -78,11 +78,6 @@ func Tick() {
 	})
 }
 
-// Height is the single row the indicator occupies while a turn is active.
-// Callers that reserve layout space for it use this constant instead of
-// measuring the mounted scope.
-const Height = 1
-
 // Component draws the indicator row from the global indicator store while a
 // turn is active. Mount it through a retained scope: its status, usage, and
 // per-second elapsed updates redraw only the indicator, not the parent screen.
@@ -114,7 +109,7 @@ func (c *Component) Render() ranch.Element {
 				Children: []ranch.Element{
 					ranch.Text{
 						Style: ranch.TextStyle{
-							Color: colors.Foreground,
+							Color: colors.Accent,
 							Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis, MaxLine: 1},
 						},
 						Child: Capitalize(status),
@@ -122,7 +117,7 @@ func (c *Component) Render() ranch.Element {
 				},
 			},
 			ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: counters(input, output, elapsed)},
-			ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: "esc to cancel"},
+			// ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: "esc to cancel"},
 		},
 	}
 }
@@ -138,7 +133,7 @@ func Capitalize(text string) string {
 
 // counters formats the token and elapsed column, such as "↑1.2k ↓340 12s".
 func counters(input, output int, elapsed time.Duration) string {
-	return fmt.Sprintf("↑%s ↓%s %s", compact(input), compact(output), elapsedLabel(elapsed))
+	return fmt.Sprintf("(↑%s ↓%s %s)", compact(input), compact(output), elapsedLabel(elapsed))
 }
 
 // compact formats a token count as a short number: 340 stays, 1200 becomes

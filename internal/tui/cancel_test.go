@@ -37,8 +37,8 @@ func TestShouldCancelTheRunningTurnOnEscape(t *testing.T) {
 
 	start := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicTurnStart}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi"})
 	hub.Publish(&start)
-	if !h.WaitText("esc to cancel") {
-		t.Fatalf("screen = %q, want the cancel hint while a turn runs", h.Text())
+	if !h.WaitText("Working") {
+		t.Fatalf("screen = %q, want the active indicator while a turn runs", h.Text())
 	}
 
 	h.Key(ranch.KeyEsc)

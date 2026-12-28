@@ -53,8 +53,8 @@ func (s *Shell) Render() ranch.Element {
 	viewport := 0
 	if s.Fullscreen {
 		chrome := composerEl.Measure(constraints).Height
-		if active {
-			chrome += indicators.Height
+		if indicatorEl != nil {
+			chrome += indicatorEl.Measure(constraints).Height
 		}
 		if menuEl != nil {
 			chrome += menuEl.Measure(constraints).Height

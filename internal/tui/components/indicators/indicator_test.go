@@ -70,7 +70,7 @@ func TestShouldRenderSpinnerStatusTokensAndElapsed(t *testing.T) {
 			t.Fatalf("screen = %q, want %q", h.Text(), want)
 		}
 	}
-	if !h.WaitText("Read file ↑1.2k ↓340 5s") {
+	if !h.WaitText("Read file (↑1.2k ↓340 5s)") {
 		t.Fatalf("screen = %q, want spinner, status, and counters kept adjacent", h.Text())
 	}
 }
