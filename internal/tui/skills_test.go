@@ -19,7 +19,7 @@ func startSkillsApp(t *testing.T, skills ...protocol.Skill) (*App, *poolFake) {
 	fake.useHub(hub)
 	fake.skills = skills
 	server.RegisterActions(fake)
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	app.subscribe(ctx)

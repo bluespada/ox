@@ -248,7 +248,7 @@ func createTestSession(t *testing.T, root, cwd string) string {
 		t.Fatalf("CreateStore error: %v", err)
 	}
 	message := protocol.Message{Role: protocol.RoleUser, Text: "hello"}
-	if _, err := store.AppendMessage(&message, sessions.MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(&message, &sessions.MessageMeta{}); err != nil {
 		t.Fatalf("AppendMessage error: %v", err)
 	}
 	id := store.ID()

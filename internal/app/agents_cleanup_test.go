@@ -17,7 +17,7 @@ func newCleanupTestPool(t *testing.T, sweep, grace time.Duration) (*agentPool, *
 	t.Cleanup(hub.Close)
 	rt := newRuntimeService(t.TempDir())
 	t.Cleanup(rt.shutdown)
-	pool := newAgentPoolWith(ctx, hub, rt, Options{}, sweep, grace)
+	pool := newAgentPoolWith(ctx, hub, rt, &Options{}, sweep, grace)
 	t.Cleanup(pool.Close)
 	return pool, hub, ctx
 }

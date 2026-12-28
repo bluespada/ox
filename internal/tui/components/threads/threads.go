@@ -227,7 +227,7 @@ func (t *Threads) Commit() {
 			return
 		}
 		frozen := cloneItems(s.Frozen)
-		s.Frozen = append(frozen, s.Delta...)
+		s.Frozen = append(frozen, s.Delta...) //nolint:gocritic // frozen is a fresh clone, not the published backing array
 		s.Delta = nil
 	})
 }
@@ -488,7 +488,7 @@ func (p *deltaPane) Render() ranch.Element {
 
 // renderDelta builds the append-only delta region from the in-flight rows and
 // reports its height so the frozen list gets the rows the delta leaves over.
-func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now int64, live map[int]int64, expanded, showReasoning bool, clip int) (ranch.Element, int) {
+func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now int64, live map[int]int64, expanded, showReasoning bool, clip int) (el ranch.Element, height int) {
 	syncDocs(&t.deltaDocs, &t.deltaDocsLen, len(items))
 	if len(items) == 0 {
 		return nil, 0
@@ -513,11 +513,10 @@ func (t *Threads) renderDelta(items []Item, colors *uikit.Colors, width int, now
 	if len(children) == 0 {
 		return nil, 0
 	}
-	el := ranch.Box{
+	el = ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
 		Children: children,
 	}
-	height := 0
 	if clip > 0 {
 		height = el.Measure(ranch.Constraints{MaxWidth: width, MaxHeight: clip}).Height
 	}

@@ -17,7 +17,7 @@ func TestShouldSearchMentionFilesFromTheAgentWorkingDirectory(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 	ref, err := pool.NewAgent(ctx, "", "", false, false)
 	if err != nil {

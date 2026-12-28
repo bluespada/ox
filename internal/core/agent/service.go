@@ -133,7 +133,7 @@ func (s *Service) Close() {
 
 func (s *Service) emit(ev *protocol.TurnEvent) {
 	current := s.activeTurn.Load()
-	if next := nextTurnStatus(current, *ev, s.now()); next != current {
+	if next := nextTurnStatus(current, ev, s.now()); next != current {
 		s.activeTurn.Store(next)
 	}
 	if s.opts.Emit != nil {

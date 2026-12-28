@@ -19,7 +19,7 @@ func TestShouldRestoreIndicatorWhenReplayReportsRunningTurn(t *testing.T) {
 		Output:    340,
 		StartedMs: 1700000000000,
 	}})
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client, err := app.dial(ctx)
@@ -57,7 +57,7 @@ func TestShouldHideIndicatorWhenReplayReportsNoTurn(t *testing.T) {
 		hub:        hub,
 		transcript: []protocol.TranscriptItem{{Kind: protocol.TranscriptUser, Text: "old prompt"}},
 	})
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client, err := app.dial(ctx)

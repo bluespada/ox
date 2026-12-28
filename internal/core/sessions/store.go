@@ -99,6 +99,8 @@ type pendingMessage struct {
 	meta    MessageMeta
 }
 
+var emptyMeta = MessageMeta{}
+
 // CreateStore creates a new durable session under root for cwd.
 func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 	if root == "" {
@@ -419,7 +421,10 @@ func (s *Store) Close() error {
 }
 
 // AppendMessage commits one message entry immediately.
-func (s *Store) AppendMessage(message *protocol.Message, meta MessageMeta) (Entry, error) {
+func (s *Store) AppendMessage(message *protocol.Message, meta *MessageMeta) (Entry, error) {
+	if meta == nil {
+		meta = &emptyMeta
+	}
 	entry, err := s.appendMessage(message, meta)
 	if err != nil {
 		return Entry{}, err
@@ -427,7 +432,7 @@ func (s *Store) AppendMessage(message *protocol.Message, meta MessageMeta) (Entr
 	return entryProjection(&entry), nil
 }
 
-func (s *Store) appendMessage(message *protocol.Message, meta MessageMeta) (EntryRecord, error) {
+func (s *Store) appendMessage(message *protocol.Message, meta *MessageMeta) (EntryRecord, error) {
 	if message == nil {
 		return EntryRecord{}, newError(msgMessageRequired)
 	}
@@ -457,7 +462,10 @@ func (s *Store) appendMessage(message *protocol.Message, meta MessageMeta) (Entr
 
 // StageMessage buffers one message for the next CommitTurn. Nothing is written
 // until CommitTurn, so a crash or DiscardTurn leaves the session unchanged.
-func (s *Store) StageMessage(message *protocol.Message, meta MessageMeta) (Entry, error) {
+func (s *Store) StageMessage(message *protocol.Message, meta *MessageMeta) (Entry, error) {
+	if meta == nil {
+		meta = &emptyMeta
+	}
 	if message == nil {
 		return Entry{}, newError(msgMessageRequired)
 	}
@@ -466,7 +474,7 @@ func (s *Store) StageMessage(message *protocol.Message, meta MessageMeta) (Entry
 		return Entry{}, err
 	}
 	s.pendingMu.Lock()
-	s.pending = append(s.pending, pendingMessage{message: *normalized, meta: meta})
+	s.pending = append(s.pending, pendingMessage{message: *normalized, meta: *meta})
 	s.pendingMu.Unlock()
 	storeLog.Debugf("stage session=%s role=%s", s.id, normalized.Role)
 	copied := cloneMessages([]protocol.Message{*normalized})[0]
@@ -512,7 +520,7 @@ func (s *Store) CommitTurn() error {
 			if _, err := tx.AppendEntry(s.conversationID, &EntryDraft{
 				Kind:  "message",
 				Model: []protocol.Message{message},
-				Data:  s.encodeMessageData(pending[i].meta),
+				Data:  s.encodeMessageData(&pending[i].meta),
 			}); err != nil {
 				return err
 			}
@@ -1007,11 +1015,11 @@ func entryProjection(record *EntryRecord) Entry {
 	}
 }
 
-func (s *Store) encodeMessageData(meta MessageMeta) json.RawMessage {
+func (s *Store) encodeMessageData(meta *MessageMeta) json.RawMessage {
 	return encodeMessageDataAt(meta, s.opts.clock())
 }
 
-func encodeMessageDataAt(meta MessageMeta, now time.Time) json.RawMessage {
+func encodeMessageDataAt(meta *MessageMeta, now time.Time) json.RawMessage {
 	data := messageData{
 		Timestamp:  now.UTC().Format(time.RFC3339Nano),
 		Model:      meta.Model,
@@ -1200,7 +1208,7 @@ func migrateLegacySession(root, legacyPath string, opts StoreOptions) (string, e
 			if _, err := tx.AppendEntry(RootConversationID, &EntryDraft{
 				Kind:  "message",
 				Model: []protocol.Message{message},
-				Data: encodeMessageDataAt(MessageMeta{
+				Data: encodeMessageDataAt(&MessageMeta{
 					Model:      entry.Model,
 					StopReason: entry.StopReason,
 					Error:      entry.Error,

@@ -25,7 +25,7 @@ func TestShouldReplayCommittedTurnsAsTranscriptRows(t *testing.T) {
 		{Role: protocol.RoleAssistant, Reasoning: "checking", Text: "done"},
 	}
 	for i := range messages {
-		if _, err := store.StageMessage(&messages[i], sessions.MessageMeta{}); err != nil {
+		if _, err := store.StageMessage(&messages[i], &sessions.MessageMeta{}); err != nil {
 			t.Fatalf("StageMessage() error = %v", err)
 		}
 	}
@@ -52,7 +52,7 @@ func TestShouldReplayCommittedTurnsAsTranscriptRows(t *testing.T) {
 		}}},
 	}
 	for i := range pending {
-		if _, err := manager.Active().StageMessage(&pending[i], sessions.MessageMeta{}); err != nil {
+		if _, err := manager.Active().StageMessage(&pending[i], &sessions.MessageMeta{}); err != nil {
 			t.Fatalf("StageMessage(pending) error = %v", err)
 		}
 	}
@@ -82,16 +82,16 @@ func TestShouldCarryStoredDurationsOnTranscriptRows(t *testing.T) {
 	assistant := protocol.Message{Role: protocol.RoleAssistant, ToolCalls: []protocol.ToolCall{call}}
 	tool := protocol.Message{Role: protocol.RoleTool, ToolCallID: "c1", ToolName: "read", Text: "ok"}
 	final := protocol.Message{Role: protocol.RoleAssistant, Reasoning: "think", Text: "done"}
-	if _, err := store.StageMessage(&user, sessions.MessageMeta{}); err != nil {
+	if _, err := store.StageMessage(&user, &sessions.MessageMeta{}); err != nil {
 		t.Fatalf("StageMessage(user) error = %v", err)
 	}
-	if _, err := store.StageMessage(&assistant, sessions.MessageMeta{}); err != nil {
+	if _, err := store.StageMessage(&assistant, &sessions.MessageMeta{}); err != nil {
 		t.Fatalf("StageMessage(assistant) error = %v", err)
 	}
-	if _, err := store.StageMessage(&tool, sessions.MessageMeta{ToolMs: 700}); err != nil {
+	if _, err := store.StageMessage(&tool, &sessions.MessageMeta{ToolMs: 700}); err != nil {
 		t.Fatalf("StageMessage(tool) error = %v", err)
 	}
-	if _, err := store.StageMessage(&final, sessions.MessageMeta{ThinkingMs: 3000, TurnMs: 4000}); err != nil {
+	if _, err := store.StageMessage(&final, &sessions.MessageMeta{ThinkingMs: 3000, TurnMs: 4000}); err != nil {
 		t.Fatalf("StageMessage(final) error = %v", err)
 	}
 	if err := store.CommitTurn(); err != nil {

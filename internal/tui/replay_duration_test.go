@@ -15,7 +15,7 @@ func TestShouldReplayThinkingDurationWhenTranscriptCarriesIt(t *testing.T) {
 		{Kind: protocol.TranscriptReasoning, Text: "old thought", ThinkingMs: 12000},
 		{Kind: protocol.TranscriptAssistant, Text: "old answer", TurnMs: 4000},
 	}})
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client, err := app.dial(ctx)

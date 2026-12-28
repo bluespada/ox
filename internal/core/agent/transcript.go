@@ -29,7 +29,8 @@ func (s *Service) Transcript() protocol.TranscriptView {
 func transcriptRows(entries []sessions.Entry) []protocol.TranscriptItem {
 	items := make([]protocol.TranscriptItem, 0, len(entries))
 	toolAt := map[string]int{}
-	for _, entry := range entries {
+	for i := range entries {
+		entry := &entries[i]
 		if entry.Type != sessions.KindMessage || entry.Message == nil {
 			continue
 		}

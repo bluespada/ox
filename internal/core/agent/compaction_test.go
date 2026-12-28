@@ -234,7 +234,7 @@ func newCompactionStore(t *testing.T) *sessions.Store {
 	t.Cleanup(func() { _ = store.Close() })
 	for range 2 {
 		message := protocol.Message{Role: protocol.RoleUser, Text: string(make([]byte, 4000))}
-		if _, err := store.AppendMessage(&message, sessions.MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&message, &sessions.MessageMeta{}); err != nil {
 			t.Fatalf("AppendMessage error: %v", err)
 		}
 	}

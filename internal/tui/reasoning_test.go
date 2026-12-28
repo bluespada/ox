@@ -13,7 +13,7 @@ func TestShouldRenderReasoningDeltasIntoOneReasoningRow(t *testing.T) {
 	fake := newPoolFake()
 	fake.useHub(hub)
 	server.RegisterActions(fake)
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)

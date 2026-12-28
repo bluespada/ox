@@ -17,7 +17,7 @@ func TestShouldShowSavedSelectionWhenAgentRefCarriesIt(t *testing.T) {
 		hub:       hub,
 		selection: protocol.ModelPayload{Model: "openai/gpt", Effort: "high"},
 	})
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client, err := app.dial(ctx)
@@ -41,7 +41,7 @@ func TestShouldKeepConfiguredSelectionWhenAgentRefHasNone(t *testing.T) {
 	tuistate.UI.Set(tuistate.UIState{Model: "openai/base", Effort: "low"})
 	mem, hub, server := startTestServer(t)
 	server.RegisterActions(&replayActions{hub: hub})
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client, err := app.dial(ctx)

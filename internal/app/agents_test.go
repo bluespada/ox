@@ -20,7 +20,7 @@ func TestShouldCreateNewAgentByDefaultAndReuseOnResume(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
 	first, err := pool.NewAgent(ctx, "", "", false, false)
@@ -89,7 +89,7 @@ func TestShouldResolveExplicitResumeID(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg := protocol.Message{Role: protocol.RoleUser, Text: "first"}
-	if _, err := old.AppendMessage(&msg, sessions.MessageMeta{}); err != nil {
+	if _, err := old.AppendMessage(&msg, &sessions.MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	oldID := old.ID()
@@ -100,7 +100,7 @@ func TestShouldResolveExplicitResumeID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newest.AppendMessage(&msg, sessions.MessageMeta{}); err != nil {
+	if _, err := newest.AppendMessage(&msg, &sessions.MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := newest.Close(); err != nil {
@@ -111,7 +111,7 @@ func TestShouldResolveExplicitResumeID(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
 	ref, err := pool.NewAgent(ctx, "", oldID[:20], true, false)
@@ -135,7 +135,7 @@ func TestShouldSeedTheSessionStoreWithTheMintedID(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
 	ref, err := pool.NewAgent(ctx, "", "", false, false)
@@ -182,7 +182,7 @@ func TestShouldRequireExistingSessionWhenResuming(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
 	if _, err := pool.NewAgent(ctx, "", "no-such-session", true, false); err == nil {
@@ -208,7 +208,7 @@ func TestShouldSkipEmptySessionWhenResumingLatest(t *testing.T) {
 		{Role: protocol.RoleUser, Text: "hello"},
 		{Role: protocol.RoleAssistant, Text: "world"},
 	} {
-		if _, err := full.StageMessage(&msg, sessions.MessageMeta{}); err != nil {
+		if _, err := full.StageMessage(&msg, &sessions.MessageMeta{}); err != nil {
 			t.Fatalf("StageMessage() error = %v", err)
 		}
 	}
@@ -231,7 +231,7 @@ func TestShouldSkipEmptySessionWhenResumingLatest(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 	ref, err := pool.NewAgent(ctx, "", fullID, true, false)
 	if err != nil {
@@ -259,7 +259,7 @@ func TestShouldReplayDurableTranscriptForAgentBoundToSession(t *testing.T) {
 		{Role: protocol.RoleUser, Text: "hello"},
 		{Role: protocol.RoleAssistant, Text: "world"},
 	} {
-		if _, err := store.StageMessage(&msg, sessions.MessageMeta{}); err != nil {
+		if _, err := store.StageMessage(&msg, &sessions.MessageMeta{}); err != nil {
 			t.Fatalf("StageMessage() error = %v", err)
 		}
 	}
@@ -275,7 +275,7 @@ func TestShouldReplayDurableTranscriptForAgentBoundToSession(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(cwd)
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 	ref, err := pool.NewAgent(ctx, "", sessionID, false, false)
 	if err != nil {

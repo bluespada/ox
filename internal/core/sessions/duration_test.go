@@ -15,13 +15,13 @@ func TestShouldPersistMessageDurationsWhenCommitted(t *testing.T) {
 	user := userMessage("hi")
 	assistant := assistantMessage("done")
 	tool := protocol.Message{Role: protocol.RoleTool, ToolCallID: "c1", ToolName: "read", Text: "ok"}
-	if _, err := store.StageMessage(&user, MessageMeta{}); err != nil {
+	if _, err := store.StageMessage(&user, &MessageMeta{}); err != nil {
 		t.Fatalf("StageMessage(user) error = %v", err)
 	}
-	if _, err := store.StageMessage(&assistant, MessageMeta{ThinkingMs: 1200}); err != nil {
+	if _, err := store.StageMessage(&assistant, &MessageMeta{ThinkingMs: 1200}); err != nil {
 		t.Fatalf("StageMessage(assistant) error = %v", err)
 	}
-	if _, err := store.StageMessage(&tool, MessageMeta{ToolMs: 700}); err != nil {
+	if _, err := store.StageMessage(&tool, &MessageMeta{ToolMs: 700}); err != nil {
 		t.Fatalf("StageMessage(tool) error = %v", err)
 	}
 	if err := store.CommitTurn(); err != nil {
@@ -61,10 +61,10 @@ func TestShouldAttachTurnDurationToLastStagedMessageWhenStageTurnDurationCalled(
 	defer func() { _ = store.Close() }()
 	user := userMessage("hi")
 	assistant := assistantMessage("done")
-	if _, err := store.StageMessage(&user, MessageMeta{}); err != nil {
+	if _, err := store.StageMessage(&user, &MessageMeta{}); err != nil {
 		t.Fatalf("StageMessage(user) error = %v", err)
 	}
-	if _, err := store.StageMessage(&assistant, MessageMeta{}); err != nil {
+	if _, err := store.StageMessage(&assistant, &MessageMeta{}); err != nil {
 		t.Fatalf("StageMessage(assistant) error = %v", err)
 	}
 

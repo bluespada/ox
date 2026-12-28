@@ -11,7 +11,7 @@ import (
 )
 
 func TestShouldShowSlashCommandsAndAcceptThemWithTab(t *testing.T) {
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 20})
 	defer h.Close()
 
@@ -27,7 +27,7 @@ func TestShouldShowSlashCommandsAndAcceptThemWithTab(t *testing.T) {
 }
 
 func TestShouldCloseTheMenuOnEscape(t *testing.T) {
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 20})
 	defer h.Close()
 
@@ -45,7 +45,7 @@ func TestShouldCloseTheMenuOnEscape(t *testing.T) {
 }
 
 func TestShouldRunTheSelectedCommandWithEnter(t *testing.T) {
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 20})
 	defer h.Close()
 
@@ -63,7 +63,7 @@ func TestShouldRunTheSelectedCommandWithEnter(t *testing.T) {
 }
 
 func TestShouldCompleteTheSelectedCommandWithTab(t *testing.T) {
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 20})
 	defer h.Close()
 
@@ -88,7 +88,7 @@ func TestShouldCoverTheStatusLineWhileTheCompletionMenuIsOpen(t *testing.T) {
 	})
 	tuistate.UI.Set(tuistate.UIState{Model: "openai/gpt", CWD: "/work"})
 
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 20})
 	defer h.Close()
 	if !h.WaitText("openai/gpt") {

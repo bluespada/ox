@@ -18,7 +18,7 @@ func TestShouldTrackTurnIndicatorFromTurnEvents(t *testing.T) {
 	previous := tuistate.Indicator.Get()
 	t.Cleanup(func() { tuistate.Indicator.Set(previous) })
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 
 	send := func(topic protocol.Topic, payload protocol.TurnEvent) {
 		t.Helper()
@@ -75,7 +75,7 @@ func TestShouldKeepUpdatingUsageInTheMountedIndicator(t *testing.T) {
 	previous := tuistate.Indicator.Get()
 	t.Cleanup(func() { tuistate.Indicator.Set(previous) })
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	send := func(topic protocol.Topic, payload protocol.TurnEvent) {
 		t.Helper()
 		envelope := protocol.Envelope{Channel: protocol.ChannelAgent, Topic: topic}
@@ -107,7 +107,7 @@ func TestShouldKeepUsageCountersWhileTranscriptStreams(t *testing.T) {
 	previous := tuistate.Indicator.Get()
 	t.Cleanup(func() { tuistate.Indicator.Set(previous) })
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	send := func(topic protocol.Topic, payload protocol.TurnEvent) {
 		t.Helper()
 		envelope := protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: "session-1", Topic: topic}
@@ -166,7 +166,7 @@ func TestShouldResetTheMountedUsageCountersOnTheNextTurn(t *testing.T) {
 	previous := tuistate.Indicator.Get()
 	t.Cleanup(func() { tuistate.Indicator.Set(previous) })
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	send := func(topic protocol.Topic, payload protocol.TurnEvent) {
 		t.Helper()
 		envelope := protocol.Envelope{Channel: protocol.ChannelAgent, Topic: topic}
@@ -202,7 +202,7 @@ func TestShouldUpdateIndicatorUsageFromTheHub(t *testing.T) {
 	previous := tuistate.Indicator.Get()
 	t.Cleanup(func() { tuistate.Indicator.Set(previous) })
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)

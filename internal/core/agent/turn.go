@@ -229,7 +229,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	turnCommitted := false
 	if t.Store != nil {
 		user := protocol.Message{Role: protocol.RoleUser, Text: t.UserText}
-		if _, err := t.Store.StageMessage(&user, sessions.MessageMeta{}); err != nil {
+		if _, err := t.Store.StageMessage(&user, &sessions.MessageMeta{}); err != nil {
 			finish(protocol.TopicTurnEnd, err.Error())
 			return nil, err
 		}
@@ -273,7 +273,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 			meta.ThinkingMs = thinkingMs
 			thinkingMs = 0
 		}
-		_, err := t.Store.StageMessage(&step.Message, meta)
+		_, err := t.Store.StageMessage(&step.Message, &meta)
 		return err
 	}
 	var tools []ModelTool

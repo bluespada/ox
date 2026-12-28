@@ -17,7 +17,7 @@ func TestShouldPublishSessionLifecycleOnItsChannel(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(t.TempDir())
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 	stream, unsubscribe := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent})
 	defer unsubscribe()
@@ -54,7 +54,7 @@ func TestShouldCancelTheSessionTurnThroughThePool(t *testing.T) {
 	defer hub.Close()
 	rt := newRuntimeService(t.TempDir())
 	defer rt.shutdown()
-	pool := newAgentPool(ctx, hub, rt, Options{})
+	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 	ref, err := pool.NewAgent(ctx, "", "", false, false)
 	if err != nil {

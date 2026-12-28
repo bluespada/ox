@@ -15,7 +15,7 @@ func TestShouldCompleteMentionsFromTheServerSearch(t *testing.T) {
 	fake.useHub(hub)
 	fake.mentions = []protocol.MentionFile{{Path: "cmd/ox/main.go"}}
 	server.RegisterActions(fake)
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
@@ -34,7 +34,7 @@ func TestShouldDebounceMentionSearches(t *testing.T) {
 	fake.useHub(hub)
 	fake.mentions = []protocol.MentionFile{{Path: "cmd/ox/main.go"}}
 	server.RegisterActions(fake)
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
@@ -64,7 +64,7 @@ func TestShouldDrillIntoAFolderWhenAcceptingAMentionDirectory(t *testing.T) {
 		"shared/": {{Path: "shared/pkg/"}, {Path: "shared/README.md"}},
 	}
 	server.RegisterActions(fake)
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)

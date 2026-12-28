@@ -51,6 +51,10 @@ func (a *replayActions) SetModel(context.Context, string, string, string) (proto
 	return protocol.ModelPayload{}, nil
 }
 
+func (a *replayActions) Models(context.Context, string, string) ([]protocol.ModelInfo, error) {
+	return nil, nil
+}
+
 func (a *replayActions) Cancel(context.Context, string) error {
 	return nil
 }
@@ -66,7 +70,7 @@ func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	staleEvent := stale.Marshal(protocol.TurnEvent{Topic: protocol.TopicTextDelta, Text: " stale"})
 	hub.Publish(&staleEvent)
 
-	app := NewTUI(Options{Dial: testDialer(mem)})
+	app := NewTUI(&Options{Dial: testDialer(mem)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client, err := app.dial(ctx)

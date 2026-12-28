@@ -11,7 +11,7 @@ import (
 func TestShouldWireLocalConnectionWhenSettingsDisableDaemon(t *testing.T) {
 	disabled := false
 	snapshot := &config.Snapshot{Settings: &config.Settings{Daemon: &config.Daemon{Enabled: &disabled}}}
-	app := NewApp(Options{})
+	app := NewApp(&Options{})
 	conn, err := app.wire(context.Background(), t.TempDir(), app.opts.DaemonEnabled(snapshot.Settings), snapshot)
 	if err != nil {
 		t.Fatalf("wire() error = %v", err)
@@ -29,7 +29,7 @@ func TestShouldWireLocalConnectionWhenSettingsDisableDaemon(t *testing.T) {
 
 func TestShouldWireDaemonConnectionWhenSettingsEnableDaemon(t *testing.T) {
 	snapshot := &config.Snapshot{Settings: &config.Settings{}}
-	app := NewApp(Options{})
+	app := NewApp(&Options{})
 	conn, err := app.wire(context.Background(), t.TempDir(), app.opts.DaemonEnabled(snapshot.Settings), snapshot)
 	if err != nil {
 		t.Fatalf("wire() error = %v", err)
@@ -42,7 +42,7 @@ func TestShouldWireDaemonConnectionWhenSettingsEnableDaemon(t *testing.T) {
 
 func TestShouldMapDaemonSettingsIntoStartOptions(t *testing.T) {
 	snapshot := &config.Snapshot{Settings: &config.Settings{Daemon: &config.Daemon{Type: config.DaemonIPC, Port: 9100}}}
-	app := NewApp(Options{})
+	app := NewApp(&Options{})
 	got := app.daemonOptions(snapshot)
 	want := DaemonOptions{Mode: config.DaemonIPC, Port: 9100}
 	if got != want {

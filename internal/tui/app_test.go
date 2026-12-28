@@ -14,7 +14,7 @@ import (
 func TestShouldToggleToolAndReasoningViewOnCtrlOAndCtrlT(t *testing.T) {
 	previous := state.View.Get()
 	t.Cleanup(func() { state.View.Set(previous) })
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	if !app.handleCompletionKey(ranch.Key{Code: ranch.KeyO, Mods: ranch.ModCtrl}) {
 		t.Fatal("Ctrl+O = unhandled, want the tool view toggled")
 	}
@@ -32,7 +32,7 @@ func TestShouldToggleToolAndReasoningViewOnCtrlOAndCtrlT(t *testing.T) {
 func TestShouldToggleViewOnCtrlOAndCtrlTKeys(t *testing.T) {
 	previous := state.View.Get()
 	t.Cleanup(func() { state.View.Set(previous) })
-	screen := NewTUI(Options{})
+	screen := NewTUI(&Options{})
 	h := rentest.Render(t, screen, rentest.Size{Width: 80, Height: 24})
 	defer h.Close()
 
@@ -51,7 +51,7 @@ func TestShouldRenderShellAndAppendSubmittedPrompt(t *testing.T) {
 	t.Cleanup(func() { state.UI.Set(previous) })
 	state.UI.Set(state.UIState{CWD: "/work", Model: "openai/gpt", Effort: "high"})
 
-	screen := NewTUI(Options{})
+	screen := NewTUI(&Options{})
 	h := rentest.Render(t, screen, rentest.Size{Width: 80, Height: 24})
 	defer h.Close()
 
@@ -66,7 +66,7 @@ func TestShouldRenderShellAndAppendSubmittedPrompt(t *testing.T) {
 }
 
 func TestShouldPrintResumeHintForTheLiveSession(t *testing.T) {
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	app.conn.Update(func(s *state.ClientState) {
 		s.Session = "0193a7b2-0000-7000-8000-000000000001"
 	})
@@ -79,7 +79,7 @@ func TestShouldPrintResumeHintForTheLiveSession(t *testing.T) {
 }
 
 func TestShouldNotPrintResumeHintWithoutASession(t *testing.T) {
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	var out bytes.Buffer
 	app.printResumeHint(&out)
 	if out.Len() != 0 {
@@ -88,7 +88,7 @@ func TestShouldNotPrintResumeHintWithoutASession(t *testing.T) {
 }
 
 func TestShouldRecordSessionFromEnvelope(t *testing.T) {
-	app := NewTUI(Options{})
+	app := NewTUI(&Options{})
 	ev := protocol.Envelope{Channel: protocol.ChannelAgent, Topic: protocol.TopicTextDelta, SessionID: "session-1"}
 	app.handleEnvelope(&ev)
 	if got := app.sessionID(); got != "session-1" {

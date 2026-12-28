@@ -22,7 +22,7 @@ func storeWithMessages(t *testing.T, messages ...protocol.Message) *Store {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	for i := range messages {
-		if _, err := store.AppendMessage(&messages[i], MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&messages[i], &MessageMeta{}); err != nil {
 			t.Fatalf("AppendMessage(%d) error = %v", i, err)
 		}
 	}
@@ -131,10 +131,10 @@ func TestShouldSummarizeWithPreviousSummaryWhenOneExists(t *testing.T) {
 	if _, err := store.Compact(context.Background(), 100, summarizer); err != nil {
 		t.Fatalf("first Compact() error = %v", err)
 	}
-	if _, err := store.AppendMessage(&protocol.Message{Role: protocol.RoleUser, Text: "next"}, MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(&protocol.Message{Role: protocol.RoleUser, Text: "next"}, &MessageMeta{}); err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}
-	if _, err := store.AppendMessage(&protocol.Message{Role: protocol.RoleAssistant, Text: longText(800)}, MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(&protocol.Message{Role: protocol.RoleAssistant, Text: longText(800)}, &MessageMeta{}); err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}
 	prep, err := store.PrepareCompaction(100)
@@ -261,7 +261,8 @@ func TestShouldCountKeptTranscriptRowsNotModelMessagesWhenToolEntriesKept(t *tes
 // assistant entry only when it carries text.
 func replayRows(saved []Entry) []string {
 	var rows []string
-	for _, entry := range saved {
+	for i := range saved {
+		entry := &saved[i]
 		if entry.Compaction != nil {
 			rows = append(rows, "compact")
 			continue

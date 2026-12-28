@@ -10,7 +10,7 @@ import (
 // start opens a fresh snapshot, a turn end clears it, and the events between
 // update the status label and token totals the way a live screen derives them
 // from the same events. A nil return means no turn is running.
-func nextTurnStatus(current *protocol.TurnStatus, ev protocol.TurnEvent, now time.Time) *protocol.TurnStatus {
+func nextTurnStatus(current *protocol.TurnStatus, ev *protocol.TurnEvent, now time.Time) *protocol.TurnStatus {
 	switch ev.Topic {
 	case protocol.TopicTurnStart:
 		return &protocol.TurnStatus{Status: protocol.StatusWorking, StartedMs: now.UnixMilli()}
@@ -18,7 +18,7 @@ func nextTurnStatus(current *protocol.TurnStatus, ev protocol.TurnEvent, now tim
 		return nil
 	}
 	if current == nil {
-		return current
+		return nil
 	}
 	switch ev.Topic {
 	case protocol.TopicReasoningDelta:

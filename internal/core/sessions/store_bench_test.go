@@ -26,7 +26,7 @@ func BenchmarkStoreAppend(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		message := protocol.Message{Role: protocol.RoleUser, Text: "hi"}
-		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&message, &MessageMeta{}); err != nil {
 			b.Fatalf("AppendMessage() error = %v", err)
 		}
 	}
@@ -40,7 +40,7 @@ func BenchmarkStoreTranscript(b *testing.B) {
 	b.Cleanup(func() { _ = store.Close() })
 	for range 500 {
 		message := protocol.Message{Role: protocol.RoleUser, Text: "hi"}
-		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&message, &MessageMeta{}); err != nil {
 			b.Fatalf("AppendMessage() error = %v", err)
 		}
 	}
@@ -73,7 +73,7 @@ func BenchmarkOpenStore(b *testing.B) {
 	}
 	for range 100 {
 		message := protocol.Message{Role: protocol.RoleUser, Text: "hi"}
-		if _, err := store.AppendMessage(&message, MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(&message, &MessageMeta{}); err != nil {
 			b.Fatalf("AppendMessage() error = %v", err)
 		}
 	}

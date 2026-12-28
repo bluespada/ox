@@ -228,11 +228,11 @@ func TestStoreBasics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateStore() error = %v", err)
 	}
-	first, err := store.AppendMessage(ptrMessage(userMessage("one")), MessageMeta{})
+	first, err := store.AppendMessage(ptrMessage(userMessage("one")), &MessageMeta{})
 	if err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}
-	if _, err := store.AppendMessage(ptrMessage(assistantMessage("two")), MessageMeta{Model: "m"}); err != nil {
+	if _, err := store.AppendMessage(ptrMessage(assistantMessage("two")), &MessageMeta{Model: "m"}); err != nil {
 		t.Fatalf("AppendMessage() error = %v", err)
 	}
 	want := []protocol.Message{userMessage("one"), assistantMessage("two")}
@@ -286,7 +286,7 @@ func TestStoreStageCommitDiscard(t *testing.T) {
 		t.Fatalf("CreateStore() error = %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if _, err := store.StageMessage(ptrMessage(userMessage("one")), MessageMeta{}); err != nil {
+	if _, err := store.StageMessage(ptrMessage(userMessage("one")), &MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(store.Entries()); got != 0 {
@@ -295,7 +295,7 @@ func TestStoreStageCommitDiscard(t *testing.T) {
 	if err := store.CommitTurn(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.StageMessage(ptrMessage(assistantMessage("two")), MessageMeta{}); err != nil {
+	if _, err := store.StageMessage(ptrMessage(assistantMessage("two")), &MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.DiscardTurn(); err != nil {
@@ -317,7 +317,7 @@ func TestStoreRewindAndFork(t *testing.T) {
 		if text == "two" || text == "four" {
 			message = assistantMessage(text)
 		}
-		if _, err := store.AppendMessage(ptrMessage(message), MessageMeta{}); err != nil {
+		if _, err := store.AppendMessage(ptrMessage(message), &MessageMeta{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -329,7 +329,7 @@ func TestStoreRewindAndFork(t *testing.T) {
 	if got := store.Transcript(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("transcript after rewind = %+v, want %+v", got, want)
 	}
-	if _, err := store.AppendMessage(ptrMessage(userMessage("alt")), MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(ptrMessage(userMessage("alt")), &MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	want = append(want, userMessage("alt"))
@@ -337,7 +337,7 @@ func TestStoreRewindAndFork(t *testing.T) {
 		t.Fatalf("transcript after branch = %+v, want %+v", got, want)
 	}
 	// Pending turns block fork.
-	if _, err := store.StageMessage(ptrMessage(userMessage("pending")), MessageMeta{}); err != nil {
+	if _, err := store.StageMessage(ptrMessage(userMessage("pending")), &MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Fork(store.LeafID()); !errors.Is(err, ErrTurnActive) {
