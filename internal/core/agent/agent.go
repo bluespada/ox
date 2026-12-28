@@ -31,6 +31,8 @@ type Step struct {
 	StopReason protocol.StopReason
 	Error      string
 	Usage      *protocol.Usage
+	// DurationMs is how long a tool call ran; zero for an assistant step.
+	DurationMs int64
 }
 
 // Agent runs provider streams and tool calls for one conversation.
@@ -43,6 +45,7 @@ type Agent struct {
 	steering       *Queue
 	followUp       *Queue
 	onDelivered    func(mode, text string)
+	now            func() time.Time
 
 	turnStop atomic.Pointer[context.CancelFunc]
 	canceled atomic.Bool
@@ -66,6 +69,10 @@ func New(id ID, opts *Options) *Agent {
 	if maxOutputChars == 0 {
 		maxOutputChars = runtime.DefaultMaxOutputChars
 	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Agent{
 		id:             id,
 		parent:         opts.ParentID,
@@ -75,6 +82,7 @@ func New(id ID, opts *Options) *Agent {
 		steering:       opts.Steering,
 		followUp:       opts.FollowUp,
 		onDelivered:    opts.OnDelivered,
+		now:            now,
 	}
 }
 
@@ -179,13 +187,13 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *protocol.Reque
 					return nil, err
 				}
 			}
-			started := time.Now()
+			started := a.now()
 			message, err := a.callTool(turnCtx, call)
 			end := protocol.Event{
 				Type:       protocol.EventToolCallEnd,
 				ToolCall:   &call,
 				Result:     message.Text,
-				DurationMs: time.Since(started).Milliseconds(),
+				DurationMs: a.now().Sub(started).Milliseconds(),
 			}
 			if message.IsError {
 				end.Result = ""
@@ -199,7 +207,7 @@ func (a *Agent) Run(ctx context.Context, stream StreamFunc, base *protocol.Reque
 					return nil, err
 				}
 			}
-			step := Step{Message: message}
+			step := Step{Message: message, DurationMs: end.DurationMs}
 			steps = append(steps, step)
 			if a.onStep != nil {
 				if err := a.onStep(step); err != nil {

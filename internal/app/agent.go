@@ -15,17 +15,17 @@ import (
 
 // agentService is the live agent of one session: its ID is the session ID, so
 // the pool, the event channel, and the unary actions all address it by that
-// one value. The session store itself is created on the first turn, seeded
-// with the same ID, so merely attaching leaves nothing on disk.
+// one value. The session store is created on the first turn or first
+// selection, seeded with the same ID, so merely attaching leaves nothing on
+// disk. The session's model and effort live in the session manager, not here.
 type agentService struct {
-	session   string
-	sessions  *agent.SessionManager
-	hub       *transport.Hub
-	service   *agent.Service
-	prompts   atomic.Pointer[promptSnapshot]
-	selection atomic.Pointer[protocol.ModelPayload]
-	cancel    context.CancelFunc
-	closeOne  sync.Once
+	session  string
+	sessions *agent.SessionManager
+	hub      *transport.Hub
+	service  *agent.Service
+	prompts  atomic.Pointer[promptSnapshot]
+	cancel   context.CancelFunc
+	closeOne sync.Once
 }
 
 // startAgentService starts the live agent for sessionID. reopen opens the
@@ -63,26 +63,22 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 			}).Marshal(ev)
 			hub.Publish(&message)
 		},
-		Setup: turnSetup(rt, &s.selection, &s.prompts),
+		Setup: turnSetup(rt, sessionsMgr, &s.prompts),
 	})
 	return s, nil
 }
 
 // turnSetup resolves each turn's model, effort, system prompt, provider, and
-// cost. The session's stored selection wins when set; otherwise config
-// defaults apply. Config is reloaded every turn, so edits land on the next
-// turn.
-func turnSetup(rt *runtimeService, selection *atomic.Pointer[protocol.ModelPayload], prompts *atomic.Pointer[promptSnapshot]) func() (agent.TurnSetup, error) {
+// cost. The session's saved selection wins when set; otherwise config defaults
+// apply. Config is reloaded every turn, so edits land on the next turn.
+func turnSetup(rt *runtimeService, sessions *agent.SessionManager, prompts *atomic.Pointer[promptSnapshot]) func() (agent.TurnSetup, error) {
 	return func() (agent.TurnSetup, error) {
 		snapshot, err := config.Load(rt.cwd)
 		if err != nil {
 			return agent.TurnSetup{}, err
 		}
-		model, effort := "", ""
-		if current := selection.Load(); current != nil {
-			model, effort = current.Model, current.Effort
-		}
-		sel, err := config.Select(snapshot, model, effort)
+		current := sessions.Selection()
+		sel, err := config.Select(snapshot, current.Model, current.Effort)
 		if err != nil {
 			return agent.TurnSetup{}, err
 		}

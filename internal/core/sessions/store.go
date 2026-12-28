@@ -60,6 +60,9 @@ type messageData struct {
 	StopReason protocol.StopReason `json:"stopReason,omitempty"`
 	Error      string              `json:"error,omitempty"`
 	Usage      *protocol.Usage     `json:"usage,omitempty"`
+	ThinkingMs int64               `json:"thinkingMs,omitempty"`
+	ToolMs     int64               `json:"toolMs,omitempty"`
+	TurnMs     int64               `json:"turnMs,omitempty"`
 }
 
 var sessionMetaDefinition = &DocDefinition{
@@ -474,7 +477,21 @@ func (s *Store) StageMessage(message *protocol.Message, meta MessageMeta) (Entry
 		StopReason: meta.StopReason,
 		Error:      meta.Error,
 		Usage:      cloneUsagePointer(meta.Usage),
+		ThinkingMs: meta.ThinkingMs,
+		ToolMs:     meta.ToolMs,
+		TurnMs:     meta.TurnMs,
 	}, nil
+}
+
+// StageTurnDuration records how long the pending turn has run so far on its
+// last staged message. The next CommitTurn persists it as the turn's total;
+// a call with nothing staged does nothing.
+func (s *Store) StageTurnDuration(ms int64) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if n := len(s.pending); n > 0 {
+		s.pending[n-1].meta.TurnMs = ms
+	}
 }
 
 // CommitTurn commits every staged message as one atomic batch.
@@ -538,6 +555,9 @@ func (s *Store) LiveEntries() []Entry {
 			StopReason: meta.StopReason,
 			Error:      meta.Error,
 			Usage:      cloneUsagePointer(meta.Usage),
+			ThinkingMs: meta.ThinkingMs,
+			ToolMs:     meta.ToolMs,
+			TurnMs:     meta.TurnMs,
 		})
 	}
 	return entries
@@ -980,6 +1000,9 @@ func entryProjection(record *EntryRecord) Entry {
 		StopReason: data.StopReason,
 		Error:      data.Error,
 		Usage:      cloneUsagePointer(data.Usage),
+		ThinkingMs: data.ThinkingMs,
+		ToolMs:     data.ToolMs,
+		TurnMs:     data.TurnMs,
 		Compaction: compaction,
 	}
 }
@@ -995,6 +1018,9 @@ func encodeMessageDataAt(meta MessageMeta, now time.Time) json.RawMessage {
 		StopReason: meta.StopReason,
 		Error:      meta.Error,
 		Usage:      cloneUsagePointer(meta.Usage),
+		ThinkingMs: meta.ThinkingMs,
+		ToolMs:     meta.ToolMs,
+		TurnMs:     meta.TurnMs,
 	}
 	encoded, _ := json.Marshal(data)
 	return encoded

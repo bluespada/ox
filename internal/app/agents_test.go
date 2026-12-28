@@ -281,15 +281,15 @@ func TestShouldReplayDurableTranscriptForAgentBoundToSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
-	items, err := pool.Transcript(ctx, ref.SessionID)
+	view, err := pool.Transcript(ctx, ref.SessionID)
 	if err != nil {
 		t.Fatalf("Transcript() error = %v", err)
 	}
-	want := []protocol.TranscriptItem{
+	want := protocol.TranscriptView{Items: []protocol.TranscriptItem{
 		{Kind: protocol.TranscriptUser, Text: "hello"},
 		{Kind: protocol.TranscriptAssistant, Text: "world"},
-	}
-	if !reflect.DeepEqual(items, want) {
-		t.Fatalf("Transcript() = %+v, want %+v", items, want)
+	}}
+	if !reflect.DeepEqual(view, want) {
+		t.Fatalf("Transcript() = %+v, want %+v", view, want)
 	}
 }

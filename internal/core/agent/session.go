@@ -45,11 +45,13 @@ type sessionSlot struct {
 }
 
 // SessionManager owns which sessions.Store is active for one agent: creation
-// on first use, close, new, resume, and lookup by exact, prefix, or unique
-// substring query. It is safe for concurrent use and takes no locks.
+// on first use, close, new, resume, the session's model and effort selection,
+// and lookup by exact, prefix, or unique substring query. It is safe for
+// concurrent use and takes no locks.
 type SessionManager struct {
-	cfg  SessionConfig
-	slot atomic.Pointer[sessionSlot]
+	cfg       SessionConfig
+	slot      atomic.Pointer[sessionSlot]
+	selection SelectionStore
 }
 
 // NewSessionManager builds a manager with no active store.
@@ -98,13 +100,38 @@ func (m *SessionManager) Ensure() (*sessions.Store, error) {
 }
 
 // Adopt makes an already-open store the active session, closing any previous
-// one. A caller that opened the store itself, such as a daemon restoring a
-// session, hands ownership to the manager this way.
+// one and loading the store's saved selection. A caller that opened the store
+// itself, such as a daemon restoring a session, hands ownership to the manager
+// this way.
 func (m *SessionManager) Adopt(store *sessions.Store) {
 	previous := m.slot.Swap(&sessionSlot{store: store})
 	if previous != nil && previous.store != store {
 		_ = previous.store.Close()
 	}
+	m.selection.store(Selection{Model: store.Model(), Effort: store.Effort()})
+}
+
+// Selection returns the session's current model and effort: the last choice
+// saved on the session, or the zero value when the session follows the
+// configured defaults.
+func (m *SessionManager) Selection() Selection {
+	return m.selection.Override()
+}
+
+// SetSelection records the session's model and effort choice in the session
+// meta doc, creating the session store on first use so a choice made before
+// the first turn survives a resume. A failed write leaves the current
+// selection unchanged.
+func (m *SessionManager) SetSelection(model, effort string) error {
+	store, err := m.Ensure()
+	if err != nil {
+		return err
+	}
+	if err := store.SetSessionSettings(model, effort); err != nil {
+		return err
+	}
+	m.selection.store(Selection{Model: store.Model(), Effort: store.Effort()})
+	return nil
 }
 
 // Active returns the current store without creating one.
@@ -115,12 +142,13 @@ func (m *SessionManager) Active() *sessions.Store {
 	return nil
 }
 
-// Close closes and clears the active store.
+// Close closes and clears the active store and its selection.
 func (m *SessionManager) Close() {
 	previous := m.slot.Swap(nil)
 	if previous != nil && previous.store != nil {
 		_ = previous.store.Close()
 	}
+	m.selection.Clear()
 }
 
 // New ends the active session so the next turn starts a fresh one.

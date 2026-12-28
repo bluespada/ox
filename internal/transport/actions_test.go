@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +20,11 @@ type fakeActions struct {
 	text         string
 	model        string
 	effort       string
+	refModel     string
+	refEffort    string
 	err          error
 	items        []protocol.TranscriptItem
+	turn         *protocol.TurnStatus
 	skills       []protocol.Skill
 	mentions     []protocol.MentionFile
 	mentionQuery string
@@ -38,15 +42,15 @@ func (f *fakeActions) NewAgent(_ context.Context, parentID, sessionID string, re
 	if f.err != nil {
 		return protocol.AgentRef{}, f.err
 	}
-	return protocol.AgentRef{SessionID: sessionID, Seq: 7}, nil
+	return protocol.AgentRef{SessionID: sessionID, Seq: 7, Model: f.refModel, Effort: f.refEffort}, nil
 }
 
-func (f *fakeActions) Transcript(_ context.Context, sessionID string) ([]protocol.TranscriptItem, error) {
+func (f *fakeActions) Transcript(_ context.Context, sessionID string) (protocol.TranscriptView, error) {
 	f.sessionID = sessionID
 	if f.err != nil {
-		return nil, f.err
+		return protocol.TranscriptView{}, f.err
 	}
-	return f.items, nil
+	return protocol.TranscriptView{Items: f.items, Turn: f.turn}, nil
 }
 
 func (f *fakeActions) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
@@ -219,7 +223,7 @@ func TestShouldCreateAgentThroughActionsRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.RegisterActions(&fakeActions{})
+	server.RegisterActions(&fakeActions{refModel: "openai/gpt", refEffort: "high"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
@@ -236,8 +240,8 @@ func TestShouldCreateAgentThroughActionsRPC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
-	if ref.SessionID != "session-1" || ref.Seq != 7 {
-		t.Fatalf("ref = %+v, want session-1 seq 7", ref)
+	if ref.SessionID != "session-1" || ref.Seq != 7 || ref.Model != "openai/gpt" || ref.Effort != "high" {
+		t.Fatalf("ref = %+v, want session-1 seq 7 openai/gpt high", ref)
 	}
 }
 
@@ -254,10 +258,15 @@ func TestShouldReturnTranscriptThroughActionsRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actions := &fakeActions{items: []protocol.TranscriptItem{
-		{Kind: protocol.TranscriptUser, Text: "hi"},
-		{Kind: protocol.TranscriptTool, Name: "read", Text: "ok"},
-	}}
+	actions := &fakeActions{
+		items: []protocol.TranscriptItem{
+			{Kind: protocol.TranscriptUser, Text: "hi"},
+			{Kind: protocol.TranscriptReasoning, Text: "think", ThinkingMs: 1200},
+			{Kind: protocol.TranscriptTool, Name: "read", Text: "ok", ToolMs: 700},
+			{Kind: protocol.TranscriptAssistant, Text: "done", TurnMs: 3400},
+		},
+		turn: &protocol.TurnStatus{Status: "reasoning", Input: 1200, Output: 340, StartedMs: 1700000000000},
+	}
 	server.RegisterActions(actions)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -271,15 +280,24 @@ func TestShouldReturnTranscriptThroughActionsRPC(t *testing.T) {
 	defer client.Close()
 	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer callCancel()
-	items, err := client.Transcript(callCtx, "session-1")
+	view, err := client.Transcript(callCtx, "session-1")
 	if err != nil {
 		t.Fatalf("Transcript() error = %v", err)
 	}
 	if actions.sessionID != "session-1" {
 		t.Fatalf("transcript session = %q, want session-1", actions.sessionID)
 	}
-	if len(items) != 2 || items[0].Kind != protocol.TranscriptUser || items[1].Name != "read" {
-		t.Fatalf("transcript items = %+v, want user row and read tool row", items)
+	want := protocol.TranscriptView{
+		Items: []protocol.TranscriptItem{
+			{Kind: protocol.TranscriptUser, Text: "hi"},
+			{Kind: protocol.TranscriptReasoning, Text: "think", ThinkingMs: 1200},
+			{Kind: protocol.TranscriptTool, Name: "read", Text: "ok", ToolMs: 700},
+			{Kind: protocol.TranscriptAssistant, Text: "done", TurnMs: 3400},
+		},
+		Turn: &protocol.TurnStatus{Status: "reasoning", Input: 1200, Output: 340, StartedMs: 1700000000000},
+	}
+	if !reflect.DeepEqual(view, want) {
+		t.Fatalf("Transcript() = %+v, want %+v", view, want)
 	}
 }
 

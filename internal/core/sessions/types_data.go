@@ -443,6 +443,12 @@ type Entry struct {
 	StopReason protocol.StopReason
 	Error      string
 	Usage      *protocol.Usage
+	// ThinkingMs is how long the model reasoned before answering, on an
+	// assistant entry. ToolMs is how long a tool call ran, on a tool entry.
+	// TurnMs is the whole turn's elapsed time, on the last entry of the turn.
+	ThinkingMs int64
+	ToolMs     int64
+	TurnMs     int64
 
 	// Compaction, when Type is "compaction", carries the summary and the
 	// token counts the compaction recorded.
@@ -462,4 +468,7 @@ type MessageMeta struct {
 	StopReason protocol.StopReason
 	Error      string
 	Usage      *protocol.Usage
+	ThinkingMs int64
+	ToolMs     int64
+	TurnMs     int64
 }

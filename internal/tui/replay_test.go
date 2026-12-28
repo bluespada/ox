@@ -14,6 +14,8 @@ import (
 type replayActions struct {
 	hub        *transport.Hub
 	transcript []protocol.TranscriptItem
+	selection  protocol.ModelPayload
+	turn       *protocol.TurnStatus
 }
 
 func (a *replayActions) SubmitInput(context.Context, string, string) (uint64, error) {
@@ -21,11 +23,16 @@ func (a *replayActions) SubmitInput(context.Context, string, string) (uint64, er
 }
 
 func (a *replayActions) NewAgent(context.Context, string, string, bool, bool) (protocol.AgentRef, error) {
-	return protocol.AgentRef{SessionID: "session-1", Seq: a.hub.Seq(protocol.ChannelAgent)}, nil
+	return protocol.AgentRef{
+		SessionID: "session-1",
+		Seq:       a.hub.Seq(protocol.ChannelAgent),
+		Model:     a.selection.Model,
+		Effort:    a.selection.Effort,
+	}, nil
 }
 
-func (a *replayActions) Transcript(context.Context, string) ([]protocol.TranscriptItem, error) {
-	return a.transcript, nil
+func (a *replayActions) Transcript(context.Context, string) (protocol.TranscriptView, error) {
+	return protocol.TranscriptView{Items: a.transcript, Turn: a.turn}, nil
 }
 
 func (a *replayActions) Reload(context.Context) (int, error) {

@@ -20,7 +20,7 @@ import (
 type Actions interface {
 	SubmitInput(ctx context.Context, sessionID, text string) (uint64, error)
 	NewAgent(ctx context.Context, parentSessionID, sessionID string, resume, noSession bool) (protocol.AgentRef, error)
-	Transcript(ctx context.Context, sessionID string) ([]protocol.TranscriptItem, error)
+	Transcript(ctx context.Context, sessionID string) (protocol.TranscriptView, error)
 	Skills(ctx context.Context, sessionID string) ([]protocol.Skill, error)
 	Mentions(ctx context.Context, sessionID, query string, limit int) ([]protocol.MentionFile, error)
 	Reload(ctx context.Context) (int, error)
@@ -47,20 +47,37 @@ func (s *actionsService) NewAgent(ctx context.Context, req *pb.NewAgentRequest) 
 	if err != nil {
 		return nil, err
 	}
-	return &pb.NewAgentResponse{SessionId: ref.SessionID, Seq: ref.Seq}, nil
+	return &pb.NewAgentResponse{SessionId: ref.SessionID, Seq: ref.Seq, Model: ref.Model, Effort: ref.Effort}, nil
 }
 
 // Transcript implements pb.ActionsService.
 func (s *actionsService) Transcript(ctx context.Context, req *pb.TranscriptRequest) (*pb.TranscriptResponse, error) {
-	items, err := s.actions.Transcript(ctx, req.GetSessionId())
+	view, err := s.actions.Transcript(ctx, req.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*pb.TranscriptItem, 0, len(items))
-	for _, item := range items {
-		out = append(out, &pb.TranscriptItem{Kind: item.Kind, Name: item.Name, Text: item.Text, Args: item.Args})
+	out := make([]*pb.TranscriptItem, 0, len(view.Items))
+	for _, item := range view.Items {
+		out = append(out, &pb.TranscriptItem{
+			Kind:       item.Kind,
+			Name:       item.Name,
+			Text:       item.Text,
+			Args:       item.Args,
+			ThinkingMs: item.ThinkingMs,
+			ToolMs:     item.ToolMs,
+			TurnMs:     item.TurnMs,
+		})
 	}
-	return &pb.TranscriptResponse{Items: out}, nil
+	resp := &pb.TranscriptResponse{Items: out}
+	if view.Turn != nil {
+		resp.Turn = &pb.TurnStatus{
+			Status:    view.Turn.Status,
+			Input:     int64(view.Turn.Input),
+			Output:    int64(view.Turn.Output),
+			StartedMs: view.Turn.StartedMs,
+		}
+	}
+	return resp, nil
 }
 
 // Skills implements pb.ActionsService.
@@ -149,23 +166,46 @@ func (c *Client) NewAgent(ctx context.Context, parentSessionID, sessionID string
 		rpcLog.Warnf("new agent: %v", err)
 		return protocol.AgentRef{}, err
 	}
-	return protocol.AgentRef{SessionID: resp.GetSessionId(), Seq: resp.GetSeq()}, nil
+	return protocol.AgentRef{
+		SessionID: resp.GetSessionId(),
+		Seq:       resp.GetSeq(),
+		Model:     resp.GetModel(),
+		Effort:    resp.GetEffort(),
+	}, nil
 }
 
-// Transcript fetches the stored transcript rows of the session so an attaching
-// client can replay the earlier turns before it subscribes to new events.
-func (c *Client) Transcript(ctx context.Context, sessionID string) ([]protocol.TranscriptItem, error) {
+// Transcript fetches the stored transcript rows of the session and the status
+// of a turn still running, so an attaching client can replay earlier turns and
+// restore the indicator before it subscribes to new events.
+func (c *Client) Transcript(ctx context.Context, sessionID string) (protocol.TranscriptView, error) {
 	rpcLog.Infof("transcript session=%s", sessionID)
 	resp, err := c.actions.Transcript(ctx, &pb.TranscriptRequest{SessionId: sessionID})
 	if err != nil {
 		rpcLog.Warnf("transcript: %v", err)
-		return nil, err
+		return protocol.TranscriptView{}, err
 	}
 	items := make([]protocol.TranscriptItem, 0, len(resp.GetItems()))
 	for _, item := range resp.GetItems() {
-		items = append(items, protocol.TranscriptItem{Kind: item.GetKind(), Name: item.GetName(), Text: item.GetText(), Args: item.GetArgs()})
+		items = append(items, protocol.TranscriptItem{
+			Kind:       item.GetKind(),
+			Name:       item.GetName(),
+			Text:       item.GetText(),
+			Args:       item.GetArgs(),
+			ThinkingMs: item.GetThinkingMs(),
+			ToolMs:     item.GetToolMs(),
+			TurnMs:     item.GetTurnMs(),
+		})
 	}
-	return items, nil
+	view := protocol.TranscriptView{Items: items}
+	if turn := resp.GetTurn(); turn != nil {
+		view.Turn = &protocol.TurnStatus{
+			Status:    turn.GetStatus(),
+			Input:     int(turn.GetInput()),
+			Output:    int(turn.GetOutput()),
+			StartedMs: turn.GetStartedMs(),
+		}
+	}
+	return view, nil
 }
 
 // Skills fetches the skills the session's prompt snapshot can invoke, so the

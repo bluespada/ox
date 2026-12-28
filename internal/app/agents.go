@@ -124,9 +124,16 @@ func (p *agentPool) publishLifecycle(sessionID string, topic protocol.Topic) {
 
 // acquireRef builds the reference a client subscribes from: the session
 // channel sequence now marks the point after the replayed transcript, so the
-// hub's ring does not send already-replayed turns again.
+// hub's ring does not send already-replayed turns again. The session's saved
+// selection rides along so a resumed screen shows the model and effort the
+// session last used.
 func (p *agentPool) acquireRef(svc *agentService) protocol.AgentRef {
-	ref := protocol.AgentRef{SessionID: svc.session}
+	selection := svc.sessions.Selection()
+	ref := protocol.AgentRef{
+		SessionID: svc.session,
+		Model:     selection.Model,
+		Effort:    selection.Effort,
+	}
 	if p.hub != nil {
 		ref.Seq = p.hub.Seq(protocol.ChannelAgent)
 	}
@@ -134,13 +141,14 @@ func (p *agentPool) acquireRef(svc *agentService) protocol.AgentRef {
 }
 
 // Transcript implements transport.Actions: it returns the stored rows of the
-// session so a client attaching to it can replay the conversation.
-func (p *agentPool) Transcript(_ context.Context, sessionID string) ([]protocol.TranscriptItem, error) {
+// session and the status of a turn still running, so a client attaching to it
+// can replay the conversation and restore its indicator.
+func (p *agentPool) Transcript(_ context.Context, sessionID string) (protocol.TranscriptView, error) {
 	p.mu.RLock()
 	svc := p.agents[sessionID]
 	p.mu.RUnlock()
 	if svc == nil {
-		return nil, errors.New("app: unknown session " + sessionID)
+		return protocol.TranscriptView{}, errors.New("app: unknown session " + sessionID)
 	}
 	return svc.service.Transcript(), nil
 }
@@ -189,10 +197,10 @@ func (p *agentPool) Mentions(_ context.Context, sessionID, query string, limit i
 	return out, nil
 }
 
-// SetModel implements transport.Actions: it validates and stores the session's
-// model ref and effort level, publishes the resolved selection on the session
-// channel, and returns it. An empty model or effort falls back to the
-// configured default.
+// SetModel implements transport.Actions: it validates the session's model ref
+// and effort level, saves the resolved pair on the session, publishes it on
+// the session channel, and returns it. An empty model or effort falls back to
+// the configured default.
 func (p *agentPool) SetModel(_ context.Context, sessionID, model, effort string) (protocol.ModelPayload, error) {
 	p.mu.RLock()
 	svc := p.agents[sessionID]
@@ -204,7 +212,9 @@ func (p *agentPool) SetModel(_ context.Context, sessionID, model, effort string)
 	if err != nil {
 		return protocol.ModelPayload{}, err
 	}
-	svc.selection.Store(&selection)
+	if err := svc.sessions.SetSelection(selection.Model, selection.Effort); err != nil {
+		return protocol.ModelPayload{}, err
+	}
 	if p.hub != nil {
 		message := (&protocol.Envelope{
 			Channel:   protocol.ChannelAgent,

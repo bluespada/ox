@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/protocol"
@@ -33,20 +34,25 @@ type ServiceOptions struct {
 	// Sessions owns this agent's active session store. Nil keeps history in
 	// memory only.
 	Sessions *SessionManager
+	// Now is the clock for the active turn snapshot and turn durations; nil
+	// uses time.Now.
+	Now func() time.Time
 }
 
 // Service owns one agent's conversation history and runs submitted prompts in
 // order. Wiring supplies Setup and Emit; Service owns the turn loop.
 type Service struct {
-	opts     ServiceOptions
-	ctx      context.Context
-	cancel   context.CancelFunc
-	jobs     chan string
-	nextSeq  atomic.Uint64
-	wg       sync.WaitGroup
-	history  []protocol.Message
-	turnStop atomic.Pointer[context.CancelFunc]
-	closeOne sync.Once
+	opts       ServiceOptions
+	ctx        context.Context
+	cancel     context.CancelFunc
+	jobs       chan string
+	nextSeq    atomic.Uint64
+	wg         sync.WaitGroup
+	history    []protocol.Message
+	turnStop   atomic.Pointer[context.CancelFunc]
+	activeTurn atomic.Pointer[protocol.TurnStatus]
+	now        func() time.Time
+	closeOne   sync.Once
 }
 
 // ErrServiceClosed means the agent service is shutting down.
@@ -58,7 +64,11 @@ func NewService(ctx context.Context, opts ServiceOptions) *Service {
 		ctx = context.Background()
 	}
 	sctx, cancel := context.WithCancel(ctx)
-	s := &Service{opts: opts, ctx: sctx, cancel: cancel, jobs: make(chan string, 16)}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	s := &Service{opts: opts, ctx: sctx, cancel: cancel, jobs: make(chan string, 16), now: now}
 	logScope.Infof("id=%s service start", opts.ID)
 	s.wg.Add(1)
 	go func() {
@@ -122,6 +132,10 @@ func (s *Service) Close() {
 }
 
 func (s *Service) emit(ev *protocol.TurnEvent) {
+	current := s.activeTurn.Load()
+	if next := nextTurnStatus(current, *ev, s.now()); next != current {
+		s.activeTurn.Store(next)
+	}
 	if s.opts.Emit != nil {
 		s.opts.Emit(*ev)
 	}
@@ -169,6 +183,7 @@ func (s *Service) runTurn(text string) {
 		ContextWindow: setup.ContextWindow,
 		Cost:          setup.Cost,
 		Borrow:        setup.Borrow,
+		Now:           s.now,
 	}
 	steps, err := RunTurn(turnCtx, &turn, DiscardOutput{})
 	if err != nil {

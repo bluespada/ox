@@ -71,15 +71,6 @@ func TestShouldTrackTurnIndicatorFromTurnEvents(t *testing.T) {
 	}
 }
 
-func TestShouldUseTheToolNameWhenCodemodeHasNoStatus(t *testing.T) {
-	if got := toolStatus("codemode", json.RawMessage(`{"code":"1+1"}`)); got != "codemode" {
-		t.Fatalf("toolStatus = %q, want codemode", got)
-	}
-	if got := toolStatus("", nil); got != tuistate.StatusWorking {
-		t.Fatalf("toolStatus = %q, want working", got)
-	}
-}
-
 func TestShouldKeepUpdatingUsageInTheMountedIndicator(t *testing.T) {
 	previous := tuistate.Indicator.Get()
 	t.Cleanup(func() { tuistate.Indicator.Set(previous) })

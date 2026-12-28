@@ -111,6 +111,9 @@ type Turn struct {
 	ContextWindow int
 	// Cost prices one response at the model's rates; nil leaves cost unset.
 	Cost func(usage *protocol.Usage) *protocol.Cost
+	// Now is the clock for turn, reasoning, and tool durations; nil uses
+	// time.Now.
+	Now func() time.Time
 }
 
 // RunTurn runs one turn: it publishes the turn's events, runs the agent until
@@ -120,7 +123,11 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	if out == nil {
 		out = DiscardOutput{}
 	}
-	started := time.Now()
+	now := t.Now
+	if now == nil {
+		now = time.Now
+	}
+	started := now()
 	var turnUsage protocol.Usage
 	seq := t.Seq
 	if seq == nil {
@@ -140,7 +147,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 			return
 		}
 		ended = true
-		publish(protocol.TurnEvent{Topic: topic, Error: errText, DurationMs: time.Since(started).Milliseconds()})
+		publish(protocol.TurnEvent{Topic: topic, Error: errText, DurationMs: now().Sub(started).Milliseconds()})
 	}
 	// Every return path ends the turn, so a client's turn indicator never stays
 	// active with the counters of a turn that already failed.
@@ -150,11 +157,23 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		}
 	}()
 	printed := false
+	var reasoningStart time.Time
+	var thinkingMs int64
+	endReasoning := func() {
+		if reasoningStart.IsZero() {
+			return
+		}
+		thinkingMs += now().Sub(reasoningStart).Milliseconds()
+		reasoningStart = time.Time{}
+	}
 	onEvent := func(ev protocol.Event) error {
 		switch ev.Type {
 		case protocol.EventReasoningDelta:
 			if ev.Delta == "" {
 				return nil
+			}
+			if reasoningStart.IsZero() {
+				reasoningStart = now()
 			}
 			publish(protocol.TurnEvent{Topic: protocol.EventReasoningDelta, Text: ev.Delta})
 			return nil
@@ -162,6 +181,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 			if ev.Delta == "" {
 				return nil
 			}
+			endReasoning()
 			publish(protocol.TurnEvent{Topic: protocol.EventTextDelta, Text: ev.Delta})
 			if err := out.Text(ev.Delta); err != nil {
 				return err
@@ -173,6 +193,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: ev.Usage, TurnUsage: &total})
 			}
 		case protocol.EventDone, protocol.EventError:
+			endReasoning()
 			done := protocol.TurnEvent{Topic: protocol.Topic(ev.Type), Error: ev.Error}
 			if ev.Message != nil {
 				done.Message = ev.Message.Text
@@ -187,6 +208,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 			if ev.ToolCall == nil {
 				return nil
 			}
+			endReasoning()
 			publish(protocol.TurnEvent{Topic: protocol.EventToolCallStart, Name: ev.ToolCall.Name, Arguments: ev.ToolCall.Arguments})
 			return out.ToolStart(ev.ToolCall.Name, string(ev.ToolCall.Arguments))
 		case protocol.EventToolCallEnd:
@@ -244,6 +266,12 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 			StopReason: step.StopReason,
 			Error:      step.Error,
 			Usage:      step.Usage,
+			ToolMs:     step.DurationMs,
+		}
+		if step.Message.Role == protocol.RoleAssistant {
+			endReasoning()
+			meta.ThinkingMs = thinkingMs
+			thinkingMs = 0
 		}
 		_, err := t.Store.StageMessage(&step.Message, meta)
 		return err
@@ -267,6 +295,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		Steering:    t.Hooks.Steering,
 		FollowUp:    t.Hooks.FollowUp,
 		OnDelivered: t.Hooks.OnDelivered,
+		Now:         t.Now,
 	})
 	if t.Hooks.OnAgent != nil {
 		t.Hooks.OnAgent(built)
@@ -284,6 +313,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		return nil, err
 	}
 	if t.Store != nil {
+		t.Store.StageTurnDuration(now().Sub(started).Milliseconds())
 		if err := t.Store.CommitTurn(); err != nil {
 			finish(protocol.TopicTurnEnd, err.Error())
 			return nil, err

@@ -19,14 +19,15 @@ func ResolveSelection(override, flag, defaults Selection) Selection {
 	}
 }
 
-// SelectionStore holds the runtime overrides chosen for the active session:
-// the /model and /effort choices, empty when the session follows the flag
-// or the configured default. It is safe for concurrent use and takes no locks.
+// SelectionStore holds the model and effort chosen for the active session:
+// the /model and /effort or --model and --effort choices, empty when the
+// session follows the configured default. It is safe for concurrent use and
+// takes no locks.
 type SelectionStore struct {
 	state atomic.Pointer[Selection]
 }
 
-// Override returns the current override.
+// Override returns the current selection.
 func (s *SelectionStore) Override() Selection {
 	if p := s.state.Load(); p != nil {
 		return *p

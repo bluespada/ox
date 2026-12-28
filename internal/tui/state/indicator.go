@@ -1,12 +1,16 @@
 package state
 
-import "github.com/bluespada/ranch"
+import (
+	"github.com/bluespada/ranch"
+
+	"github.com/bluespada/ox/internal/protocol"
+)
 
 // Turn status labels the indicator shows while a turn runs. A tool call
 // replaces the status with its own reported status.
 const (
-	StatusWorking   = "working"
-	StatusReasoning = "reasoning"
+	StatusWorking   = protocol.StatusWorking
+	StatusReasoning = protocol.StatusReasoning
 )
 
 // IndicatorState is the live turn indicator state in the TUI's global state:

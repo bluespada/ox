@@ -47,6 +47,8 @@ message NewAgentRequest {
 message NewAgentResponse {
   string session_id = 1;
   uint64 seq = 2;
+  string model = 3;
+  string effort = 4;
 }
 
 message TranscriptRequest {
@@ -58,10 +60,21 @@ message TranscriptItem {
   string name = 2;
   string text = 3;
   string args = 4;
+  int64 thinking_ms = 5;
+  int64 tool_ms = 6;
+  int64 turn_ms = 7;
 }
 
 message TranscriptResponse {
   repeated TranscriptItem items = 1;
+  TurnStatus turn = 2;
+}
+
+message TurnStatus {
+  string status = 1;
+  int64 input = 2;
+  int64 output = 3;
+  int64 started_ms = 4;
 }
 
 message SkillsRequest {

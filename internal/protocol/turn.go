@@ -1,6 +1,36 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
+
+// Turn status labels the indicator shows while a turn runs. A tool call
+// replaces the status with its own reported status.
+const (
+	StatusWorking   = "working"
+	StatusReasoning = "reasoning"
+)
+
+// ToolStatus returns the status text a tool call reports. codemode carries a
+// short status argument in its JSON arguments; any other tool falls back to
+// its name, and an anonymous call keeps the working label.
+func ToolStatus(name string, arguments json.RawMessage) string {
+	if len(arguments) > 0 {
+		var args struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(arguments, &args); err == nil {
+			if status := strings.TrimSpace(args.Status); status != "" {
+				return status
+			}
+		}
+	}
+	if name != "" {
+		return name
+	}
+	return StatusWorking
+}
 
 // TurnEvent is one ordered event published while a turn runs. Topic names
 // the event kind and Seq orders the turn's events.

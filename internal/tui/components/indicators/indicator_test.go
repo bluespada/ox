@@ -18,6 +18,33 @@ func resetIndicator(t *testing.T) {
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
 }
 
+func TestShouldRestoreActiveIndicatorWhenRestoreCalled(t *testing.T) {
+	resetIndicator(t)
+
+	Restore("reasoning", 1200, 340, 1700000000000)
+
+	want := tuistate.IndicatorState{
+		Active:    true,
+		Status:    "reasoning",
+		Input:     1200,
+		Output:    340,
+		StartedMs: 1700000000000,
+	}
+	if got := tuistate.Indicator.Get(); got != want {
+		t.Fatalf("indicator = %+v, want %+v", got, want)
+	}
+}
+
+func TestShouldDefaultStatusToWorkingWhenRestoreHasNoStatus(t *testing.T) {
+	resetIndicator(t)
+
+	Restore("", 0, 0, 1700000000000)
+
+	if got := tuistate.Indicator.Get().Status; got != tuistate.StatusWorking {
+		t.Fatalf("status = %q, want %q", got, tuistate.StatusWorking)
+	}
+}
+
 func TestShouldCapitalizeTheFirstRuneOnly(t *testing.T) {
 	cases := map[string]string{
 		"working":   "Working",

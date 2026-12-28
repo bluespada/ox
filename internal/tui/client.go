@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -75,8 +74,19 @@ func (a *App) acquireAgent(ctx context.Context) error {
 	a.setSessionRef(ref)
 	a.setSeq(protocol.ChannelAgent, ref.Seq)
 	a.refreshSkills(ref.SessionID)
+	a.applyRefSelection(ref)
 	a.applyInitialSelection(callCtx, client, ref.SessionID)
 	return nil
+}
+
+// applyRefSelection shows the session's saved model and effort carried by the
+// agent reference. An empty pair means the session never chose a selection and
+// keeps the configured default the screen already shows.
+func (a *App) applyRefSelection(ref protocol.AgentRef) {
+	if ref.Model == "" && ref.Effort == "" {
+		return
+	}
+	a.setSelection(protocol.ModelPayload{Model: ref.Model, Effort: ref.Effort})
 }
 
 // applyInitialSelection sends the CLI --model and --effort selection once
@@ -144,7 +154,8 @@ func (a *App) sessionAlive(ctx context.Context, id string) bool {
 // replay loads the agent's stored transcript into the threads pane so a
 // resumed session shows its earlier turns before live events arrive. An empty
 // transcript leaves the rows alone: a fresh agent has nothing stored, and the
-// screen keeps whatever the user already saw.
+// screen keeps whatever the user already saw. A running turn in the view
+// restores the indicator that the missed live events would have built.
 func (a *App) replay(ctx context.Context) error {
 	client := a.currentClient()
 	if client == nil {
@@ -152,15 +163,25 @@ func (a *App) replay(ctx context.Context) error {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rows, err := client.Transcript(callCtx, a.sessionID())
+	view, err := client.Transcript(callCtx, a.sessionID())
 	if err != nil {
 		return err
 	}
-	if len(rows) == 0 {
-		return nil
+	if len(view.Items) > 0 {
+		a.Threads.SetItems(transcriptItems(view.Items))
 	}
-	a.Threads.SetItems(transcriptItems(rows))
+	a.applyTurn(view.Turn)
 	return nil
+}
+
+// applyTurn restores the indicator for a turn the session is still running, or
+// hides it when the replayed session is idle.
+func (a *App) applyTurn(turn *protocol.TurnStatus) {
+	if turn == nil {
+		indicators.Stop()
+		return
+	}
+	indicators.Restore(turn.Status, turn.Input, turn.Output, turn.StartedMs)
 }
 
 func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
@@ -175,7 +196,11 @@ func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
 		case protocol.TranscriptTool:
 			kind = threads.KindTool
 		}
-		items = append(items, threads.Item{Kind: kind, Name: row.Name, Text: row.Text, Args: row.Args})
+		item := threads.Item{Kind: kind, Name: row.Name, Text: row.Text, Args: row.Args}
+		if kind == threads.KindReasoning {
+			item.DurationMs = row.ThinkingMs
+		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -360,7 +385,7 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 		a.Threads.AppendText(tev.Text)
 	case protocol.TopicToolCallStart:
 		a.Threads.StartTool(tev.Name, string(tev.Arguments))
-		indicators.SetStatus(toolStatus(tev.Name, tev.Arguments))
+		indicators.SetStatus(protocol.ToolStatus(tev.Name, tev.Arguments))
 	case protocol.TopicToolCallEnd:
 		a.Threads.FinishTool(tev.Name, tev.Result, tev.Error)
 	case protocol.TopicToolCallCanceled:
@@ -391,26 +416,6 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 	case protocol.TopicReload:
 		a.refreshSkills(a.sessionID())
 	}
-}
-
-// toolStatus returns the status text a tool call reports. codemode carries a
-// short status argument in its JSON arguments; any other tool falls back to
-// its name, and an anonymous call keeps the working label.
-func toolStatus(name string, arguments json.RawMessage) string {
-	if len(arguments) > 0 {
-		var args struct {
-			Status string `json:"status"`
-		}
-		if err := json.Unmarshal(arguments, &args); err == nil {
-			if status := strings.TrimSpace(args.Status); status != "" {
-				return status
-			}
-		}
-	}
-	if name != "" {
-		return name
-	}
-	return tuistate.StatusWorking
 }
 
 // submit sends the prompt over the unary Actions RPC. A connected client does

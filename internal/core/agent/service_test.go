@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -83,6 +84,49 @@ func TestShouldCancelTheRunningTurnAndKeepTheWorker(t *testing.T) {
 	}
 	if !sawEnd {
 		t.Fatal("second turn never ended cleanly; the worker did not survive the cancel")
+	}
+}
+
+func TestShouldReportActiveTurnInTranscriptWhenTurnRuns(t *testing.T) {
+	clock := durationTestClock()
+	events := make(chan protocol.TurnEvent, 16)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop}),
+	}}}
+	svc := NewService(context.Background(), ServiceOptions{
+		ID:   "session-1",
+		Now:  clock.Now,
+		Emit: func(ev protocol.TurnEvent) { events <- ev },
+		Setup: func() (TurnSetup, error) {
+			close(entered)
+			<-release
+			return TurnSetup{Stream: script.stream}, nil
+		},
+	})
+	t.Cleanup(svc.Close)
+	var releaseOnce sync.Once
+	releaseTurn := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseTurn)
+	if _, err := svc.Submit("hi"); err != nil {
+		t.Fatalf("Submit() error = %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("turn never reached setup")
+	}
+
+	view := svc.Transcript()
+
+	if view.Turn == nil || view.Turn.Status != protocol.StatusWorking || view.Turn.StartedMs != clock.Now().UnixMilli() {
+		t.Fatalf("turn status = %+v, want working started at %d", view.Turn, clock.Now().UnixMilli())
+	}
+	releaseTurn()
+	waitTurnEvent(t, events, protocol.TopicTurnEnd)
+	if view := svc.Transcript(); view.Turn != nil {
+		t.Fatalf("turn status after turn end = %+v, want nil", view.Turn)
 	}
 }
 

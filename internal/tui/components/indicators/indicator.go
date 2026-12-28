@@ -51,6 +51,22 @@ func SetUsage(input, output int) {
 	})
 }
 
+// Restore shows an in-progress turn from a server snapshot: active with its
+// status, token totals, and start time, so the app ticker advances the elapsed
+// field from that start like any running turn. An empty status shows Working.
+func Restore(status string, input, output int, startedMs int64) {
+	if status == "" {
+		status = tuistate.StatusWorking
+	}
+	tuistate.Indicator.Set(tuistate.IndicatorState{
+		Active:    true,
+		Status:    status,
+		Input:     input,
+		Output:    output,
+		StartedMs: startedMs,
+	})
+}
+
 // Stop hides the indicator at the end of a turn.
 func Stop() {
 	tuistate.Indicator.Set(tuistate.IndicatorState{})

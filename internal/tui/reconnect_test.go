@@ -120,13 +120,13 @@ func (f *poolFake) NewAgent(_ context.Context, parentID, sessionID string, resum
 	return protocol.AgentRef{SessionID: sessionID, Seq: f.hub.Seq(protocol.ChannelAgent)}, nil
 }
 
-func (f *poolFake) Transcript(_ context.Context, sessionID string) ([]protocol.TranscriptItem, error) {
+func (f *poolFake) Transcript(_ context.Context, sessionID string) (protocol.TranscriptView, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.sessions[sessionID] {
-		return nil, errors.New("app: unknown session " + sessionID)
+		return protocol.TranscriptView{}, errors.New("app: unknown session " + sessionID)
 	}
-	return append([]protocol.TranscriptItem(nil), f.rows[sessionID]...), nil
+	return protocol.TranscriptView{Items: append([]protocol.TranscriptItem(nil), f.rows[sessionID]...)}, nil
 }
 
 func (f *poolFake) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {

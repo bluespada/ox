@@ -91,6 +91,77 @@ func TestShouldStartFreshSessionWhenNewIsCalled(t *testing.T) {
 	}
 }
 
+func TestShouldReturnEmptySelectionWhenNothingChosen(t *testing.T) {
+	m := NewSessionManager(SessionConfig{Root: t.TempDir(), CWD: "/work/proj"})
+
+	if got := m.Selection(); got != (Selection{}) {
+		t.Fatalf("Selection() = %+v, want the zero selection", got)
+	}
+}
+
+func TestShouldRestoreSelectionWhenResumingSavedSession(t *testing.T) {
+	root := t.TempDir()
+	m := NewSessionManager(SessionConfig{Root: root, CWD: "/work/proj"})
+	if err := m.SetSelection("acme/fast", "high"); err != nil {
+		t.Fatalf("SetSelection() error = %v", err)
+	}
+	id := m.Active().ID()
+	m.Close()
+
+	reopened := NewSessionManager(SessionConfig{Root: root, CWD: "/work/proj"})
+	if err := reopened.Resume(id); err != nil {
+		t.Fatalf("Resume() error = %v", err)
+	}
+	defer reopened.Close()
+	if got := reopened.Selection(); got != (Selection{Model: "acme/fast", Effort: "high"}) {
+		t.Fatalf("Selection() = %+v, want acme/fast high", got)
+	}
+}
+
+func TestShouldClearSelectionWhenCloseCalled(t *testing.T) {
+	m := NewSessionManager(SessionConfig{Root: t.TempDir(), CWD: "/work/proj"})
+	if err := m.SetSelection("acme/fast", "high"); err != nil {
+		t.Fatalf("SetSelection() error = %v", err)
+	}
+
+	m.Close()
+
+	if got := m.Selection(); got != (Selection{}) {
+		t.Fatalf("Selection() after Close = %+v, want the zero selection", got)
+	}
+}
+
+func TestShouldKeepSelectionWhenSetSelectionFails(t *testing.T) {
+	root := t.TempDir()
+	store, err := sessions.CreateStore(root, "/work/proj", sessions.StoreOptions{})
+	if err != nil {
+		t.Fatalf("CreateStore() error = %v", err)
+	}
+	if err := store.SetSessionSettings("acme/fast", "high"); err != nil {
+		t.Fatalf("SetSessionSettings() error = %v", err)
+	}
+	id := store.ID()
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	readOnly, err := sessions.OpenStore(root, id, sessions.StoreOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("OpenStore(read-only) error = %v", err)
+	}
+	m := NewSessionManager(SessionConfig{Root: root, CWD: "/work/proj"})
+	m.Adopt(readOnly)
+	defer m.Close()
+
+	err = m.SetSelection("other/model", "low")
+
+	if !errors.Is(err, sessions.ErrReadOnly) {
+		t.Fatalf("SetSelection() error = %v, want ErrReadOnly", err)
+	}
+	if got := m.Selection(); got != (Selection{Model: "acme/fast", Effort: "high"}) {
+		t.Fatalf("Selection() after failed SetSelection = %+v, want the saved acme/fast high", got)
+	}
+}
+
 func TestShouldResolveExactIDWhenQueryMatches(t *testing.T) {
 	root := t.TempDir()
 	first := createTestSession(t, root, "/work/proj")

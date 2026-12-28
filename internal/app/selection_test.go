@@ -72,3 +72,101 @@ func TestShouldSetModelAndPublishSelection(t *testing.T) {
 		t.Fatal("SetModel(unknown agent) error = nil, want an error")
 	}
 }
+
+func TestShouldLeaveAgentRefSelectionEmptyWhenSessionNeverChose(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writePromptFile(t, filepath.Join(home, ".ox", "settings.json"),
+		`{"defaultModel":"openai/base","defaultEffort":"low"}`)
+	writePromptFile(t, filepath.Join(home, ".ox", "models.json"),
+		`{"providers":{"openai":{"models":{"base":{"name":"Base"}}}}}`)
+	ctx := context.Background()
+	hub := transport.New()
+	defer hub.Close()
+	rt := newRuntimeService(t.TempDir())
+	defer rt.shutdown()
+	pool := newAgentPool(ctx, hub, rt, Options{})
+	defer pool.Close()
+
+	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	if err != nil {
+		t.Fatalf("NewAgent() error = %v", err)
+	}
+
+	if ref.Model != "" || ref.Effort != "" {
+		t.Fatalf("ref = %+v, want no selection before the session chose one", ref)
+	}
+}
+
+func TestShouldCarrySavedSelectionOnAgentRefWhenSessionIsLive(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writePromptFile(t, filepath.Join(home, ".ox", "settings.json"),
+		`{"defaultModel":"openai/base","defaultEffort":"low"}`)
+	writePromptFile(t, filepath.Join(home, ".ox", "models.json"),
+		`{"providers":{"openai":{"models":{"base":{"name":"Base"},"gpt":{"name":"GPT"}}}}}`)
+	ctx := context.Background()
+	hub := transport.New()
+	defer hub.Close()
+	rt := newRuntimeService(t.TempDir())
+	defer rt.shutdown()
+	pool := newAgentPool(ctx, hub, rt, Options{})
+	defer pool.Close()
+	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	if err != nil {
+		t.Fatalf("NewAgent() error = %v", err)
+	}
+	if _, err := pool.SetModel(ctx, ref.SessionID, "openai/gpt", "high"); err != nil {
+		t.Fatalf("SetModel() error = %v", err)
+	}
+
+	again, err := pool.NewAgent(ctx, "", ref.SessionID, false, false)
+
+	if err != nil {
+		t.Fatalf("NewAgent(live session) error = %v", err)
+	}
+	if again.Model != "openai/gpt" || again.Effort != "high" {
+		t.Fatalf("ref selection = %q/%q, want openai/gpt high", again.Model, again.Effort)
+	}
+}
+
+func TestShouldRestoreSavedSelectionWhenResumingSession(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writePromptFile(t, filepath.Join(home, ".ox", "settings.json"),
+		`{"defaultModel":"openai/base","defaultEffort":"low"}`)
+	writePromptFile(t, filepath.Join(home, ".ox", "models.json"),
+		`{"providers":{"openai":{"wireApi":"openai-responses","baseUrl":"http://127.0.0.1:1","models":{"base":{"name":"Base"},"gpt":{"name":"GPT"}}}}}`)
+	ctx := context.Background()
+	hub := transport.New()
+	defer hub.Close()
+	rt := newRuntimeService(t.TempDir())
+	defer rt.shutdown()
+	pool := newAgentPool(ctx, hub, rt, Options{})
+	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	if err != nil {
+		t.Fatalf("NewAgent() error = %v", err)
+	}
+	if _, err := pool.SetModel(ctx, ref.SessionID, "openai/gpt", "high"); err != nil {
+		t.Fatalf("SetModel() error = %v", err)
+	}
+	pool.Close()
+
+	resumed := newAgentPool(ctx, hub, rt, Options{})
+	defer resumed.Close()
+	got, err := resumed.NewAgent(ctx, "", ref.SessionID, true, false)
+	if err != nil {
+		t.Fatalf("NewAgent(resume) error = %v", err)
+	}
+	if got.Model != "openai/gpt" || got.Effort != "high" {
+		t.Fatalf("resumed ref selection = %q/%q, want openai/gpt high", got.Model, got.Effort)
+	}
+	svc := resumed.agents[got.SessionID]
+	setup, err := turnSetup(rt, svc.sessions, &svc.prompts)()
+	if err != nil {
+		t.Fatalf("turnSetup() error = %v", err)
+	}
+	if setup.Model.ID != "gpt" || setup.Effort != "high" {
+		t.Fatalf("turn setup = %q/%q, want gpt high", setup.Model.ID, setup.Effort)
+	}
+}

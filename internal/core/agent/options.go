@@ -1,5 +1,7 @@
 package agent
 
+import "time"
+
 // Options configure the agent loop.
 type Options struct {
 	// ParentID names the agent that spawned this one. Empty marks a root
@@ -21,4 +23,6 @@ type Options struct {
 	// OnDelivered reports each queued message the loop injected, with mode
 	// "steer" or "followup".
 	OnDelivered func(mode, text string)
+	// Now is the clock for tool call durations; nil uses time.Now.
+	Now func() time.Time
 }
