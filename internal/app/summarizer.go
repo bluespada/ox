@@ -108,10 +108,9 @@ func (p *agentPool) summarizeWith(ctx context.Context, parentID, model, effort, 
 			case protocol.TopicTextDelta:
 				text.WriteString(ev.Text)
 			case protocol.TopicUsage:
-				if ev.TurnUsage != nil {
-					usage = ev.TurnUsage
-				} else if ev.Usage != nil {
-					usage = ev.Usage
+				if ev.UsageState != nil {
+					turn := ev.UsageState.Turn
+					usage = &turn
 				}
 			case protocol.TopicTurnEnd:
 				if ev.Error != "" {

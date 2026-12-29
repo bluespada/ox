@@ -285,10 +285,13 @@ func TestShouldReplayDurableTranscriptForAgentBoundToSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Transcript() error = %v", err)
 	}
-	want := protocol.TranscriptView{Items: []protocol.TranscriptItem{
-		{Kind: protocol.TranscriptUser, Text: "hello"},
-		{Kind: protocol.TranscriptAssistant, Text: "world"},
-	}}
+	want := protocol.TranscriptView{
+		Items: []protocol.TranscriptItem{
+			{Kind: protocol.TranscriptUser, Text: "hello"},
+			{Kind: protocol.TranscriptAssistant, Text: "world"},
+		},
+		Usage: protocol.UsageState{Turns: 1, CWD: cwd},
+	}
 	if !reflect.DeepEqual(view, want) {
 		t.Fatalf("Transcript() = %+v, want %+v", view, want)
 	}

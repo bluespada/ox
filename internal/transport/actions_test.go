@@ -25,6 +25,7 @@ type fakeActions struct {
 	err                 error
 	items               []protocol.TranscriptItem
 	turn                *protocol.TurnStatus
+	usage               protocol.UsageState
 	skills              []protocol.Skill
 	mentions            []protocol.MentionFile
 	mentionQuery        string
@@ -58,7 +59,7 @@ func (f *fakeActions) Transcript(_ context.Context, sessionID string) (protocol.
 	if f.err != nil {
 		return protocol.TranscriptView{}, f.err
 	}
-	return protocol.TranscriptView{Items: f.items, Turn: f.turn}, nil
+	return protocol.TranscriptView{Items: f.items, Turn: f.turn, Usage: f.usage}, nil
 }
 
 func (f *fakeActions) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
@@ -631,5 +632,98 @@ func TestShouldCarryCompactionTokensThroughTheTranscriptRPC(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(view, want) {
 		t.Fatalf("Transcript() = %+v, want %+v", view, want)
+	}
+}
+func TestShouldCarryUsageStateThroughTheTranscriptRPC(t *testing.T) {
+	hub := New()
+	defer hub.Close()
+	mem := network.NewMemory()
+	defer mem.Close()
+	listener, err := mem.Listen("ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(listener, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := &fakeActions{usage: protocol.UsageState{
+		Session: protocol.Usage{
+			Input: 400, Output: 60, CacheRead: 20, CacheWrite: 12, TotalTokens: 492,
+			Cost: &protocol.Cost{Input: 3.5, Output: 0.75, Total: 4.25},
+		},
+		Turn:          protocol.Usage{Input: 10, Output: 2},
+		ContextUsed:   430,
+		ContextWindow: 200000,
+		Turns:         7,
+		CWD:           "/work/app",
+	}}
+	server.RegisterActions(actions)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = server.Serve(ctx) }()
+	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	conn, err := mem.Dial(ctx, "ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(conn)
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer callCancel()
+
+	view, err := client.Transcript(callCtx, "session-1")
+	if err != nil {
+		t.Fatalf("Transcript() error = %v", err)
+	}
+	got := view.Usage
+	if got.ContextUsed != 430 || got.ContextWindow != 200000 || got.Turns != 7 || got.CWD != "/work/app" {
+		t.Fatalf("Transcript() usage = %+v, want 430/200000/7//work/app", got)
+	}
+	if got.Session.Input != 400 || got.Session.Output != 60 || got.Session.CacheRead != 20 || got.Session.CacheWrite != 12 || got.Session.TotalTokens != 492 {
+		t.Fatalf("session usage = %+v, want 400/60/20/12/492", got.Session)
+	}
+	if got.Session.Cost == nil || *got.Session.Cost != (protocol.Cost{Input: 3.5, Output: 0.75, Total: 4.25}) {
+		t.Fatalf("session cost = %+v, want 3.5/0.75/4.25", got.Session.Cost)
+	}
+	if got.Turn.Input != 10 || got.Turn.Output != 2 {
+		t.Fatalf("turn usage = %+v, want 10/2", got.Turn)
+	}
+}
+
+func TestShouldCarryMaxContextThroughTheModelsRPC(t *testing.T) {
+	hub := New()
+	defer hub.Close()
+	mem := network.NewMemory()
+	defer mem.Close()
+	listener, err := mem.Listen("ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(listener, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := &fakeActions{models: []protocol.ModelInfo{{Ref: "openai/gpt", Name: "GPT", MaxContext: 128000}}}
+	server.RegisterActions(actions)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = server.Serve(ctx) }()
+	t.Cleanup(func() { _ = server.Shutdown(nil) })
+	conn, err := mem.Dial(ctx, "ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(conn)
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer callCancel()
+
+	got, err := client.Models(callCtx, "session-1", "openai/gpt")
+	if err != nil {
+		t.Fatalf("Models() error = %v", err)
+	}
+	if len(got) != 1 || got[0].MaxContext != 128000 {
+		t.Fatalf("Models() = %+v, want maxContext 128000", got)
 	}
 }

@@ -15,11 +15,26 @@ func (s *Service) Transcript() protocol.TranscriptView {
 	if s.opts.Sessions != nil {
 		if store := s.opts.Sessions.Active(); store != nil {
 			view.Items = sessions.TranscriptRows(store.ActiveLiveEntries())
+			view.Usage = usageState(store, int(s.contextWindow.Load()))
 		}
 	}
 	if turn := s.activeTurn.Load(); turn != nil {
 		copied := *turn
 		view.Turn = &copied
+		view.Usage.Turn = protocol.Usage{Input: copied.Input, Output: copied.Output}
 	}
 	return view
+}
+
+// usageState projects a session store into the status-line snapshot: the
+// persisted session totals, the active context size, and the turn count.
+func usageState(store *sessions.Store, contextWindow int) protocol.UsageState {
+	totals := store.UsageTotals()
+	return protocol.UsageState{
+		Session:       totals.Session,
+		ContextUsed:   totals.ContextUsed,
+		ContextWindow: contextWindow,
+		Turns:         totals.Turns,
+		CWD:           store.CWD(),
+	}
 }

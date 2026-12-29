@@ -143,6 +143,67 @@ func TestShouldPublishToolCanceledWhenToolReturnsContextCanceled(t *testing.T) {
 	}
 }
 
+func TestShouldIgnoreReasoningDeltaEstimateWhenNoUsageArrives(t *testing.T) {
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventReasoningDelta, Delta: "thinking"},
+		doneMessage(&protocol.AssistantMessage{Text: "done", StopReason: protocol.StopReasonStop}),
+	}}}
+	var got []protocol.TurnEvent
+	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	found := false
+	for _, ev := range got {
+		if ev.Topic == protocol.TopicUsage && ev.UsageState != nil && ev.UsageState.Turn.Output == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("published events = %+v, want a reasoning delta estimate of 2 output tokens", got)
+	}
+}
+
+func TestShouldNotPublishUsageWhenDeltaEstimateDoesNotGrow(t *testing.T) {
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "a"},
+		{Type: protocol.EventTextDelta, Delta: "b"},
+		{Type: protocol.EventTextDelta, Delta: "c"},
+		doneMessage(&protocol.AssistantMessage{Text: "abc", StopReason: protocol.StopReasonStop}),
+	}}}
+	var got []protocol.TurnEvent
+	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	usageEvents := 0
+	for _, ev := range got {
+		if ev.Topic == protocol.TopicUsage {
+			usageEvents++
+		}
+	}
+	if usageEvents != 1 {
+		t.Fatalf("usage events = %d, want 1 (one estimate when the count first grew)", usageEvents)
+	}
+}
+
+func BenchmarkRunTurnWithUsageDelta(b *testing.B) {
+	stream := func(context.Context, *protocol.Request) (protocol.Stream, error) {
+		return &fakeStream{events: []protocol.Event{
+			{Type: protocol.EventTextDelta, Delta: "hello world"},
+			{Type: protocol.EventUsage, Usage: &protocol.Usage{Input: 100, Output: 2}},
+			doneMessage(&protocol.AssistantMessage{Text: "hello world", StopReason: protocol.StopReasonStop, Usage: protocol.Usage{Input: 100, Output: 2}}),
+		}}, nil
+	}
+	turn := benchTurn(stream)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
+			b.Fatalf("RunTurn() error = %v", err)
+		}
+	}
+}
+
 type failingOutput struct{ err error }
 
 func (o *failingOutput) Text(string) error                    { return o.err }

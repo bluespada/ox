@@ -351,9 +351,10 @@ func (p *agentPool) Models(_ context.Context, sessionID, model string) ([]protoc
 				continue
 			}
 			out = append(out, protocol.ModelInfo{
-				Ref:     ref,
-				Name:    entry.Name,
-				Efforts: append([]string(nil), entry.ModelEfforts()...),
+				Ref:        ref,
+				Name:       entry.Name,
+				Efforts:    append([]string(nil), entry.ModelEfforts()...),
+				MaxContext: entry.MaxContext,
 			})
 		}
 	}

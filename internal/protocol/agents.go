@@ -55,6 +55,10 @@ type TranscriptItem struct {
 type TranscriptView struct {
 	Items []TranscriptItem `json:"items"`
 	Turn  *TurnStatus      `json:"turn,omitempty"`
+	// Usage is the session's persisted totals and the running turn's usage,
+	// so an attaching screen restores the status line and indicator without
+	// replaying every event.
+	Usage UsageState `json:"usage"`
 }
 
 // TurnStatus is the snapshot of a session's running turn: the indicator

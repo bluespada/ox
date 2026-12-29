@@ -86,6 +86,7 @@ func (s *actionsService) Transcript(ctx context.Context, req *pb.TranscriptReque
 			StartedMs: view.Turn.StartedMs,
 		}
 	}
+	resp.Usage = usageStateToProto(view.Usage)
 	return resp, nil
 }
 
@@ -141,7 +142,7 @@ func (s *actionsService) Models(ctx context.Context, req *pb.ModelsRequest) (*pb
 	}
 	out := make([]*pb.ModelInfo, 0, len(list))
 	for _, info := range list {
-		out = append(out, &pb.ModelInfo{Ref: info.Ref, Name: info.Name, Efforts: info.Efforts})
+		out = append(out, &pb.ModelInfo{Ref: info.Ref, Name: info.Name, Efforts: info.Efforts, MaxContext: int64(info.MaxContext)})
 	}
 	return &pb.ModelsResponse{Models: out}, nil
 }
@@ -253,7 +254,7 @@ func (c *Client) Transcript(ctx context.Context, sessionID string) (protocol.Tra
 			TurnMs:       item.GetTurnMs(),
 		})
 	}
-	view := protocol.TranscriptView{Items: items}
+	view := protocol.TranscriptView{Items: items, Usage: usageStateFromProto(resp.GetUsage())}
 	if turn := resp.GetTurn(); turn != nil {
 		view.Turn = &protocol.TurnStatus{
 			Status:    turn.GetStatus(),
@@ -333,9 +334,10 @@ func (c *Client) Models(ctx context.Context, sessionID, model string) ([]protoco
 	out := make([]protocol.ModelInfo, 0, len(resp.GetModels()))
 	for _, info := range resp.GetModels() {
 		out = append(out, protocol.ModelInfo{
-			Ref:     info.GetRef(),
-			Name:    info.GetName(),
-			Efforts: append([]string(nil), info.GetEfforts()...),
+			Ref:        info.GetRef(),
+			Name:       info.GetName(),
+			Efforts:    append([]string(nil), info.GetEfforts()...),
+			MaxContext: int(info.GetMaxContext()),
 		})
 	}
 	return out, nil

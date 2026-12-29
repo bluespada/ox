@@ -57,14 +57,17 @@ func TestShouldReplayCommittedTurnsAsTranscriptRows(t *testing.T) {
 		}
 	}
 	got := svc.Transcript()
-	want := protocol.TranscriptView{Items: []protocol.TranscriptItem{
-		{Kind: protocol.TranscriptUser, Text: "list files"},
-		{Kind: protocol.TranscriptTool, Name: "read", Args: `{"path":"a.go"}`, Text: "package a"},
-		{Kind: protocol.TranscriptReasoning, Text: "checking"},
-		{Kind: protocol.TranscriptAssistant, Text: "done"},
-		{Kind: protocol.TranscriptUser, Text: "in flight"},
-		{Kind: protocol.TranscriptTool, Name: "codemode", Args: `{"code":"1","status":"inspect"}`},
-	}}
+	want := protocol.TranscriptView{
+		Items: []protocol.TranscriptItem{
+			{Kind: protocol.TranscriptUser, Text: "list files"},
+			{Kind: protocol.TranscriptTool, Name: "read", Args: `{"path":"a.go"}`, Text: "package a"},
+			{Kind: protocol.TranscriptReasoning, Text: "checking"},
+			{Kind: protocol.TranscriptAssistant, Text: "done"},
+			{Kind: protocol.TranscriptUser, Text: "in flight"},
+			{Kind: protocol.TranscriptTool, Name: "codemode", Args: `{"code":"1","status":"inspect"}`},
+		},
+		Usage: protocol.UsageState{Turns: 2, CWD: cwd},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Transcript() = %+v, want %+v", got, want)
 	}
@@ -110,12 +113,15 @@ func TestShouldCarryStoredDurationsOnTranscriptRows(t *testing.T) {
 
 	got := svc.Transcript()
 
-	want := protocol.TranscriptView{Items: []protocol.TranscriptItem{
-		{Kind: protocol.TranscriptUser, Text: "q"},
-		{Kind: protocol.TranscriptTool, Name: "read", Args: `{"path":"a.go"}`, Text: "ok", ToolMs: 700},
-		{Kind: protocol.TranscriptReasoning, Text: "think", ThinkingMs: 3000},
-		{Kind: protocol.TranscriptAssistant, Text: "done", TurnMs: 4000},
-	}}
+	want := protocol.TranscriptView{
+		Items: []protocol.TranscriptItem{
+			{Kind: protocol.TranscriptUser, Text: "q"},
+			{Kind: protocol.TranscriptTool, Name: "read", Args: `{"path":"a.go"}`, Text: "ok", ToolMs: 700},
+			{Kind: protocol.TranscriptReasoning, Text: "think", ThinkingMs: 3000},
+			{Kind: protocol.TranscriptAssistant, Text: "done", TurnMs: 4000},
+		},
+		Usage: protocol.UsageState{Turns: 1, CWD: cwd},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Transcript() = %+v, want %+v", got, want)
 	}

@@ -52,18 +52,19 @@ type ServiceOptions struct {
 // Service owns one agent's conversation history and runs submitted prompts in
 // order. Wiring supplies Setup and Emit; Service owns the turn loop.
 type Service struct {
-	opts       ServiceOptions
-	ctx        context.Context
-	cancel     context.CancelFunc
-	jobs       chan serviceJob
-	nextSeq    atomic.Uint64
-	wg         sync.WaitGroup
-	history    []protocol.Message
-	turnStop   atomic.Pointer[context.CancelFunc]
-	activeTurn atomic.Pointer[protocol.TurnStatus]
-	compacting atomic.Bool
-	now        func() time.Time
-	closeOne   sync.Once
+	opts          ServiceOptions
+	ctx           context.Context
+	cancel        context.CancelFunc
+	jobs          chan serviceJob
+	nextSeq       atomic.Uint64
+	wg            sync.WaitGroup
+	history       []protocol.Message
+	turnStop      atomic.Pointer[context.CancelFunc]
+	activeTurn    atomic.Pointer[protocol.TurnStatus]
+	contextWindow atomic.Int64
+	compacting    atomic.Bool
+	now           func() time.Time
+	closeOne      sync.Once
 }
 
 // serviceJob is one unit of work for the worker goroutine: a prompt turn or a
@@ -285,6 +286,19 @@ func (s *Service) runTurn(text string) {
 	}
 	messages := slices.Clone(history)
 	messages = append(messages, protocol.Message{Role: protocol.RoleUser, Text: text})
+	var sessionUsage protocol.Usage
+	var sessionTurns int
+	sessionCWD := ""
+	if s.opts.Sessions != nil {
+		sessionCWD = s.opts.Sessions.SessionCWD("")
+	}
+	if store != nil {
+		totals := store.UsageTotals()
+		sessionUsage = totals.Session
+		sessionTurns = totals.Turns
+		sessionCWD = store.CWD()
+	}
+	s.contextWindow.Store(int64(setup.ContextWindow))
 	turn := Turn{
 		SessionID:     s.opts.ID,
 		ParentID:      s.opts.ParentID,
@@ -297,6 +311,9 @@ func (s *Service) runTurn(text string) {
 		Cost:          setup.Cost,
 		Borrow:        setup.Borrow,
 		Now:           s.now,
+		SessionUsage:  sessionUsage,
+		SessionTurns:  sessionTurns,
+		SessionCWD:    sessionCWD,
 	}
 	steps, err := RunTurn(turnCtx, &turn, DiscardOutput{})
 	if err != nil {

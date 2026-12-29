@@ -40,10 +40,13 @@ func TestShouldProjectCommittedNoticeEntriesAsTranscriptNoticeRows(t *testing.T)
 	defer svc.Close()
 
 	got := svc.Transcript()
-	want := protocol.TranscriptView{Items: []protocol.TranscriptItem{
-		{Kind: protocol.TranscriptUser, Text: "hi"},
-		{Kind: protocol.TranscriptNotice, Level: protocol.NoticeWarn, Text: "aborted"},
-	}}
+	want := protocol.TranscriptView{
+		Items: []protocol.TranscriptItem{
+			{Kind: protocol.TranscriptUser, Text: "hi"},
+			{Kind: protocol.TranscriptNotice, Level: protocol.NoticeWarn, Text: "aborted"},
+		},
+		Usage: protocol.UsageState{Turns: 1, CWD: cwd},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Transcript() = %+v, want %+v", got, want)
 	}

@@ -72,6 +72,36 @@ message TranscriptItem {
 message TranscriptResponse {
   repeated TranscriptItem items = 1;
   TurnStatus turn = 2;
+  UsageState usage = 3;
+}
+
+message UsageCost {
+  double input = 1;
+  double output = 2;
+  double cache_read = 3;
+  double cache_write = 4;
+  double total = 5;
+}
+
+message Usage {
+  int64 input = 1;
+  int64 output = 2;
+  int64 cache_read = 3;
+  int64 cache_write = 4;
+  int64 total_tokens = 5;
+  UsageCost cost = 6;
+}
+
+// UsageState is the session and running-turn usage a status line and
+// indicator need. Session totals persist across compaction; ContextUsed is
+// the active context size after the latest compaction.
+message UsageState {
+  Usage session = 1;
+  Usage turn = 2;
+  int64 context_used = 3;
+  int64 context_window = 4;
+  int64 turns = 5;
+  string cwd = 6;
 }
 
 message TurnStatus {
@@ -134,6 +164,7 @@ message ModelInfo {
   string ref = 1;
   string name = 2;
   repeated string efforts = 3;
+  int64 max_context = 4;
 }
 
 message ModelsResponse {

@@ -67,13 +67,12 @@ func TestShouldKeepTurnStatusWhenTextDeltaArrives(t *testing.T) {
 	}
 }
 
-func TestShouldUseTurnUsageWhenUsageEventCarriesTurnTotal(t *testing.T) {
+func TestShouldUseUsageStateTurnTotalsWhenUsageEventArrives(t *testing.T) {
 	current := &protocol.TurnStatus{Status: protocol.StatusWorking, StartedMs: 111}
 
 	got := nextTurnStatus(current, &protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		Usage:     &protocol.Usage{Input: 10, Output: 2},
-		TurnUsage: &protocol.Usage{Input: 12, Output: 3},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 12, Output: 3}},
 	}, statusTestNow())
 
 	if got == nil || got.Input != 12 || got.Output != 3 {
@@ -81,16 +80,13 @@ func TestShouldUseTurnUsageWhenUsageEventCarriesTurnTotal(t *testing.T) {
 	}
 }
 
-func TestShouldUseStepUsageWhenUsageEventHasNoTurnTotal(t *testing.T) {
-	current := &protocol.TurnStatus{Status: protocol.StatusWorking, StartedMs: 111}
+func TestShouldKeepTurnStatusWhenUsageStateIsAbsent(t *testing.T) {
+	current := &protocol.TurnStatus{Status: protocol.StatusWorking, StartedMs: 111, Input: 7, Output: 1}
 
-	got := nextTurnStatus(current, &protocol.TurnEvent{
-		Topic: protocol.TopicUsage,
-		Usage: &protocol.Usage{Input: 10, Output: 2},
-	}, statusTestNow())
+	got := nextTurnStatus(current, &protocol.TurnEvent{Topic: protocol.TopicUsage}, statusTestNow())
 
-	if got == nil || got.Input != 10 || got.Output != 2 {
-		t.Fatalf("turn status = %+v, want step usage 10/2", got)
+	if got != current {
+		t.Fatalf("turn status = %+v, want the existing status unchanged", got)
 	}
 }
 

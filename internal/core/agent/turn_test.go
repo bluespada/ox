@@ -49,8 +49,8 @@ func TestShouldStampAgentAndSequenceOnPublishedEventsWhenTurnRuns(t *testing.T) 
 	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
 	}
-	if len(got) != 3 {
-		t.Fatalf("published events = %d (%+v), want 3", len(got), got)
+	if len(got) != 4 {
+		t.Fatalf("published events = %d (%+v), want 4", len(got), got)
 	}
 	for i, ev := range got {
 		if ev.Session != "session-1" {
@@ -63,11 +63,14 @@ func TestShouldStampAgentAndSequenceOnPublishedEventsWhenTurnRuns(t *testing.T) 
 	if got[0].Topic != protocol.EventTextDelta || got[0].Text != "hello" {
 		t.Errorf("event 0 = %+v, want text delta hello", got[0])
 	}
-	if got[1].Topic != protocol.EventDone || got[1].Message != "hello" {
-		t.Errorf("event 1 = %+v, want done hello", got[1])
+	if got[1].Topic != protocol.TopicUsage || got[1].UsageState == nil || got[1].UsageState.Turn.Output != 2 {
+		t.Errorf("event 1 = %+v, want live usage estimate of 2 output tokens", got[1])
 	}
-	if got[2].Topic != protocol.TopicTurnEnd || got[2].Error != "" {
-		t.Errorf("event 2 = %+v, want turn end without error", got[2])
+	if got[2].Topic != protocol.EventDone || got[2].Message != "hello" {
+		t.Errorf("event 2 = %+v, want done hello", got[2])
+	}
+	if got[3].Topic != protocol.TopicTurnEnd || got[3].Error != "" {
+		t.Errorf("event 3 = %+v, want turn end without error", got[3])
 	}
 }
 
@@ -460,8 +463,8 @@ func TestShouldAccumulateLiveUsageIntoTheTurnTotal(t *testing.T) {
 	}
 	var totals [][2]int
 	for _, ev := range got {
-		if ev.Topic == protocol.TopicUsage && ev.TurnUsage != nil {
-			totals = append(totals, [2]int{ev.TurnUsage.Input, ev.TurnUsage.Output})
+		if ev.Topic == protocol.TopicUsage && ev.UsageState != nil {
+			totals = append(totals, [2]int{ev.UsageState.Turn.Input, ev.UsageState.Turn.Output})
 		}
 	}
 	want := [][2]int{{10, 2}, {10, 5}, {22, 6}, {22, 8}}
@@ -497,14 +500,195 @@ func TestShouldPublishStepAndTurnUsageWithDuration(t *testing.T) {
 	if usage == nil {
 		t.Fatalf("no usage event in %+v", got)
 	}
-	if usage.Usage == nil || usage.Usage.Input != 10 || usage.Usage.Output != 5 {
-		t.Errorf("usage = %+v, want step 10/5", usage.Usage)
-	}
-	if usage.TurnUsage == nil || usage.TurnUsage.Input != 10 || usage.TurnUsage.Output != 5 {
-		t.Errorf("turn usage = %+v, want total 10/5", usage.TurnUsage)
+	if usage.UsageState == nil || usage.UsageState.Turn.Input != 10 || usage.UsageState.Turn.Output != 5 {
+		t.Errorf("usage = %+v, want total 10/5", usage.UsageState)
 	}
 	last := got[len(got)-1]
 	if last.Topic != protocol.TopicTurnEnd || last.DurationMs < 0 {
 		t.Errorf("last event = %+v, want turn end with duration", last)
+	}
+}
+
+func TestShouldPublishIdleSnapshotAfterTurnCommits(t *testing.T) {
+	root := t.TempDir()
+	store, err := sessions.CreateStore(root, "/work/proj", sessions.StoreOptions{})
+	if err != nil {
+		t.Fatalf("CreateStore() error = %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	script := &streamScript{events: [][]protocol.Event{{
+		doneMessage(&protocol.AssistantMessage{
+			Text: "done", StopReason: protocol.StopReasonStop,
+			Usage: protocol.Usage{Input: 40, Output: 6, TotalTokens: 46},
+		}),
+	}}}
+	var got []protocol.TurnEvent
+	turn := Turn{
+		Request: turnRequest(), Stream: script.stream, Store: store, UserText: "hi",
+		SessionUsage: protocol.Usage{Input: 100, Output: 10, TotalTokens: 110},
+		SessionTurns: 2, SessionCWD: "/work/proj",
+		Emit: func(ev protocol.TurnEvent) { got = append(got, ev) },
+	}
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	var last *protocol.UsageState
+	for i := range got {
+		if got[i].Topic == protocol.TopicUsage && got[i].UsageState != nil {
+			last = got[i].UsageState
+		}
+	}
+	if last == nil {
+		t.Fatal("no usage event published")
+	}
+	if last.Turns != 3 {
+		t.Fatalf("committed Turns = %d, want 3", last.Turns)
+	}
+	if last.Turn != (protocol.Usage{}) {
+		t.Fatalf("committed Turn = %+v, want zeroed", last.Turn)
+	}
+	if last.Session.Input != 140 || last.Session.Output != 16 {
+		t.Fatalf("committed Session = %+v, want 140/16 including the turn", last.Session)
+	}
+	if last.ContextUsed != 40 {
+		t.Fatalf("committed ContextUsed = %d, want 40", last.ContextUsed)
+	}
+}
+
+func TestShouldReportNewestResponseContextAcrossSteps(t *testing.T) {
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage("{}")}
+	script := &streamScript{events: [][]protocol.Event{
+		{
+			doneMessage(&protocol.AssistantMessage{
+				StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call},
+				Usage: protocol.Usage{Input: 100, Output: 5, CacheRead: 20},
+			}),
+		},
+		{
+			doneMessage(&protocol.AssistantMessage{
+				Text: "done", StopReason: protocol.StopReasonStop,
+				Usage: protocol.Usage{Input: 130, Output: 3, CacheRead: 10},
+			}),
+		},
+	}}
+	var got []protocol.TurnEvent
+	turn := Turn{
+		Request: turnRequest(), Stream: script.stream, ContextWindow: 1000,
+		Borrow: func(context.Context, io.Writer) (ModelTool, func(), error) { return tool, func() {}, nil },
+		Emit:   func(ev protocol.TurnEvent) { got = append(got, ev) },
+	}
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	var contexts []int
+	for _, ev := range got {
+		if ev.Topic == protocol.TopicUsage && ev.UsageState != nil {
+			contexts = append(contexts, ev.UsageState.ContextUsed)
+		}
+	}
+	if contexts[len(contexts)-1] != 140 {
+		t.Fatalf("final ContextUsed = %d, want 140 (newest input 130 + cache read 10, not the summed turn)", contexts[len(contexts)-1])
+	}
+}
+func TestShouldPublishLiveOutputEstimateAsTextDeltasStream(t *testing.T) {
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "abcd"},
+		{Type: protocol.EventTextDelta, Delta: "efgh"},
+		doneMessage(&protocol.AssistantMessage{Text: "abcdefgh", StopReason: protocol.StopReasonStop}),
+	}}}
+	var got []protocol.TurnEvent
+	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	var estimates []int
+	for _, ev := range got {
+		if ev.Topic == protocol.TopicUsage && ev.UsageState != nil {
+			estimates = append(estimates, ev.UsageState.Turn.Output)
+		}
+	}
+	if len(estimates) != 2 || estimates[0] != 1 || estimates[1] != 2 {
+		t.Fatalf("live output estimates = %v, want [1 2]", estimates)
+	}
+}
+
+func TestShouldReplaceDeltaEstimateWithProviderSnapshot(t *testing.T) {
+	script := &streamScript{events: [][]protocol.Event{{
+		{Type: protocol.EventTextDelta, Delta: "abcdefgh"},
+		{Type: protocol.EventUsage, Usage: &protocol.Usage{Input: 50, Output: 3}},
+		doneMessage(&protocol.AssistantMessage{
+			Text: "abcdefgh", StopReason: protocol.StopReasonStop,
+			Usage: protocol.Usage{Input: 50, Output: 3},
+		}),
+	}}}
+	var got []protocol.TurnEvent
+	turn := Turn{Request: turnRequest(), Stream: script.stream, Emit: func(ev protocol.TurnEvent) { got = append(got, ev) }}
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	var lastEstimate, lastSnapshot int
+	for _, ev := range got {
+		if ev.Topic != protocol.TopicUsage || ev.UsageState == nil {
+			continue
+		}
+		if ev.UsageState.Turn.Input == 50 {
+			lastSnapshot = ev.UsageState.Turn.Output
+		} else {
+			lastEstimate = ev.UsageState.Turn.Output
+		}
+	}
+	if lastEstimate != 2 {
+		t.Fatalf("estimate before snapshot = %d, want 2", lastEstimate)
+	}
+	if lastSnapshot != 3 {
+		t.Fatalf("provider snapshot output = %d, want 3", lastSnapshot)
+	}
+}
+
+func TestShouldResetDeltaEstimateForTheNextStep(t *testing.T) {
+	tool := &fakeTool{definition: protocol.ToolDefinition{Name: "calc"}, results: []string{"42"}}
+	call := protocol.ToolCall{ID: "c1", Name: "calc", Arguments: json.RawMessage("{}")}
+	script := &streamScript{events: [][]protocol.Event{
+		{
+			{Type: protocol.EventTextDelta, Delta: "abcdefgh"},
+			doneMessage(&protocol.AssistantMessage{
+				StopReason: protocol.StopReasonToolUse, ToolCalls: []protocol.ToolCall{call},
+				Usage: protocol.Usage{Input: 10, Output: 2},
+			}),
+		},
+		{
+			{Type: protocol.EventTextDelta, Delta: "ijkl"},
+			doneMessage(&protocol.AssistantMessage{
+				Text: "ijkl", StopReason: protocol.StopReasonStop, Usage: protocol.Usage{Input: 12, Output: 1},
+			}),
+		},
+	}}
+	var got []protocol.TurnEvent
+	turn := Turn{
+		Request: turnRequest(), Stream: script.stream,
+		Borrow: func(context.Context, io.Writer) (ModelTool, func(), error) { return tool, func() {}, nil },
+		Emit:   func(ev protocol.TurnEvent) { got = append(got, ev) },
+	}
+	if _, err := RunTurn(context.Background(), &turn, nil); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	var totals [][2]int
+	for _, ev := range got {
+		if ev.Topic == protocol.TopicUsage && ev.UsageState != nil {
+			totals = append(totals, [2]int{ev.UsageState.Turn.Input, ev.UsageState.Turn.Output})
+		}
+	}
+	// Step one estimates 2 then commits 10/2; step two estimates 12/3 then
+	// commits 22/3. The estimate starts from the committed total, not the
+	// previous step's text.
+	want := [][2]int{{0, 2}, {10, 2}, {10, 3}, {22, 3}}
+	if len(totals) != len(want) {
+		t.Fatalf("usage totals = %v, want %v", totals, want)
+	}
+	for i := range want {
+		if totals[i] != want[i] {
+			t.Fatalf("usage totals = %v, want %v", totals, want)
+		}
 	}
 }

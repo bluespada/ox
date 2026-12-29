@@ -113,6 +113,13 @@ type Turn struct {
 	UserText string
 	// ContextWindow is the model's context window, handed to Hooks.OnUsage.
 	ContextWindow int
+	// SessionUsage and SessionTurns are the session's persisted totals before
+	// this turn, so each published UsageState carries the full session view.
+	SessionUsage protocol.Usage
+	SessionTurns int
+	// SessionCWD is the session's working directory, carried on every usage
+	// snapshot so a client always shows the directory the session runs in.
+	SessionCWD string
 	// Cost prices one response at the model's rates; nil leaves cost unset.
 	Cost func(usage *protocol.Usage) *protocol.Cost
 	// Now is the clock for turn, reasoning, and tool durations; nil uses
@@ -133,6 +140,18 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	}
 	started := now()
 	var turnUsage protocol.Usage
+	// stepUsage is the current response's latest usage snapshot: providers
+	// emit running counts mid-stream, and each one supersedes the last rather
+	// than adding to it. Only a completed step adds to turnUsage.
+	var stepUsage protocol.Usage
+	stepCost := (*protocol.Cost)(nil)
+	// lastContext is the active context size from the newest response: input
+	// plus its cached reads and writes, the tokens the next request re-sends.
+	var lastContext int
+	// streamedChars counts the current response's text and reasoning deltas so
+	// the live indicator can estimate output tokens before the provider reports
+	// a usage snapshot. It resets when a step commits or a snapshot arrives.
+	var streamedChars int
 	seq := t.Seq
 	if seq == nil {
 		seq = &Seq{}
@@ -144,6 +163,59 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		ev.Session = t.SessionID.String()
 		ev.Seq = seq.Next()
 		t.Emit(ev)
+	}
+	publishUsage := func() {
+		// The live snapshot carries the committed turn plus the response's
+		// running count; the context size follows that response.
+		current := protocol.AddUsage(turnUsage, stepUsage)
+		if stepCost != nil {
+			current.Cost = stepCost
+		}
+		contextUsed := protocol.SessionContextTokens(stepUsage)
+		if stepUsage.Input+stepUsage.CacheRead+stepUsage.CacheWrite == 0 {
+			// An estimate carries no prompt tokens, and a committed step has
+			// just cleared its snapshot: the size is the newest response's.
+			contextUsed = lastContext
+		}
+		state := protocol.UsageState{
+			Session:       protocol.AddUsage(t.SessionUsage, current),
+			Turn:          current,
+			ContextUsed:   contextUsed,
+			ContextWindow: t.ContextWindow,
+			Turns:         t.SessionTurns,
+			CWD:           t.SessionCWD,
+		}
+		publish(protocol.TurnEvent{Topic: protocol.TopicUsage, UsageState: &state})
+	}
+	// updateOutputEstimate bumps the live output count as deltas stream in: one
+	// token per four runes, a lower bound the provider's own snapshot replaces
+	// when it arrives. Publishing only when the count grows keeps quiet deltas
+	// off the wire.
+	updateOutputEstimate := func(chars int) {
+		streamedChars += chars
+		estimated := (streamedChars + 3) / 4
+		if estimated <= stepUsage.Output {
+			return
+		}
+		stepUsage.Output = estimated
+		publishUsage()
+	}
+	// publishCommitted publishes the idle snapshot after the turn's rows are
+	// committed: the turn count includes this turn, the running turn's counters
+	// reset to zero, and the session totals include this turn's spend.
+	publishCommitted := func() {
+		committed := turnUsage
+		stepUsage = protocol.Usage{}
+		stepCost = nil
+		streamedChars = 0
+		state := protocol.UsageState{
+			Session:       protocol.AddUsage(t.SessionUsage, committed),
+			ContextUsed:   lastContext,
+			ContextWindow: t.ContextWindow,
+			Turns:         t.SessionTurns + 1,
+			CWD:           t.SessionCWD,
+		}
+		publish(protocol.TurnEvent{Topic: protocol.TopicUsage, UsageState: &state})
 	}
 	ended := false
 	finish := func(topic protocol.Topic, errText string) {
@@ -180,6 +252,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 				reasoningStart = now()
 			}
 			publish(protocol.TurnEvent{Topic: protocol.EventReasoningDelta, Text: ev.Delta})
+			updateOutputEstimate(len(ev.Delta))
 			return nil
 		case protocol.EventTextDelta:
 			if ev.Delta == "" {
@@ -191,10 +264,15 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 				return err
 			}
 			printed = true
+			updateOutputEstimate(len(ev.Delta))
 		case protocol.EventUsage:
 			if ev.Usage != nil && hasUsage(ev.Usage) {
-				total := protocol.AddUsage(turnUsage, *ev.Usage)
-				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: ev.Usage, TurnUsage: &total})
+				// A provider snapshot supersedes the local estimate.
+				lastContext = protocol.SessionContextTokens(*ev.Usage)
+				stepUsage = *ev.Usage
+				stepCost = nil
+				streamedChars = 0
+				publishUsage()
 			}
 		case protocol.EventDone, protocol.EventError:
 			endReasoning()
@@ -249,9 +327,16 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 				step.Usage.Cost = t.Cost(step.Usage)
 			}
 			if hasUsage(step.Usage) {
+				// The step's final usage is authoritative: fold it into the
+				// committed turn total and publish that committed state.
+				lastContext = protocol.SessionContextTokens(*step.Usage)
+				stepUsage = *step.Usage
+				stepCost = step.Usage.Cost
 				turnUsage = protocol.AddUsage(turnUsage, *step.Usage)
-				total := turnUsage
-				publish(protocol.TurnEvent{Topic: protocol.TopicUsage, Usage: step.Usage, TurnUsage: &total})
+				stepUsage = protocol.Usage{}
+				stepCost = nil
+				streamedChars = 0
+				publishUsage()
 			}
 			if t.Hooks.OnUsage != nil {
 				t.Hooks.OnUsage(step.Usage, t.ContextWindow)
@@ -318,6 +403,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 					return nil, err
 				}
 				turnCommitted = true
+				publishCommitted()
 			}
 			finish(protocol.TopicTurnCanceled, "canceled")
 		} else {
@@ -335,6 +421,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 			return nil, err
 		}
 		turnCommitted = true
+		publishCommitted()
 	}
 	finish(protocol.TopicTurnEnd, "")
 	return steps, nil

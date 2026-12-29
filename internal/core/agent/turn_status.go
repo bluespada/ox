@@ -37,11 +37,11 @@ func nextTurnStatus(current *protocol.TurnStatus, ev *protocol.TurnEvent, now ti
 		next.Status = status
 		return &next
 	case protocol.TopicUsage:
-		usage := ev.Usage
-		if ev.TurnUsage != nil {
-			usage = ev.TurnUsage
+		if ev.UsageState == nil {
+			return current
 		}
-		if usage == nil || (current.Input == usage.Input && current.Output == usage.Output) {
+		usage := ev.UsageState.Turn
+		if current.Input == usage.Input && current.Output == usage.Output {
 			return current
 		}
 		next := *current
