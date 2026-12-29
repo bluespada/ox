@@ -8,26 +8,30 @@ import (
 	"github.com/bluespada/ranch"
 	"github.com/bluespada/ranch/pkg/rentest"
 
+	"github.com/bluespada/ox/internal/protocol"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 func resetIndicator(t *testing.T) {
 	t.Helper()
 	previous := tuistate.Indicator.Get()
-	t.Cleanup(func() { tuistate.Indicator.Set(previous) })
+	previousUsage := tuistate.Usage.Get()
+	t.Cleanup(func() {
+		tuistate.Indicator.Set(previous)
+		tuistate.Usage.Set(previousUsage)
+	})
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
+	tuistate.Usage.Set(protocol.UsageState{})
 }
 
 func TestShouldRestoreActiveIndicatorWhenRestoreCalled(t *testing.T) {
 	resetIndicator(t)
 
-	Restore("reasoning", 1200, 340, 1700000000000)
+	Restore("reasoning", 1700000000000)
 
 	want := tuistate.IndicatorState{
 		Active:    true,
 		Status:    "reasoning",
-		Input:     1200,
-		Output:    340,
 		StartedMs: 1700000000000,
 	}
 	if got := tuistate.Indicator.Get(); got != want {
@@ -38,7 +42,7 @@ func TestShouldRestoreActiveIndicatorWhenRestoreCalled(t *testing.T) {
 func TestShouldDefaultStatusToWorkingWhenRestoreHasNoStatus(t *testing.T) {
 	resetIndicator(t)
 
-	Restore("", 0, 0, 1700000000000)
+	Restore("", 1700000000000)
 
 	if got := tuistate.Indicator.Get().Status; got != tuistate.StatusWorking {
 		t.Fatalf("status = %q, want %q", got, tuistate.StatusWorking)
@@ -86,7 +90,7 @@ func TestShouldRenderSpinnerStatusTokensAndElapsed(t *testing.T) {
 	t.Cleanup(func() { now = previousNow })
 	Start()
 	SetStatus("read file")
-	SetUsage(1200, 340)
+	tuistate.SetUsage(protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}})
 	now = func() time.Time { return base.Add(5 * time.Second) }
 	Tick()
 
@@ -123,19 +127,18 @@ func TestShouldOnlyAdvanceElapsedWhenTheTickerTicks(t *testing.T) {
 func TestShouldResetUsageWhenATurnStartsAgain(t *testing.T) {
 	resetIndicator(t)
 	Start()
-	SetUsage(1200, 340)
+	tuistate.SetUsage(protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}})
 	Start()
-	if state := tuistate.Indicator.Get(); state.Input != 0 || state.Output != 0 {
-		t.Fatalf("state after the second turn start = %+v, want usage reset to 0", state)
+	if got := tuistate.Usage.Get().Turn; got.Input != 0 || got.Output != 0 {
+		t.Fatalf("turn usage after the second turn start = %+v, want reset to 0", got)
 	}
 }
 
-func TestShouldIgnoreStatusAndUsageWhileIdle(t *testing.T) {
+func TestShouldIgnoreStatusWhileIdle(t *testing.T) {
 	resetIndicator(t)
 	SetStatus("reasoning")
-	SetUsage(10, 20)
-	if state := tuistate.Indicator.Get(); state.Active || state.Status != "" || state.Input != 0 || state.Output != 0 {
-		t.Fatalf("state after idle updates = %+v, want the zero state", state)
+	if state := tuistate.Indicator.Get(); state.Active || state.Status != "" {
+		t.Fatalf("state after idle status = %+v, want the zero state", state)
 	}
 }
 

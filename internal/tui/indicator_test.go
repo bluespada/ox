@@ -58,11 +58,11 @@ func TestShouldTrackTurnIndicatorFromTurnEvents(t *testing.T) {
 	}
 
 	send(protocol.TopicUsage, protocol.TurnEvent{
-		Topic: protocol.TopicUsage,
-		Usage: &protocol.Usage{Input: 1200, Output: 340},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}},
 	})
-	if state := tuistate.Indicator.Get(); state.Input != 1200 || state.Output != 340 {
-		t.Fatalf("state after usage = %+v, want input 1200 and output 340", state)
+	if got := tuistate.Usage.Get().Turn; got.Input != 1200 || got.Output != 340 {
+		t.Fatalf("turn usage after usage = %+v, want input 1200 and output 340", got)
 	}
 
 	send(protocol.TopicTurnEnd, protocol.TurnEvent{Topic: protocol.TopicTurnEnd, DurationMs: 4000})
@@ -84,8 +84,8 @@ func TestShouldKeepUpdatingUsageInTheMountedIndicator(t *testing.T) {
 	}
 	send(protocol.TopicTurnStart, protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi"})
 	send(protocol.TopicUsage, protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		TurnUsage: &protocol.Usage{Input: 1200, Output: 340},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}},
 	})
 
 	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 24})
@@ -95,8 +95,8 @@ func TestShouldKeepUpdatingUsageInTheMountedIndicator(t *testing.T) {
 	}
 
 	send(protocol.TopicUsage, protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		TurnUsage: &protocol.Usage{Input: 2000, Output: 500},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 2000, Output: 500}},
 	})
 	if !h.WaitText("↑2k ↓500") {
 		t.Fatalf("screen = %q, want the updated usage counters", h.Text())
@@ -124,8 +124,8 @@ func TestShouldKeepUsageCountersWhileTranscriptStreams(t *testing.T) {
 		t.Fatalf("screen = %q, want streamed rows", h.Text())
 	}
 	send(protocol.TopicUsage, protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		TurnUsage: &protocol.Usage{Input: 1200, Output: 340},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}},
 	})
 	if !h.WaitText("↑1.2k ↓340") {
 		t.Fatalf("screen = %q, want the usage counters", h.Text())
@@ -148,8 +148,8 @@ func TestShouldKeepUsageCountersWhileTranscriptStreams(t *testing.T) {
 		t.Fatalf("screen = %q, want draft edit and the counters kept", h.Text())
 	}
 	send(protocol.TopicUsage, protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		TurnUsage: &protocol.Usage{Input: 2000, Output: 500},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 2000, Output: 500}},
 	})
 	if !h.WaitText("↑2k ↓500") {
 		t.Fatalf("screen = %q, want updated usage counters", h.Text())
@@ -178,8 +178,8 @@ func TestShouldResetTheMountedUsageCountersOnTheNextTurn(t *testing.T) {
 
 	send(protocol.TopicTurnStart, protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "first"})
 	send(protocol.TopicUsage, protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		TurnUsage: &protocol.Usage{Input: 1200, Output: 340},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}},
 	})
 	if !h.WaitText("↑1.2k ↓340") {
 		t.Fatalf("screen = %q, want the first turn usage", h.Text())
@@ -211,22 +211,21 @@ func TestShouldUpdateIndicatorUsageFromTheHub(t *testing.T) {
 	hub.Publish(&start)
 	waitFor(t, "active", func() bool { return tuistate.Indicator.Get().Active })
 	usage := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicUsage}).Marshal(protocol.TurnEvent{
-		Topic: protocol.TopicUsage,
-		Usage: &protocol.Usage{Input: 1200, Output: 340},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}},
 	})
 	hub.Publish(&usage)
 	waitFor(t, "usage", func() bool {
-		state := tuistate.Indicator.Get()
-		return state.Input == 1200 && state.Output == 340
+		turn := tuistate.Usage.Get().Turn
+		return turn.Input == 1200 && turn.Output == 340
 	})
 	turnUsage := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicUsage}).Marshal(protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		Usage:     &protocol.Usage{Input: 1200, Output: 340},
-		TurnUsage: &protocol.Usage{Input: 5000, Output: 900},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 5000, Output: 900}},
 	})
 	hub.Publish(&turnUsage)
 	waitFor(t, "turn usage total", func() bool {
-		state := tuistate.Indicator.Get()
-		return state.Input == 5000 && state.Output == 900
+		turn := tuistate.Usage.Get().Turn
+		return turn.Input == 5000 && turn.Output == 900
 	})
 }

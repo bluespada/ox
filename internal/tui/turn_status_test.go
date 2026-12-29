@@ -39,12 +39,13 @@ func TestShouldRestoreIndicatorWhenReplayReportsRunningTurn(t *testing.T) {
 	want := tuistate.IndicatorState{
 		Active:    true,
 		Status:    protocol.StatusReasoning,
-		Input:     1200,
-		Output:    340,
 		StartedMs: 1700000000000,
 	}
 	if got != want {
 		t.Fatalf("indicator = %+v, want %+v", got, want)
+	}
+	if turn := tuistate.Usage.Get().Turn; turn.Input != 1200 || turn.Output != 340 {
+		t.Fatalf("turn usage = %+v, want 1200/340 restored", turn)
 	}
 }
 

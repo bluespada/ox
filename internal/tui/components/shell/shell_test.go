@@ -7,6 +7,7 @@ import (
 	"github.com/bluespada/ranch"
 	"github.com/bluespada/ranch/pkg/rentest"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tui/components/composer"
 	"github.com/bluespada/ox/internal/tui/components/indicators"
 	"github.com/bluespada/ox/internal/tui/components/threads"
@@ -35,7 +36,7 @@ func TestShouldComposeThreadsAndComposerAndSubmitDraft(t *testing.T) {
 	if !h.WaitText("Message ox") {
 		t.Fatalf("screen = %q, want input placeholder", h.Text())
 	}
-	if !h.WaitText("openai/gpt") || !h.WaitText("/work") || !h.WaitText("s1") {
+	if !h.WaitText("openai/gpt") || !h.WaitText("/work") || !h.WaitText("high") {
 		t.Fatalf("screen = %q, want app.UI status line", h.Text())
 	}
 	h.Type("hello")
@@ -71,7 +72,7 @@ func TestShouldLeaveShellUntouchedWhenIndicatorStateChanges(t *testing.T) {
 	before := host.renders.Load()
 
 	indicators.SetStatus("read file")
-	indicators.SetUsage(1200, 340)
+	tuistate.SetUsage(protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}})
 	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) { s.ElapsedMs = 5000 })
 	if !h.WaitText("Read file (↑1.2k ↓340 5s)") {
 		t.Fatalf("screen = %q, want the updated indicator row", h.Text())

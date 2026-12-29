@@ -72,7 +72,24 @@ func (a *App) refreshModels(sessionID string) {
 			return
 		}
 		a.models.Set(list)
+		a.syncContextWindow()
 	}()
+}
+
+// syncContextWindow writes the selected model's context window into the usage
+// store so the statusline shows it before any turn reports usage. An unknown
+// model or a zero window leaves the stored value alone.
+func (a *App) syncContextWindow() {
+	model := tuistate.UI.Get().Model
+	if model == "" {
+		return
+	}
+	for _, info := range a.models.Get() {
+		if info.Ref == model && info.MaxContext > 0 {
+			tuistate.Usage.Update(func(s *protocol.UsageState) { s.ContextWindow = info.MaxContext })
+			return
+		}
+	}
 }
 
 // requestEfforts asks the server which effort levels the currently selected

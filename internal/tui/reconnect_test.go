@@ -75,6 +75,8 @@ type poolFake struct {
 
 	mentionCalls int
 	mentionQuery string
+
+	usage protocol.UsageState
 }
 
 func newPoolFake() *poolFake {
@@ -128,7 +130,7 @@ func (f *poolFake) Transcript(_ context.Context, sessionID string) (protocol.Tra
 	if !f.sessions[sessionID] {
 		return protocol.TranscriptView{}, errors.New("app: unknown session " + sessionID)
 	}
-	return protocol.TranscriptView{Items: append([]protocol.TranscriptItem(nil), f.rows[sessionID]...)}, nil
+	return protocol.TranscriptView{Items: append([]protocol.TranscriptItem(nil), f.rows[sessionID]...), Usage: f.usage}, nil
 }
 
 func (f *poolFake) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
@@ -369,11 +371,11 @@ func TestShouldClearTheTurnIndicatorWhenTheAgentIsReacquired(t *testing.T) {
 	start := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicTurnStart}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi"})
 	hub1.Publish(&start)
 	usage := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicUsage}).Marshal(protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		TurnUsage: &protocol.Usage{Input: 1200, Output: 340},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}},
 	})
 	hub1.Publish(&usage)
-	waitFor(t, "active usage", func() bool { return tuistate.Indicator.Get().Input == 1200 })
+	waitFor(t, "active usage", func() bool { return tuistate.Usage.Get().Turn.Input == 1200 })
 
 	_ = server1.Close()
 	hub1.Close()
@@ -383,7 +385,8 @@ func TestShouldClearTheTurnIndicatorWhenTheAgentIsReacquired(t *testing.T) {
 	waitFor(t, "reattach", func() bool { return fake.live("session-1") })
 	waitFor(t, "indicator cleared", func() bool {
 		state := tuistate.Indicator.Get()
-		return !state.Active && state.Input == 0 && state.Output == 0
+		turn := tuistate.Usage.Get().Turn
+		return !state.Active && turn.Input == 0 && turn.Output == 0
 	})
 }
 
@@ -460,5 +463,77 @@ func TestShouldReacquireAgentBeforeRetryingSubmit(t *testing.T) {
 	})
 	if got := transcriptText(app); !strings.Contains(got, "old prompt") {
 		t.Fatalf("transcript = %q, want replayed old prompt", got)
+	}
+}
+func TestShouldRestoreUsageAndCWDWhenTranscriptReplays(t *testing.T) {
+	previousUI := tuistate.UI.Get()
+	previousUsage := tuistate.Usage.Get()
+	t.Cleanup(func() {
+		tuistate.UI.Set(previousUI)
+		tuistate.Usage.Set(previousUsage)
+	})
+	tuistate.UI.Set(tuistate.UIState{})
+	tuistate.Usage.Set(protocol.UsageState{})
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	fake.usage = protocol.UsageState{
+		Session:       protocol.Usage{Input: 400, Output: 60, TotalTokens: 460},
+		ContextUsed:   430,
+		ContextWindow: 200000,
+		Turns:         7,
+		CWD:           "/work/app",
+	}
+	server.RegisterActions(fake)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "usage restored", func() bool {
+		return tuistate.Usage.Get().ContextWindow == 200000 && tuistate.Usage.Get().Turns == 7
+	})
+	if got := tuistate.UI.Get().CWD; got != "/work/app" {
+		t.Fatalf("UI CWD = %q, want /work/app", got)
+	}
+}
+
+func TestShouldKeepCWDWhenLiveUsageOmitsIt(t *testing.T) {
+	previousUI := tuistate.UI.Get()
+	previousUsage := tuistate.Usage.Get()
+	t.Cleanup(func() {
+		tuistate.UI.Set(previousUI)
+		tuistate.Usage.Set(previousUsage)
+	})
+	tuistate.UI.Set(tuistate.UIState{CWD: "/work/app"})
+	tuistate.Usage.Set(protocol.UsageState{CWD: "/work/app"})
+	app := NewTUI(&Options{})
+	envelope := protocol.Envelope{Channel: protocol.ChannelAgent, Topic: protocol.TopicUsage}
+	marshaled := envelope.Marshal(protocol.TurnEvent{
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 10, Output: 2}},
+	})
+	app.handleEnvelope(&marshaled)
+	if got := tuistate.Usage.Get().CWD; got != "/work/app" {
+		t.Fatalf("usage CWD after live tick = %q, want /work/app kept", got)
+	}
+}
+
+func TestShouldFollowCWDWhenLiveUsageCarriesAnother(t *testing.T) {
+	previousUI := tuistate.UI.Get()
+	previousUsage := tuistate.Usage.Get()
+	t.Cleanup(func() {
+		tuistate.UI.Set(previousUI)
+		tuistate.Usage.Set(previousUsage)
+	})
+	tuistate.UI.Set(tuistate.UIState{CWD: "/work/app"})
+	app := NewTUI(&Options{})
+	envelope := protocol.Envelope{Channel: protocol.ChannelAgent, Topic: protocol.TopicUsage}
+	marshaled := envelope.Marshal(protocol.TurnEvent{
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 1}, CWD: "/work/other"},
+	})
+	app.handleEnvelope(&marshaled)
+	if got := tuistate.UI.Get().CWD; got != "/work/other" {
+		t.Fatalf("UI CWD = %q, want /work/other followed", got)
 	}
 }

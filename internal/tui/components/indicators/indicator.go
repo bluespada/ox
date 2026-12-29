@@ -15,20 +15,22 @@ import (
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/components"
 
+	"github.com/bluespada/ox/internal/protocol"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 // now returns the clock the elapsed time is read from; tests replace it.
 var now = time.Now
 
-// Start resets the indicator for a new turn: active, working, token counters
-// zeroed, and the elapsed clock starting now.
+// Start resets the indicator for a new turn: active, working, the turn's
+// usage zeroed, and the elapsed clock starting now.
 func Start() {
 	tuistate.Indicator.Set(tuistate.IndicatorState{
 		Active:    true,
 		Status:    tuistate.StatusWorking,
 		StartedMs: now().UnixMilli(),
 	})
+	tuistate.Usage.Update(func(s *protocol.UsageState) { s.Turn = protocol.Usage{} })
 }
 
 // SetStatus replaces the status label while a turn is active.
@@ -40,29 +42,16 @@ func SetStatus(status string) {
 	})
 }
 
-// SetUsage records the turn's running input and output token totals while a
-// turn is active, so the counter accumulates across every step of the turn.
-func SetUsage(input, output int) {
-	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) {
-		if s.Active {
-			s.Input = input
-			s.Output = output
-		}
-	})
-}
-
 // Restore shows an in-progress turn from a server snapshot: active with its
-// status, token totals, and start time, so the app ticker advances the elapsed
-// field from that start like any running turn. An empty status shows Working.
-func Restore(status string, input, output int, startedMs int64) {
+// status and start time, so the app ticker advances the elapsed field from
+// that start like any running turn. An empty status shows Working.
+func Restore(status string, startedMs int64) {
 	if status == "" {
 		status = tuistate.StatusWorking
 	}
 	tuistate.Indicator.Set(tuistate.IndicatorState{
 		Active:    true,
 		Status:    status,
-		Input:     input,
-		Output:    output,
 		StartedMs: startedMs,
 	})
 }
@@ -86,6 +75,7 @@ func StartCompaction(reason string) {
 // Stop hides the indicator at the end of a turn.
 func Stop() {
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
+	tuistate.Usage.Update(func(s *protocol.UsageState) { s.Turn = protocol.Usage{} })
 }
 
 // Tick advances the elapsed field from the turn start and the wall clock. The
@@ -126,8 +116,8 @@ func (c *Component) Render() ranch.Element {
 		return nil
 	}
 	status := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) string { return s.Status })
-	input := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) int { return s.Input })
-	output := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) int { return s.Output })
+	input := ranch.Use(tuistate.Usage, func(s *protocol.UsageState) int { return s.Turn.Input })
+	output := ranch.Use(tuistate.Usage, func(s *protocol.UsageState) int { return s.Turn.Output })
 	elapsedMs := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) int64 { return s.ElapsedMs })
 	colors := uikit.UseColors()
 

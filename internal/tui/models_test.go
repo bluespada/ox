@@ -130,3 +130,37 @@ func TestShouldReturnNoEffortsWithoutASelectedModel(t *testing.T) {
 		t.Fatalf("Complete(/effort) = %+v, want none without a server selection", got)
 	}
 }
+
+func TestShouldSetTheContextWindowWhenTheSelectedModelIsKnown(t *testing.T) {
+	previousUI := tuistate.UI.Get()
+	previousUsage := tuistate.Usage.Get()
+	t.Cleanup(func() {
+		tuistate.UI.Set(previousUI)
+		tuistate.Usage.Set(previousUsage)
+	})
+	tuistate.UI.Set(tuistate.UIState{})
+	tuistate.Usage.Set(protocol.UsageState{})
+	app, _ := startModelsApp(t,
+		protocol.ModelInfo{Ref: "openai/gpt", Name: "GPT", MaxContext: 128000},
+	)
+	app.setSelection(protocol.ModelPayload{Model: "openai/gpt"})
+	if got := tuistate.Usage.Get().ContextWindow; got != 128000 {
+		t.Fatalf("ContextWindow = %d, want 128000 from the selected model", got)
+	}
+}
+
+func TestShouldLeaveContextWindowAloneWhenTheSelectedModelIsUnknown(t *testing.T) {
+	previousUI := tuistate.UI.Get()
+	previousUsage := tuistate.Usage.Get()
+	t.Cleanup(func() {
+		tuistate.UI.Set(previousUI)
+		tuistate.Usage.Set(previousUsage)
+	})
+	tuistate.UI.Set(tuistate.UIState{})
+	tuistate.Usage.Set(protocol.UsageState{ContextWindow: 64000})
+	app, _ := startModelsApp(t, protocol.ModelInfo{Ref: "openai/gpt", Name: "GPT"})
+	app.setSelection(protocol.ModelPayload{Model: "other/model"})
+	if got := tuistate.Usage.Get().ContextWindow; got != 64000 {
+		t.Fatalf("ContextWindow = %d, want 64000 untouched for an unknown model", got)
+	}
+}

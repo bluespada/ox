@@ -27,16 +27,16 @@ func TestShouldClearTheTurnIndicatorWhenANewSessionStarts(t *testing.T) {
 	start := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicTurnStart}).Marshal(protocol.TurnEvent{Topic: protocol.TopicTurnStart, Text: "hi"})
 	hub.Publish(&start)
 	usage := (&protocol.Envelope{Channel: protocol.ChannelAgent, SessionID: app.sessionID(), Topic: protocol.TopicUsage}).Marshal(protocol.TurnEvent{
-		Topic:     protocol.TopicUsage,
-		TurnUsage: &protocol.Usage{Input: 1200, Output: 340},
+		Topic:      protocol.TopicUsage,
+		UsageState: &protocol.UsageState{Turn: protocol.Usage{Input: 1200, Output: 340}},
 	})
 	hub.Publish(&usage)
-	waitFor(t, "active usage", func() bool { return tuistate.Indicator.Get().Input == 1200 })
+	waitFor(t, "active usage", func() bool { return tuistate.Usage.Get().Turn.Input == 1200 })
 
 	app.submit("/new")
 	waitFor(t, "new session", func() bool { return app.sessionID() == "session-2" })
-	if state := tuistate.Indicator.Get(); state.Active || state.Input != 0 || state.Output != 0 {
-		t.Fatalf("indicator after /new = %+v, want cleared", state)
+	if state := tuistate.Usage.Get(); tuistate.Indicator.Get().Active || state.Turn.Input != 0 || state.Turn.Output != 0 {
+		t.Fatalf("usage after /new = %+v, want cleared", state)
 	}
 }
 

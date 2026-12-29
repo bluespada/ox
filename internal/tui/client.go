@@ -112,6 +112,7 @@ func (a *App) setSelection(selection protocol.ModelPayload) {
 		s.Model = selection.Model
 		s.Effort = selection.Effort
 	})
+	a.syncContextWindow()
 	a.requestEfforts()
 }
 
@@ -175,6 +176,12 @@ func (a *App) replay(ctx context.Context) error {
 		a.Threads.SetItems(transcriptItems(view.Items))
 	}
 	a.applyTurn(view.Turn)
+	if view.Usage != (protocol.UsageState{}) {
+		tuistate.SetUsage(view.Usage)
+		if view.Usage.CWD != "" {
+			tuistate.UI.Update(func(s *tuistate.UIState) { s.CWD = view.Usage.CWD })
+		}
+	}
 	return nil
 }
 
@@ -185,7 +192,10 @@ func (a *App) applyTurn(turn *protocol.TurnStatus) {
 		indicators.Stop()
 		return
 	}
-	indicators.Restore(turn.Status, turn.Input, turn.Output, turn.StartedMs)
+	indicators.Restore(turn.Status, turn.StartedMs)
+	tuistate.Usage.Update(func(s *protocol.UsageState) {
+		s.Turn = protocol.Usage{Input: turn.Input, Output: turn.Output}
+	})
 }
 
 func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
@@ -413,12 +423,16 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 		a.Threads.FinishTool(tev.Name, tev.Result, tev.Error)
 	case protocol.TopicToolCallCanceled:
 	case protocol.TopicUsage:
-		usage := tev.Usage
-		if tev.TurnUsage != nil {
-			usage = tev.TurnUsage
-		}
-		if usage != nil {
-			indicators.SetUsage(usage.Input, usage.Output)
+		if tev.UsageState != nil {
+			next := *tev.UsageState
+			if next.CWD == "" {
+				// A snapshot without a directory keeps the last known one so a
+				// usage tick never blanks the top row.
+				next.CWD = tuistate.Usage.Get().CWD
+			} else {
+				tuistate.UI.Update(func(s *tuistate.UIState) { s.CWD = next.CWD })
+			}
+			tuistate.SetUsage(next)
 		}
 	case protocol.TopicTurnEnd:
 		a.Threads.FinishReasoning()
@@ -629,6 +643,7 @@ func (a *App) startNewAgent(ctx context.Context) error {
 	a.refreshModels(ref.SessionID)
 	a.Threads.SetItems(nil)
 	indicators.Stop()
+	tuistate.SetUsage(protocol.UsageState{})
 	select {
 	case a.restart <- struct{}{}:
 	default:

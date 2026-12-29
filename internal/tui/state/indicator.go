@@ -39,8 +39,6 @@ type IndicatorState struct {
 	Active    bool
 	Kind      IndicatorKind
 	Status    string
-	Input     int
-	Output    int
 	StartedMs int64
 	ElapsedMs int64
 }

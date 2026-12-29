@@ -48,7 +48,7 @@ func (s *Shell) Render() ranch.Element {
 	if active {
 		indicatorEl = ranch.Mount(s.Indicator)
 	}
-	statusEl := s.Status.Render()
+	statusEl := ranch.Mount(s.Status)
 	menuEl := s.Completions.Render()
 	viewport := 0
 	if s.Fullscreen {
