@@ -71,6 +71,10 @@ type poolFake struct {
 	selection  protocol.ModelPayload
 	canceled   []string
 
+	setModelCalls    []setModelCall
+	setModelErr      error
+	setModelResolved protocol.ModelPayload
+
 	mentionResults map[string][]protocol.MentionFile
 
 	mentionCalls int
@@ -175,8 +179,27 @@ func (f *poolFake) SetModel(_ context.Context, sessionID, model, effort string) 
 	if !f.sessions[sessionID] {
 		return protocol.ModelPayload{}, errors.New("app: unknown session " + sessionID)
 	}
+	f.setModelCalls = append(f.setModelCalls, setModelCall{SessionID: sessionID, Model: model, Effort: effort})
+	if f.setModelErr != nil {
+		return protocol.ModelPayload{}, f.setModelErr
+	}
 	f.selection = protocol.ModelPayload{Model: model, Effort: effort}
+	if f.setModelResolved.Model != "" {
+		f.selection = f.setModelResolved
+	}
 	return f.selection, nil
+}
+
+type setModelCall struct {
+	SessionID string
+	Model     string
+	Effort    string
+}
+
+func (f *poolFake) setModels() []setModelCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]setModelCall(nil), f.setModelCalls...)
 }
 
 func (f *poolFake) Models(_ context.Context, sessionID, model string) ([]protocol.ModelInfo, error) {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -133,6 +134,134 @@ func TestShouldChangeModelAndEffortThroughTheSetModelAction(t *testing.T) {
 	}
 	if ui := tuistate.UI.Get(); ui.Model != "openai/gpt" || ui.Effort != "high" {
 		t.Fatalf("displayed selection = %+v, want the server reply applied", ui)
+	}
+}
+
+func TestShouldSendTheScreenSelectionWhenNewSessionStarts(t *testing.T) {
+	previous := tuistate.UI.Get()
+	t.Cleanup(func() { tuistate.UI.Set(previous) })
+	tuistate.UI.Set(tuistate.UIState{Model: "openai/gpt", Effort: "high"})
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	server.RegisterActions(fake)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
+
+	app.submit("/new")
+
+	waitFor(t, "new session selection", func() bool {
+		calls := fake.setModels()
+		return len(calls) == 1 && calls[0].SessionID == "session-2"
+	})
+	if got := fake.setModels()[0]; got.Model != "openai/gpt" || got.Effort != "high" {
+		t.Fatalf("SetModel() = %+v, want openai/gpt high on session-2", got)
+	}
+	if ui := tuistate.UI.Get(); ui.Model != "openai/gpt" || ui.Effort != "high" {
+		t.Fatalf("displayed selection = %+v, want the screen selection kept", ui)
+	}
+}
+
+func TestShouldKeepTheScreenSelectionWhenNewSessionSetModelFails(t *testing.T) {
+	previous := tuistate.UI.Get()
+	t.Cleanup(func() { tuistate.UI.Set(previous) })
+	tuistate.UI.Set(tuistate.UIState{Model: "openai/gpt", Effort: "high"})
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	fake.setModelErr = errors.New("app: unknown model")
+	server.RegisterActions(fake)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
+
+	app.submit("/new")
+
+	waitFor(t, "new session error", func() bool {
+		return transcriptText(app) == "rpc error: code = Unknown desc = app: unknown model"
+	})
+	if ui := tuistate.UI.Get(); ui.Model != "openai/gpt" || ui.Effort != "high" {
+		t.Fatalf("displayed selection = %+v, want the screen selection unchanged", ui)
+	}
+}
+
+func TestShouldSkipSetModelWhenTheScreenHasNoSelection(t *testing.T) {
+	previous := tuistate.UI.Get()
+	t.Cleanup(func() { tuistate.UI.Set(previous) })
+	tuistate.UI.Set(tuistate.UIState{})
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	fake.setModelErr = errors.New("app: no model selected")
+	server.RegisterActions(fake)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
+
+	app.submit("/new")
+
+	waitFor(t, "new session", func() bool { return app.sessionID() == "session-2" })
+	waitFor(t, "transcript cleared", func() bool { return len(app.Threads.Snapshot()) == 0 })
+	if ui := tuistate.UI.Get(); ui.Model != "" || ui.Effort != "" {
+		t.Fatalf("displayed selection = %+v, want empty", ui)
+	}
+}
+
+func TestShouldShowTheServerResolvedSelectionWhenNewSessionAnswersEffort(t *testing.T) {
+	previous := tuistate.UI.Get()
+	t.Cleanup(func() { tuistate.UI.Set(previous) })
+	tuistate.UI.Set(tuistate.UIState{Model: "openai/gpt"})
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	fake.setModelResolved = protocol.ModelPayload{Model: "openai/gpt", Effort: "high"}
+	server.RegisterActions(fake)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
+
+	app.submit("/new")
+
+	waitFor(t, "resolved selection shown", func() bool { return tuistate.UI.Get().Effort == "high" })
+	if ui := tuistate.UI.Get(); ui.Model != "openai/gpt" || ui.Effort != "high" {
+		t.Fatalf("displayed selection = %+v, want openai/gpt high", ui)
+	}
+	if got := fake.setModels(); len(got) != 1 || got[0].Model != "openai/gpt" || got[0].Effort != "" {
+		t.Fatalf("SetModel() = %+v, want openai/gpt with the empty effort", got)
+	}
+}
+
+func TestShouldSendOnlyTheEffortWhenTheScreenHasNoModel(t *testing.T) {
+	previous := tuistate.UI.Get()
+	t.Cleanup(func() { tuistate.UI.Set(previous) })
+	tuistate.UI.Set(tuistate.UIState{Effort: "high"})
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	server.RegisterActions(fake)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
+
+	app.submit("/new")
+
+	waitFor(t, "new session selection", func() bool {
+		calls := fake.setModels()
+		return len(calls) == 1 && calls[0].SessionID == "session-2"
+	})
+	if got := fake.setModels()[0]; got.Model != "" || got.Effort != "high" {
+		t.Fatalf("SetModel() = %+v, want the empty model with effort high", got)
 	}
 }
 

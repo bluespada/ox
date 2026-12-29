@@ -642,12 +642,31 @@ func (a *App) startNewAgent(ctx context.Context) error {
 	a.refreshSkills(ref.SessionID)
 	a.refreshModels(ref.SessionID)
 	a.Threads.SetItems(nil)
+	if err := a.applyNewSessionSelection(ctx, client, ref); err != nil {
+		a.Threads.AppendError(err.Error())
+	}
 	indicators.Stop()
 	tuistate.SetUsage(protocol.UsageState{})
 	select {
 	case a.restart <- struct{}{}:
 	default:
 	}
+	return nil
+}
+
+// applyNewSessionSelection copies the screen's model and effort onto a fresh
+// session before its first turn: a fresh session starts with no saved
+// selection, so the daemon would fall back to the config default.
+func (a *App) applyNewSessionSelection(ctx context.Context, client *transport.Client, ref protocol.AgentRef) error {
+	current := tuistate.UI.Get()
+	if current.Model == "" && current.Effort == "" {
+		return nil
+	}
+	selection, err := client.SetModel(ctx, ref.SessionID, current.Model, current.Effort)
+	if err != nil {
+		return err
+	}
+	a.setSelection(selection)
 	return nil
 }
 
