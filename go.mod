@@ -6,8 +6,8 @@ require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
 	github.com/bluespada/butil v0.0.0-20261227055424-dc5659b5cba0
 	github.com/bluespada/qjs v0.1.8
-	github.com/bluespada/ranch v0.0.18
-	github.com/bluespada/ranch-ui-kit v0.0.6
+	github.com/bluespada/ranch v0.0.20
+	github.com/bluespada/ranch-ui-kit v0.0.7
 	github.com/containerd/log v0.1.0
 	github.com/containerd/ttrpc v1.2.10
 	github.com/fsnotify/fsnotify v1.10.1
