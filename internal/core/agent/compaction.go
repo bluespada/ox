@@ -72,7 +72,7 @@ const (
 // compaction from retrying until more history grew the context.
 // It is safe for concurrent use.
 type Compactor struct {
-	cfg   CompactionConfig
+	cfg   atomic.Pointer[CompactionConfig]
 	hooks CompactionHooks
 
 	compacting   atomic.Bool
@@ -82,20 +82,28 @@ type Compactor struct {
 
 // NewCompactor builds a compaction guard.
 func NewCompactor(cfg CompactionConfig, hooks CompactionHooks) *Compactor {
-	return &Compactor{cfg: cfg, hooks: hooks}
+	c := &Compactor{hooks: hooks}
+	c.cfg.Store(&cfg)
+	return c
 }
 
 // SetConfig replaces the compaction policy.
-func (c *Compactor) SetConfig(cfg CompactionConfig) { c.cfg = cfg }
+func (c *Compactor) SetConfig(cfg CompactionConfig) { c.cfg.Store(&cfg) }
 
 // Config returns the current policy.
-func (c *Compactor) Config() CompactionConfig { return c.cfg }
+func (c *Compactor) Config() CompactionConfig {
+	if current := c.cfg.Load(); current != nil {
+		return *current
+	}
+	return CompactionConfig{}
+}
 
 // Due reports whether the active store's context is past the configured share
 // of the selected model's usable window. A context no larger than one a
 // previous automatic compaction failed at is skipped.
 func (c *Compactor) Due(store *sessions.Store) bool {
-	if store == nil || !c.cfg.Enabled {
+	cfg := c.Config()
+	if store == nil || !cfg.Enabled {
 		return false
 	}
 	tokens := store.ContextTokens()
@@ -103,7 +111,7 @@ func (c *Compactor) Due(store *sessions.Store) bool {
 		return false
 	}
 	maxContext, maxOutput := c.hooks.Window()
-	trigger := TriggerPercentFor(c.cfg.TriggerPercent, maxContext)
+	trigger := TriggerPercentFor(cfg.TriggerPercent, maxContext)
 	return sessions.ShouldCompact(tokens, maxContext, maxOutput, trigger)
 }
 
@@ -137,16 +145,17 @@ func (c *Compactor) RunWith(ctx context.Context, reason, instructions string) (s
 	defer c.Release()
 	cycle := c.NewCycle()
 	cycle.emit(CompactionStart, &CompactionEvent{Reason: reason})
+	cfg := c.Config()
 	store := c.hooks.Active()
 	if store == nil {
 		return c.failed(cycle, reason, ErrNoActiveSession)
 	}
 	tokens := store.ContextTokens()
-	summarizer, err := c.hooks.Summarizer(c.cfg)
+	summarizer, err := c.hooks.Summarizer(cfg)
 	if err != nil {
 		return c.failed(cycle, reason, err)
 	}
-	result, err := store.CompactWith(ctx, c.cfg.KeepRecentTokens, instructions, summarizer)
+	result, err := store.CompactWith(ctx, cfg.KeepRecentTokens, instructions, summarizer)
 	if err != nil {
 		if reason == ReasonThreshold {
 			c.SetFailedAt(tokens)

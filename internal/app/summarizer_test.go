@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/protocol"
 )
@@ -73,7 +74,7 @@ func TestSpawnSummarizerShouldSpawnAnEphemeralChildAndUseItsSession(t *testing.T
 		return "summary text", nil, nil
 	}
 
-	sum, err := newSpawnSummarizer(pool, parent.SessionID)
+	sum, err := newSpawnSummarizer(pool, parent.SessionID, agent.CompactionConfig{})
 	if err != nil {
 		t.Fatalf("newSpawnSummarizer() error = %v", err)
 	}

@@ -26,16 +26,24 @@ func compactionPolicy(cwd string, sessions *agent.SessionManager) (agent.Compact
 		compaction = snapshot.Settings.Compaction
 	}
 	selection := sessions.Selection()
+	model, effort := selection.Model, selection.Effort
 	trigger := 0
 	if compaction != nil {
 		trigger = compaction.TriggerPercent
+		// A configured compaction model replaces the session selection and
+		// falls back to the configured default effort when the effort is unset.
+		if compaction.Model != "" {
+			model, effort = compaction.Model, compaction.Effort
+		} else if compaction.Effort != "" && effort == "" {
+			effort = compaction.Effort
+		}
 	}
 	return agent.CompactionConfig{
 		Enabled:          compaction.EnabledValue(),
 		TriggerPercent:   trigger,
 		KeepRecentTokens: compaction.KeepRecentTokensValue(),
-		Model:            selection.Model,
-		Effort:           selection.Effort,
+		Model:            model,
+		Effort:           effort,
 	}, nil
 }
 
@@ -57,8 +65,8 @@ func newCompactor(pool *agentPool, svc *agentService) *agent.Compactor {
 			}
 			return sel.Model.MaxContext, sel.Model.MaxOutput
 		},
-		Summarizer: func(agent.CompactionConfig) (sessions.Summarizer, error) {
-			return newSpawnSummarizer(pool, svc.session)
+		Summarizer: func(cfg agent.CompactionConfig) (sessions.Summarizer, error) {
+			return newSpawnSummarizer(pool, svc.session, cfg)
 		},
 		Emit: func(name string, ev *agent.CompactionEvent) {
 			svc.emitCompaction(protocol.Topic(name), protocol.CompactionPayload{
