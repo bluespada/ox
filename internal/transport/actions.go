@@ -65,14 +65,16 @@ func (s *actionsService) Transcript(ctx context.Context, req *pb.TranscriptReque
 	out := make([]*pb.TranscriptItem, 0, len(view.Items))
 	for _, item := range view.Items {
 		out = append(out, &pb.TranscriptItem{
-			Kind:       item.Kind,
-			Level:      item.Level,
-			Name:       item.Name,
-			Text:       item.Text,
-			Args:       item.Args,
-			ThinkingMs: item.ThinkingMs,
-			ToolMs:     item.ToolMs,
-			TurnMs:     item.TurnMs,
+			Kind:         item.Kind,
+			Level:        item.Level,
+			Name:         item.Name,
+			Text:         item.Text,
+			Args:         item.Args,
+			TokensBefore: item.TokensBefore,
+			TokensAfter:  item.TokensAfter,
+			ThinkingMs:   item.ThinkingMs,
+			ToolMs:       item.ToolMs,
+			TurnMs:       item.TurnMs,
 		})
 	}
 	resp := &pb.TranscriptResponse{Items: out}
@@ -239,14 +241,16 @@ func (c *Client) Transcript(ctx context.Context, sessionID string) (protocol.Tra
 	items := make([]protocol.TranscriptItem, 0, len(resp.GetItems()))
 	for _, item := range resp.GetItems() {
 		items = append(items, protocol.TranscriptItem{
-			Kind:       item.GetKind(),
-			Level:      item.GetLevel(),
-			Name:       item.GetName(),
-			Text:       item.GetText(),
-			Args:       item.GetArgs(),
-			ThinkingMs: item.GetThinkingMs(),
-			ToolMs:     item.GetToolMs(),
-			TurnMs:     item.GetTurnMs(),
+			Kind:         item.GetKind(),
+			Level:        item.GetLevel(),
+			Name:         item.GetName(),
+			Text:         item.GetText(),
+			Args:         item.GetArgs(),
+			TokensBefore: item.GetTokensBefore(),
+			TokensAfter:  item.GetTokensAfter(),
+			ThinkingMs:   item.GetThinkingMs(),
+			ToolMs:       item.GetToolMs(),
+			TurnMs:       item.GetTurnMs(),
 		})
 	}
 	view := protocol.TranscriptView{Items: items}

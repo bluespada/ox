@@ -503,6 +503,8 @@ type TranscriptItem struct {
 	ToolMs        int64                  `protobuf:"varint,6,opt,name=tool_ms,json=toolMs,proto3" json:"tool_ms,omitempty"`
 	TurnMs        int64                  `protobuf:"varint,7,opt,name=turn_ms,json=turnMs,proto3" json:"turn_ms,omitempty"`
 	Level         string                 `protobuf:"bytes,8,opt,name=level,proto3" json:"level,omitempty"`
+	TokensBefore  int64                  `protobuf:"varint,9,opt,name=tokens_before,json=tokensBefore,proto3" json:"tokens_before,omitempty"`
+	TokensAfter   int64                  `protobuf:"varint,10,opt,name=tokens_after,json=tokensAfter,proto3" json:"tokens_after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -591,6 +593,20 @@ func (x *TranscriptItem) GetLevel() string {
 		return x.Level
 	}
 	return ""
+}
+
+func (x *TranscriptItem) GetTokensBefore() int64 {
+	if x != nil {
+		return x.TokensBefore
+	}
+	return 0
+}
+
+func (x *TranscriptItem) GetTokensAfter() int64 {
+	if x != nil {
+		return x.TokensAfter
+	}
+	return 0
 }
 
 type TranscriptResponse struct {
@@ -1731,7 +1747,7 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\x06effort\x18\x04 \x01(\tR\x06effort\"2\n" +
 	"\x11TranscriptRequest\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x01 \x01(\tR\tsessionId\"\xc9\x01\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\"\x91\x02\n" +
 	"\x0eTranscriptItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -1741,7 +1757,10 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"thinkingMs\x12\x17\n" +
 	"\atool_ms\x18\x06 \x01(\x03R\x06toolMs\x12\x17\n" +
 	"\aturn_ms\x18\a \x01(\x03R\x06turnMs\x12\x14\n" +
-	"\x05level\x18\b \x01(\tR\x05level\"z\n" +
+	"\x05level\x18\b \x01(\tR\x05level\x12#\n" +
+	"\rtokens_before\x18\t \x01(\x03R\ftokensBefore\x12!\n" +
+	"\ftokens_after\x18\n" +
+	" \x01(\x03R\vtokensAfter\"z\n" +
 	"\x12TranscriptResponse\x124\n" +
 	"\x05items\x18\x01 \x03(\v2\x1e.ox.protobuf.v1.TranscriptItemR\x05items\x12.\n" +
 	"\x04turn\x18\x02 \x01(\v2\x1a.ox.protobuf.v1.TurnStatusR\x04turn\"q\n" +

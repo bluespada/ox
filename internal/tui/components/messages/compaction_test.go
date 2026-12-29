@@ -21,7 +21,7 @@ func compactionTestColors() *uikit.Colors {
 func TestShouldRenderACollapsedCompactionRowWithTokenCountAndHint(t *testing.T) {
 	colors := compactionTestColors()
 	doc := &components.Markdown{}
-	row, ok := renderCompaction(doc, Item{Kind: KindCompaction, TokensBefore: 12345, Text: "## Goal\nkeep"}, colors, 80, false).(*messageRow)
+	row, ok := renderCompaction(doc, Item{Kind: KindCompaction, TokensBefore: 12345, TokensAfter: 3200, Text: "## Goal\nkeep"}, colors, 80, false).(*messageRow)
 	if !ok {
 		t.Fatal("renderCompaction() = not a messageRow")
 	}
@@ -30,14 +30,14 @@ func TestShouldRenderACollapsedCompactionRowWithTokenCountAndHint(t *testing.T) 
 		t.Fatalf("compaction content = %#v, want spans", row.content)
 	}
 	line := spans.Lines[0]
-	if len(line) != 3 {
-		t.Fatalf("collapsed compaction spans = %d, want 3 (label, count, hint)", len(line))
+	if len(line) != 5 {
+		t.Fatalf("collapsed compaction spans = %d, want 5 (label, before, arrow, after, unit+hint)", len(line))
 	}
-	if line[0].Text != "Compacted from " || line[1].Text != "12,345" || line[2].Text != " tokens (ctrl+o to expand)" {
-		t.Fatalf("collapsed spans = %+v, want label, comma count, and expand hint", line)
+	if line[0].Text != "Compacted from " || line[1].Text != "12,345" || line[2].Text != " -> " || line[3].Text != "3,200" || line[4].Text != " tokens (ctrl+o to expand)" {
+		t.Fatalf("collapsed spans = %+v, want label, before, arrow, after, and expand hint", line)
 	}
-	if line[1].Style.Color != colors.Warning {
-		t.Fatalf("token count color = %v, want warning", line[1].Style.Color)
+	if line[1].Style.Color != colors.Warning || line[3].Style.Color != colors.Warning {
+		t.Fatalf("token count colors = %v, %v, want warning", line[1].Style.Color, line[3].Style.Color)
 	}
 }
 

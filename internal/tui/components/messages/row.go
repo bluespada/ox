@@ -52,9 +52,10 @@ type Item struct {
 	DurationMs int64
 	// Level is the tone of a notice row; ignored by other kinds.
 	Level NoticeKind
-	// TokensBefore is the context size a compaction row replaced, shown in
-	// its header.
+	// TokensBefore and TokensAfter are the context sizes a compaction row
+	// replaced and left behind, shown in its header.
 	TokensBefore int64
+	TokensAfter  int64
 }
 
 // Options control how one row renders.

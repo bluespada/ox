@@ -591,3 +591,45 @@ func TestShouldCarryNoticeLevelThroughTheTranscriptRPC(t *testing.T) {
 		t.Fatalf("Transcript() = %+v, want %+v", view, want)
 	}
 }
+
+func TestShouldCarryCompactionTokensThroughTheTranscriptRPC(t *testing.T) {
+	hub := New()
+	defer hub.Close()
+	mem := network.NewMemory()
+	defer mem.Close()
+	listener, err := mem.Listen("ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(listener, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := &fakeActions{items: []protocol.TranscriptItem{
+		{Kind: protocol.TranscriptCompaction, Text: "summary", TokensBefore: 12000, TokensAfter: 3200},
+	}}
+	server.RegisterActions(actions)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = server.Serve(ctx) }()
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
+	conn, err := mem.Dial(ctx, "ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(conn)
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer callCancel()
+
+	view, err := client.Transcript(callCtx, "session-1")
+	if err != nil {
+		t.Fatalf("Transcript() error = %v", err)
+	}
+	want := protocol.TranscriptView{Items: []protocol.TranscriptItem{
+		{Kind: protocol.TranscriptCompaction, Text: "summary", TokensBefore: 12000, TokensAfter: 3200},
+	}}
+	if !reflect.DeepEqual(view, want) {
+		t.Fatalf("Transcript() = %+v, want %+v", view, want)
+	}
+}

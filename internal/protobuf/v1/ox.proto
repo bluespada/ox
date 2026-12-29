@@ -65,6 +65,8 @@ message TranscriptItem {
   int64 tool_ms = 6;
   int64 turn_ms = 7;
   string level = 8;
+  int64 tokens_before = 9;
+  int64 tokens_after = 10;
 }
 
 message TranscriptResponse {

@@ -10,13 +10,13 @@ import (
 
 func TestShouldMapCompactionTranscriptRows(t *testing.T) {
 	rows := []protocol.TranscriptItem{
-		{Kind: protocol.TranscriptCompaction, Text: "## Goal\nkeep", TokensBefore: 12000},
+		{Kind: protocol.TranscriptCompaction, Text: "## Goal\nkeep", TokensBefore: 12000, TokensAfter: 3200},
 	}
 
 	got := transcriptItems(rows)
 
 	want := []threads.Item{
-		{Kind: threads.KindCompaction, Text: "## Goal\nkeep", TokensBefore: 12000},
+		{Kind: threads.KindCompaction, Text: "## Goal\nkeep", TokensBefore: 12000, TokensAfter: 3200},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("transcriptItems() = %+v, want %+v", got, want)
@@ -40,6 +40,7 @@ func TestShouldHandleCompactionEventsOnTheAgentChannel(t *testing.T) {
 	send(protocol.TopicCompactionResult, protocol.CompactionPayload{
 		Reason:       "manual",
 		TokensBefore: 12000,
+		TokensAfter:  3200,
 		DropRows:     2,
 		Summary:      "## Goal\nkeep",
 	})
@@ -47,7 +48,7 @@ func TestShouldHandleCompactionEventsOnTheAgentChannel(t *testing.T) {
 
 	want := []threads.Item{
 		{Kind: threads.KindUser, Text: "three"},
-		{Kind: threads.KindCompaction, TokensBefore: 12000, Text: "## Goal\nkeep"},
+		{Kind: threads.KindCompaction, TokensBefore: 12000, TokensAfter: 3200, Text: "## Goal\nkeep"},
 	}
 	if got := app.Threads.Snapshot(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Snapshot() = %+v, want %+v", got, want)

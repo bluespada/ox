@@ -9,9 +9,9 @@ import (
 )
 
 // renderCompaction renders one compaction row. Collapsed (the default) it is a
-// single line: "Compacted from N tokens (ctrl+o to expand)" with the count in
-// the warning color; expanded it adds the summary markdown under the header.
-// A compaction without a summary still renders its collapsed header.
+// single line: "Compacted from N -> M tokens (ctrl+o to expand)" with both
+// counts in the warning color; expanded it adds the summary markdown under the
+// header. A compaction without a summary still renders its collapsed header.
 func renderCompaction(doc *components.Markdown, item Item, colors *uikit.Colors, width int, expanded bool) ranch.Element {
 	header := compactionHeader(item, colors, expanded)
 	if !expanded || item.Text == "" {
@@ -40,16 +40,20 @@ func renderCompaction(doc *components.Markdown, item Item, colors *uikit.Colors,
 // comma-grouped token count in the warning color, and the expand/collapse
 // hint.
 func compactionHeader(item Item, colors *uikit.Colors, expanded bool) ranch.Spans {
-	hint := " tokens (ctrl+o to expand)"
+	hint := " (ctrl+o to expand)"
 	if expanded {
-		hint = " tokens (ctrl+o to collapse)"
+		hint = " (ctrl+o to collapse)"
 	}
+	muted := ranch.TextStyle{Color: colors.Muted}
+	warn := ranch.TextStyle{Color: colors.Warning, Bold: true}
 	spans := []ranch.Span{
-		{Text: "Compacted from ", Style: ranch.TextStyle{Color: colors.Muted}},
-		{Text: groupThousands(item.TokensBefore), Style: ranch.TextStyle{Color: colors.Warning, Bold: true}},
-		{Text: hint, Style: ranch.TextStyle{Color: colors.Muted}},
+		{Text: "Compacted from ", Style: muted},
+		{Text: groupThousands(item.TokensBefore), Style: warn},
+		{Text: " -> ", Style: muted},
+		{Text: groupThousands(item.TokensAfter), Style: warn},
+		{Text: " tokens" + hint, Style: muted},
 	}
-	return ranch.Spans{Lines: [][]ranch.Span{spans}}
+	return ranch.Spans{Lines: [][]ranch.Span{spans}, Wrap: true}
 }
 
 // groupThousands formats a token count with comma separators, such as

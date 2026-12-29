@@ -43,6 +43,7 @@ type TranscriptItem struct {
 	Text         string `json:"text,omitempty"`
 	Args         string `json:"args,omitempty"`
 	TokensBefore int64  `json:"tokensBefore,omitempty"`
+	TokensAfter  int64  `json:"tokensAfter,omitempty"`
 	ThinkingMs   int64  `json:"thinkingMs,omitempty"`
 	ToolMs       int64  `json:"toolMs,omitempty"`
 	TurnMs       int64  `json:"turnMs,omitempty"`

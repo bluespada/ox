@@ -204,7 +204,7 @@ func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
 		case protocol.TranscriptCompaction:
 			kind = threads.KindCompaction
 		}
-		item := threads.Item{Kind: kind, Name: row.Name, Text: row.Text, Args: row.Args, TokensBefore: row.TokensBefore}
+		item := threads.Item{Kind: kind, Name: row.Name, Text: row.Text, Args: row.Args, TokensBefore: row.TokensBefore, TokensAfter: row.TokensAfter}
 		if kind == threads.KindReasoning {
 			item.DurationMs = row.ThinkingMs
 		}
@@ -440,7 +440,7 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 	case protocol.TopicCompactionResult:
 		var payload protocol.CompactionPayload
 		if err := ev.Decode(&payload); err == nil {
-			a.Threads.Compact(payload.DropRows, int64(payload.TokensBefore), payload.Summary)
+			a.Threads.Compact(payload.DropRows, int64(payload.TokensBefore), int64(payload.TokensAfter), payload.Summary)
 		}
 	case protocol.TopicCompactionError:
 		var payload protocol.CompactionPayload
