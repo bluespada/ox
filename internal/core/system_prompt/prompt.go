@@ -72,9 +72,10 @@ func CodemodeModelTool() ModelTool {
 		Call:        runtime.CodemodeCall,
 		Description: runtime.CodemodeDescription,
 		Guidelines: []string{
-			"Use timeoutMs to bound code that may run long.",
-			"Tool functions are async and return promises; await every call.",
-			"The last expression is the result: strings verbatim, other values JSON.",
+			"Use timeoutMs to bound code that may run long. Omit it to use the configured limit. A timeout resets the VM and clears globalThis.",
+			"Functions listed under <available-function-call> are async and return promises. Await every call and catch rejected promises to continue after an error.",
+			"Batch related work in one call. Invoke several functions, branch, loop, and aggregate results in code.",
+			"The last expression is the result. Strings return verbatim and other values as JSON.",
 		},
 	}
 }
@@ -106,6 +107,9 @@ func renderTools(tools []ModelTool, functions []FunctionCall) string {
 		return ""
 	}
 	lines := []string{"<tools>"}
+	if len(functions) > 0 {
+		lines = append(lines, "<tool> entries are direct model calls. <available-function-call> entries are async globals inside codemode.")
+	}
 	for _, tool := range tools {
 		lines = append(lines, fmt.Sprintf("<tool name=%q call=%q>", tool.Name, tool.Call))
 		if tool.Description != "" {

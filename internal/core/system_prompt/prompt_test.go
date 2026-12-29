@@ -53,6 +53,7 @@ You are ox.
 </system>
 
 <tools>
+<tool> entries are direct model calls. <available-function-call> entries are async globals inside codemode.
 <tool name="codemode" call="codemode({code, status, timeoutMs})">
 Execute JavaScript in an embedded QuickJS VM and return the completion value.
 - Set timeoutMs for long work.
@@ -145,6 +146,7 @@ S
 </system>
 
 <tools>
+<tool> entries are direct model calls. <available-function-call> entries are async globals inside codemode.
 <available-function-call name="ping" call="ping()">
 </available-function-call>
 </tools>

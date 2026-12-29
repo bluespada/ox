@@ -63,6 +63,7 @@ func (s *promptSnapshot) build(sel *config.Selection, shell string, now time.Tim
 			Name:        search.Name,
 			Call:        oxruntime.FunctionSignature(&search),
 			Description: search.Description,
+			Example:     `const hits = await tools_search("read file");`,
 		}},
 		Environment: system_prompt.Environment{
 			CWD:      s.cwd,
