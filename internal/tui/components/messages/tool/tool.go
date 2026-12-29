@@ -1,4 +1,5 @@
-package messages
+// Package tool renders tool call rows.
+package tool
 
 import (
 	"encoding/json"
@@ -25,65 +26,75 @@ var codemodeFunctions = map[string]bool{
 	"write":        true,
 }
 
-// renderTool renders one tool call row. Collapsed, the row is a single clipped
-// line: "Ran" in bold white, the functions the call invokes in bold muted
-// separated by ", ", a red " failed" suffix on error, and the Ctrl+O hint.
-// Expanded adds the raw arguments and result wrapped under the header.
-func renderTool(item Item, colors *uikit.Colors, expanded bool) ranch.Element {
+// Input is one tool call row.
+type Input struct {
+	Name     string
+	Args     string
+	Text     string
+	Running  bool
+	Failed   bool
+	Expanded bool
+}
+
+// Render draws one tool call row. Collapsed, the row is a single clipped line:
+// "Ran" in bold white, the functions the call invokes in bold muted separated
+// by ", ", a red " failed" suffix on error, and the Ctrl+O hint. Expanded adds
+// the raw arguments and result wrapped under the header.
+func Render(in Input, colors *uikit.Colors) ranch.Element {
 	header := []ranch.Span{
 		{Text: "Ran ", Style: ranch.TextStyle{Color: colors.Foreground, Bold: true}},
-		{Text: toolCalls(item), Style: ranch.TextStyle{Color: colors.Muted, Bold: true}},
+		{Text: Calls(in), Style: ranch.TextStyle{Color: colors.Muted, Bold: true}},
 	}
-	if item.Failed {
+	if in.Failed {
 		header = append(header, ranch.Span{Text: " failed", Style: ranch.TextStyle{Color: colors.Danger, Bold: true}})
 	}
 	hint := " (ctrl+o to expand)"
-	if expanded {
+	if in.Expanded {
 		hint = " (ctrl+o to collapse)"
 	}
 	header = append(header, ranch.Span{Text: hint, Style: ranch.TextStyle{Color: colors.Muted}})
 	content := []ranch.Element{ranch.Spans{Lines: [][]ranch.Span{header}, Wrap: true}}
-	if expanded {
-		for _, detail := range toolDetails(item) {
+	if in.Expanded {
+		for _, detail := range Details(in) {
 			content = append(content, ranch.Text{
 				Style: ranch.TextStyle{Color: colors.Muted},
 				Child: detail,
 			})
 		}
 	}
-	return &messageRow{
-		prefixStyle: components.PrefixPulsating,
-		prefix:      toolGutter(item, colors),
-		content: ranch.Box{
+	return components.MessageContent{
+		PrefixStyle: components.PrefixPulsating,
+		Prefix:      Gutter(in, colors),
+		Content: ranch.Box{
 			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
 			Children: content,
 		},
-		style:    colors.StreamStyle(),
-		finished: !item.Running,
+		Style:    colors.StreamStyle(),
+		Finished: !in.Running,
 	}
 }
 
-// toolGutter returns the row's bullet: red after a failure, the success color
-// once the call finished, and the regular foreground while it is still
-// running, where the prefix pulse animates it.
-func toolGutter(item Item, colors *uikit.Colors) ranch.Element {
+// Gutter returns the row's bullet: red after a failure, the success color once
+// the call finished, and the regular foreground while it is still running,
+// where the prefix pulse animates it.
+func Gutter(in Input, colors *uikit.Colors) ranch.Element {
 	color := colors.Foreground
 	switch {
-	case item.Failed:
+	case in.Failed:
 		color = colors.Danger
-	case !item.Running:
+	case !in.Running:
 		color = colors.Success
 	}
 	return components.Gutter{Glyph: "•", Color: color}
 }
 
-// toolCalls lists the functions the row calls, joined with ", ". A codemode
-// row lists the functions its JavaScript code invokes; any other tool is named
+// Calls lists the functions the row calls, joined with ", ". A codemode row
+// lists the functions its JavaScript code invokes; any other tool is named
 // directly.
-func toolCalls(item Item) string {
-	name := item.Name
+func Calls(in Input) string {
+	name := in.Name
 	if name == "codemode" {
-		if label := codemodeLabel(item.Args); label != "" {
+		if label := codemodeLabel(in.Args); label != "" {
 			return label
 		}
 		return "Codemode"
@@ -91,7 +102,7 @@ func toolCalls(item Item) string {
 	if name == "" {
 		return "Tool"
 	}
-	return displayCall(name)
+	return DisplayCall(name)
 }
 
 // codemodeLabel returns the comma-joined display names of the functions the
@@ -102,7 +113,7 @@ func codemodeLabel(args string) string {
 		return ""
 	}
 	for i, call := range calls {
-		calls[i] = displayCall(call)
+		calls[i] = DisplayCall(call)
 	}
 	return strings.Join(calls, ", ")
 }
@@ -193,9 +204,9 @@ func isIdentifierPart(r rune) bool {
 	return r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// displayCall formats a function name for the row in camel case:
-// "edit_patch" reads "EditPatch" and "shell" reads "Shell".
-func displayCall(name string) string {
+// DisplayCall formats a function name for the row in camel case: "edit_patch"
+// reads "EditPatch" and "shell" reads "Shell".
+func DisplayCall(name string) string {
 	parts := strings.Split(name, "_")
 	var out strings.Builder
 	for _, part := range parts {
@@ -209,15 +220,15 @@ func displayCall(name string) string {
 	return out.String()
 }
 
-// toolDetails returns the raw arguments and result lines the expanded row
-// wraps under the header.
-func toolDetails(item Item) []string {
+// Details returns the raw arguments and result lines the expanded row wraps
+// under the header.
+func Details(in Input) []string {
 	var details []string
-	if item.Args != "" {
-		details = append(details, item.Args)
+	if in.Args != "" {
+		details = append(details, in.Args)
 	}
-	if item.Text != "" {
-		details = append(details, item.Text)
+	if in.Text != "" {
+		details = append(details, in.Text)
 	}
 	return details
 }

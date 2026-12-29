@@ -1,20 +1,22 @@
-// Package messages renders the transcript row kinds: user and assistant
-// messages, reasoning summaries, and tool calls.
+// Package messages routes transcript rows to their subpackages.
 package messages
 
 import (
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/components"
+
+	"github.com/bluespada/ox/internal/tui/components/messages/notice"
+	"github.com/bluespada/ox/internal/tui/components/messages/style"
 )
 
 // MarkdownSpeed is the runes per second the opacity window spreads over, so
 // the newest runes fade in across DefaultWindow runes of stream time.
-const MarkdownSpeed = 120
+const MarkdownSpeed = style.MarkdownSpeed
 
 // gutterWidth is the columns a role gutter takes from the row: the glyph and
 // the one-cell gap after it.
-const gutterWidth = 2
+const gutterWidth = style.GutterWidth
 
 // Kind selects how one transcript row renders.
 type Kind uint8
@@ -58,6 +60,15 @@ type Item struct {
 	TokensAfter  int64
 }
 
+// NoticeKind is the tone of a notice row.
+type NoticeKind = notice.Kind
+
+const (
+	NoticeInfo  = notice.Info
+	NoticeWarn  = notice.Warn
+	NoticeError = notice.Error
+)
+
 // Options control how one row renders.
 type Options struct {
 	// Expanded shows a tool row's raw arguments and result.
@@ -76,40 +87,4 @@ type Options struct {
 func Render(doc *components.Markdown, item Item, colors *uikit.Colors, width int, opt Options) ranch.Element {
 	el, _ := renderRow(doc, item, colors, width, opt)
 	return el
-}
-
-// assistantGutter is the bold bullet drawn in front of an assistant row, the
-// same agent gutter the kit's codex example uses.
-func assistantGutter(colors *uikit.Colors) ranch.Element {
-	return ranch.Text{Style: ranch.TextStyle{Color: colors.Foreground, Bold: true}, Child: "•"}
-}
-
-// renderUser renders a user row from its markdown element so the prompt text
-// keeps markdown formatting. A heavy bar on the left spans every line the
-// markdown wraps to, so the prompt reads as one block.
-func renderUser(style *components.MarkdownStyle, raw ranch.Element, colors *uikit.Colors) ranch.Element {
-	content := highlightSigils(raw, style.Palette.Text, colors.Accent)
-	return ranch.Box{
-		Style: ranch.BoxStyle{
-			Flex:    ranch.StyleFlexCol,
-			Border:  ranch.BorderStyleCustom{Left: true, Vertical: '┃'},
-			Color:   colors.Accent,
-			Padding: ranch.Padding{Left: 1},
-		},
-		Children: []ranch.Element{content},
-	}
-}
-
-// renderAssistant renders an assistant row from its markdown element behind
-// the agent bullet. A freshly streamed row fades its newest runes in with the
-// opacity effect; once the settle window passes Live returns the still
-// document.
-func renderAssistant(style *components.MarkdownStyle, raw ranch.Element, colors *uikit.Colors, streaming bool) ranch.Element {
-	return &messageRow{
-		prefixStyle: components.PrefixShimmerWave,
-		prefix:      assistantGutter(colors),
-		content:     highlightSigils(raw, style.Palette.Text, colors.Accent),
-		style:       colors.StreamStyle(),
-		finished:    !streaming,
-	}
 }

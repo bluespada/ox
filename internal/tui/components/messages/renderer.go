@@ -4,6 +4,14 @@ import (
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
 	"github.com/bluespada/ranch-ui-kit/components"
+
+	"github.com/bluespada/ox/internal/tui/components/messages/assistant"
+	"github.com/bluespada/ox/internal/tui/components/messages/compaction"
+	"github.com/bluespada/ox/internal/tui/components/messages/notice"
+	"github.com/bluespada/ox/internal/tui/components/messages/reasoning"
+	"github.com/bluespada/ox/internal/tui/components/messages/style"
+	"github.com/bluespada/ox/internal/tui/components/messages/tool"
+	"github.com/bluespada/ox/internal/tui/components/messages/user"
 )
 
 // RowRenderer memoizes rendered transcript rows for the render goroutine. A
@@ -125,7 +133,7 @@ func rawMarkdown(doc *components.Markdown, item Item, colors *uikit.Colors, widt
 		}
 		doc.Style = colors.MarkdownStyle()
 		doc.Content = item.Text
-		return doc.Static(max(width-gutterWidth, 1)), true
+		return doc.Static(max(width-style.GutterWidth, 1)), true
 	case KindAssistant:
 		if item.Text == "" || opt.Streaming {
 			return nil, false
@@ -133,15 +141,15 @@ func rawMarkdown(doc *components.Markdown, item Item, colors *uikit.Colors, widt
 		doc.Style = colors.MarkdownStyle()
 		doc.Effect = components.Opacity
 		doc.Content = item.Text
-		return doc.Static(max(width-gutterWidth, 1)), true
+		return doc.Static(max(width-style.GutterWidth, 1)), true
 	case KindReasoning:
 		if item.Text == "" || !opt.ShowReasoning || opt.Streaming {
 			return nil, false
 		}
-		doc.Style = mutedMarkdownStyle(colors)
+		doc.Style = style.MutedMarkdownStyle(colors)
 		doc.Effect = components.Opacity
 		doc.Content = item.Text
-		return doc.Static(max(width-reasoningChrome, 1)), true
+		return doc.Static(max(width-style.ReasoningChrome, 1)), true
 	case KindCompaction:
 		if item.Text == "" || !opt.Expanded {
 			return nil, false
@@ -149,7 +157,7 @@ func rawMarkdown(doc *components.Markdown, item Item, colors *uikit.Colors, widt
 		doc.Style = colors.MarkdownStyle()
 		doc.Effect = components.Opacity
 		doc.Content = item.Text
-		return doc.Static(max(width-gutterWidth, 1)), true
+		return doc.Static(max(width-style.GutterWidth, 1)), true
 	default:
 		return nil, false
 	}
@@ -163,52 +171,63 @@ func renderRow(doc *components.Markdown, item Item, colors *uikit.Colors, width 
 		if item.Text == "" {
 			return nil, nil
 		}
-		style := colors.MarkdownStyle()
-		doc.Style = style
+		docStyle := colors.MarkdownStyle()
+		doc.Style = docStyle
 		doc.Effect = components.Opacity
 		doc.Content = item.Text
-		inner := max(width-gutterWidth, 1)
+		inner := max(width-style.GutterWidth, 1)
 		var raw ranch.Element
 		if opt.Streaming {
-			raw = doc.Live(inner, int(opt.SinceMs), MarkdownSpeed)
+			raw = doc.Live(inner, int(opt.SinceMs), style.MarkdownSpeed)
 		} else {
 			raw = doc.Static(inner)
 		}
-		return renderAssistant(&style, raw, colors, opt.Streaming), raw
+		return assistant.Render(raw, docStyle.Palette.Text, colors, opt.Streaming), raw
 	case KindReasoning:
 		if item.Text == "" {
 			return nil, nil
 		}
 		if !opt.ShowReasoning {
-			return renderReasoning(doc, item, colors, width, opt.SinceMs, opt.Streaming, false), nil
+			return reasoning.Render(doc, reasoning.Input{Text: item.Text, DurationMs: item.DurationMs}, colors, width, opt.SinceMs, opt.Streaming, false), nil
 		}
-		style := mutedMarkdownStyle(colors)
-		doc.Style = style
+		docStyle := style.MutedMarkdownStyle(colors)
+		doc.Style = docStyle
 		doc.Effect = components.Opacity
 		doc.Content = item.Text
-		inner := max(width-reasoningChrome, 1)
+		inner := max(width-style.ReasoningChrome, 1)
 		var raw ranch.Element
 		if opt.Streaming {
-			raw = doc.Live(inner, int(opt.SinceMs), MarkdownSpeed)
+			raw = doc.Live(inner, int(opt.SinceMs), style.MarkdownSpeed)
 		} else {
 			raw = doc.Static(inner)
 		}
-		return reasoningRow(raw, colors, !opt.Streaming), raw
+		return reasoning.Render(doc, reasoning.Input{Text: item.Text, DurationMs: item.DurationMs}, colors, width, opt.SinceMs, opt.Streaming, true), raw
 	case KindTool:
-		return renderTool(item, colors, opt.Expanded), nil
+		return tool.Render(tool.Input{
+			Name:     item.Name,
+			Args:     item.Args,
+			Text:     item.Text,
+			Running:  item.Running,
+			Failed:   item.Failed,
+			Expanded: opt.Expanded,
+		}, colors), nil
 	case KindNotice:
-		return renderNotice(item, colors), nil
+		return notice.Render(item.Level, item.Text, colors), nil
 	case KindCompaction:
-		return renderCompaction(doc, item, colors, width, opt.Expanded), nil
+		return compaction.Render(doc, compaction.Input{
+			TokensBefore: item.TokensBefore,
+			TokensAfter:  item.TokensAfter,
+			Text:         item.Text,
+		}, colors, width, opt.Expanded), nil
 	case KindUser:
 		if item.Text == "" {
 			return nil, nil
 		}
-		style := colors.MarkdownStyle()
-		doc.Style = style
+		docStyle := colors.MarkdownStyle()
+		doc.Style = docStyle
 		doc.Content = item.Text
-		raw := doc.Static(max(width-gutterWidth, 1))
-		return renderUser(&style, raw, colors), raw
+		raw := doc.Static(max(width-style.GutterWidth, 1))
+		return user.Render(raw, docStyle.Palette.Text, colors), raw
 	default:
 		return nil, nil
 	}

@@ -1,4 +1,4 @@
-package messages
+package style
 
 import (
 	"github.com/bluespada/ranch"
@@ -6,12 +6,12 @@ import (
 	"github.com/bluespada/ox/internal/tui/components/sigils"
 )
 
-// highlightSigils restyles $name tokens inside the plain prose runs of a
+// HighlightSigils restyles $name tokens inside the plain prose runs of a
 // markdown element, leaving code, syntax runs, links, and other colored runs as
 // the renderer painted them. An element with no token is returned unchanged so
 // cached markdown output keeps its allocation; the scan itself allocates
 // nothing until a token is found.
-func highlightSigils(el ranch.Element, base, accent ranch.Color) ranch.Element {
+func HighlightSigils(el ranch.Element, base, accent ranch.Color) ranch.Element {
 	box, ok := el.(ranch.Box)
 	if !ok {
 		return el
@@ -102,9 +102,6 @@ func highlightSpanLine(line []ranch.Span, base, accent ranch.Color) ([]ranch.Spa
 			tail.Text = span.Text[start:]
 			out = append(out, tail)
 		}
-	}
-	if !changed {
-		return line, false
 	}
 	return out, true
 }
