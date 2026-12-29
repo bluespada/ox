@@ -16,10 +16,11 @@ import (
 // built off the turn path and reused by every turn until /reload or /cwd
 // swaps the pointer.
 type promptSnapshot struct {
-	cwd     string
-	global  []system_prompt.File
-	project []system_prompt.File
-	skills  []skills.Skill
+	cwd      string
+	global   []system_prompt.File
+	project  []system_prompt.File
+	skills   []skills.Skill
+	registry *skills.Registry
 }
 
 // userHome resolves the home directory that holds global instructions and
@@ -45,10 +46,11 @@ func buildPromptSnapshot(home, cwd string) (*promptSnapshot, error) {
 		return nil, err
 	}
 	return &promptSnapshot{
-		cwd:     cwd,
-		global:  global,
-		project: project,
-		skills:  registry.Invocable(),
+		cwd:      cwd,
+		global:   global,
+		project:  project,
+		skills:   registry.Invocable(),
+		registry: registry,
 	}, nil
 }
 

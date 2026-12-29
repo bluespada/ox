@@ -9,6 +9,7 @@ import (
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
+	"github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/providers"
 	"github.com/bluespada/ox/internal/transport"
@@ -120,7 +121,11 @@ func turnSetup(rt *runtimeService, cwd string, sessions *agent.SessionManager, p
 		var borrow func(ctx context.Context, out io.Writer) (agent.ModelTool, func(), error)
 		if systemOverride == "" {
 			borrow = func(ctx context.Context, out io.Writer) (agent.ModelTool, func(), error) {
-				return rt.borrow(cwd, ctx, out)
+				var registry *skills.Registry
+				if prompt := prompts.Load(); prompt != nil {
+					registry = prompt.registry
+				}
+				return rt.borrow(cwd, registry, ctx, out)
 			}
 		}
 		system := systemOverride
