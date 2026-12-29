@@ -479,7 +479,7 @@ func (s *Store) appendMessage(message *protocol.Message, meta *MessageMeta) (Ent
 			return err
 		}
 		record = *appended
-		return nil
+		return s.recordUsageMeta(tx, normalized, meta)
 	})
 	if err != nil {
 		return EntryRecord{}, err
@@ -567,6 +567,9 @@ func (s *Store) CommitTurn() error {
 				Model: []protocol.Message{message},
 				Data:  s.encodeMessageData(&pending[i].meta),
 			}); err != nil {
+				return err
+			}
+			if err := s.recordUsageMeta(tx, &message, &pending[i].meta); err != nil {
 				return err
 			}
 		}
@@ -916,6 +919,9 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 		if source.effort != "" {
 			doc.Value["effort"] = source.effort
 		}
+		// The fork owns only the entries it copied, so it records totals
+		// computed from those entries instead of inheriting the source spend.
+		applyUsageMeta(doc.Value, forkTotals(path))
 		return nil
 	})
 	if err != nil {
