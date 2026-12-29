@@ -61,21 +61,17 @@ func serveDaemon(ctx context.Context, opts *DaemonOptions) error {
 		opts.Mode = config.DaemonIPC
 	}
 	daemonLog.Infof("serve start mode=%s port=%d", opts.Mode, opts.Port)
-	cwd, err := resolveCWD("")
-	if err != nil {
-		return err
-	}
 	listener, err := ipc.New(resolver).Listen("")
 	if err != nil {
 		return err
 	}
-	srv, err := newEventServer(ctx, listener, cwd, &Options{})
+	srv, err := newEventServer(ctx, listener, &Options{})
 	if err != nil {
 		_ = listener.Close()
 		return err
 	}
 	defer func() { _ = srv.Shutdown() }()
-	daemonLog.Infof("serve listening socket=%s cwd=%s", resolver.Socket(), cwd)
+	daemonLog.Infof("serve listening socket=%s", resolver.Socket())
 	ctx, stop := signal.NotifyContext(ctx, daemonSignals()...)
 	defer stop()
 	serveErr := make(chan error, 1)

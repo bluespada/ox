@@ -21,10 +21,11 @@ type eventServer struct {
 	closeOne sync.Once
 }
 
-// newEventServer builds and registers the event service on listener for cwd.
+// newEventServer builds and registers the event service on listener. It owns
+// no working directory: each session carries the cwd its client sent.
 // The caller owns the listener and calls Shutdown once.
-func newEventServer(ctx context.Context, listener net.Listener, cwd string, opts *Options) (*eventServer, error) {
-	rt := newRuntimeService(cwd)
+func newEventServer(ctx context.Context, listener net.Listener, opts *Options) (*eventServer, error) {
+	rt := newRuntimeService()
 	hub := transport.New()
 	pool := newAgentPool(ctx, hub, rt, opts)
 	server, err := transport.NewServer(listener, hub)

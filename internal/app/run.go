@@ -66,7 +66,7 @@ func (a *App) Run() error {
 	}
 	defer conn.Cleanup()
 	if a.opts.Models {
-		return printModels(ctx, conn, a.opts.NoSession, os.Stdout)
+		return printModels(ctx, conn, cwd, a.opts.NoSession, os.Stdout)
 	}
 	runLog.Infof("attach cwd=%s daemon=%t", cwd, daemon)
 	return tui.NewTUI(&tui.Options{
@@ -83,13 +83,13 @@ func (a *App) Run() error {
 // printModels asks the server for the configured models and prints each ref
 // with the effort levels it restricts to. It goes through the same transport
 // client as the screen, so --no-daemon and daemon mode answer alike.
-func printModels(ctx context.Context, conn connection, noSession bool, w io.Writer) error {
+func printModels(ctx context.Context, conn connection, cwd string, noSession bool, w io.Writer) error {
 	client, err := conn.Dial(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = client.Close() }()
-	ref, err := client.NewAgent(ctx, "", "", false, noSession)
+	ref, err := client.NewAgent(ctx, "", "", cwd, false, noSession)
 	if err != nil {
 		return err
 	}
@@ -110,9 +110,11 @@ func printModels(ctx context.Context, conn connection, noSession bool, w io.Writ
 // wire starts the local services when the daemon is disabled by --no-daemon
 // or by settings, otherwise attaches to the daemon. The daemon dialer starts
 // the daemon on first attach when no socket is listening.
-func (a *App) wire(_ context.Context, cwd string, daemon bool, snapshot *config.Snapshot) (connection, error) {
+// cwd is the client's launch directory; the server never reads it, each
+// session request carries it.
+func (a *App) wire(_ context.Context, _ string, daemon bool, snapshot *config.Snapshot) (connection, error) {
 	if !daemon {
-		return a.wireLocal(cwd)
+		return a.wireLocal()
 	}
 	daemonOpts := a.daemonOptions(snapshot)
 	return connection{
@@ -133,14 +135,14 @@ func (a *App) daemonOptions(snapshot *config.Snapshot) DaemonOptions {
 	return opts
 }
 
-func (a *App) wireLocal(cwd string) (connection, error) {
+func (a *App) wireLocal() (connection, error) {
 	mem := network.NewMemory()
 	listener, err := mem.Listen("ox")
 	if err != nil {
 		mem.Close()
 		return connection{}, err
 	}
-	srv, err := newEventServer(context.Background(), listener, cwd, &a.opts)
+	srv, err := newEventServer(context.Background(), listener, &a.opts)
 	if err != nil {
 		_ = listener.Close()
 		mem.Close()

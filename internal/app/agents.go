@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,25 @@ import (
 )
 
 var agentLog = logger.NewScope("app/agents")
+
+var (
+	// errMissingCWD reports a fresh session request that carried no working
+	// directory. The daemon never picks one.
+	errMissingCWD = errors.New("app: new session needs a cwd")
+	// errInvalidCWD reports a working directory that is not an absolute path.
+	errInvalidCWD = errors.New("app: cwd must be an absolute path")
+)
+
+// validateCWD checks the client's working directory for a fresh session.
+func validateCWD(cwd string) error {
+	if strings.TrimSpace(cwd) == "" {
+		return errMissingCWD
+	}
+	if !filepath.IsAbs(cwd) {
+		return errInvalidCWD
+	}
+	return nil
+}
 
 const (
 	// defaultIdleSweepInterval is how often the pool looks for agents with no
@@ -45,6 +65,9 @@ type agentPool struct {
 	done      chan struct{}
 	sweepDone chan struct{}
 	stopOnce  sync.Once
+	// summarizeFunc is the summarizer seam tests replace; nil uses the real
+	// spawned child summarizer.
+	summarizeFunc func(ctx context.Context, parentID, system, prompt string) (string, *protocol.Usage, error)
 }
 
 func newAgentPool(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts *Options) *agentPool {
@@ -71,11 +94,13 @@ func newAgentPoolWith(ctx context.Context, hub *transport.Hub, rt *runtimeServic
 }
 
 // NewAgent implements transport.Actions. A fresh session ID is minted when
-// sessionID is empty. With resume set, sessionID must name an existing session
-// (exact, prefix, or unique substring). A named session returns its live agent
-// when one is in the pool, and otherwise starts one that reopen its stored
-// session.
-func (p *agentPool) NewAgent(_ context.Context, parentSessionID, sessionID string, resume, noSession bool) (protocol.AgentRef, error) {
+// sessionID is empty; a fresh session takes its working directory from cwd,
+// the client's cwd at launch. With resume set, sessionID must name an existing
+// session (exact, prefix, or unique substring). A named session returns its
+// live agent when one is in the pool, and otherwise starts one that reopens
+// its stored session with the cwd stored on that session; the request cwd is
+// ignored for a named session.
+func (p *agentPool) NewAgent(_ context.Context, parentSessionID, sessionID, cwd string, resume, noSession bool) (protocol.AgentRef, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	noSession = noSession || p.opts.NoSession
@@ -83,7 +108,7 @@ func (p *agentPool) NewAgent(_ context.Context, parentSessionID, sessionID strin
 		if noSession || sessionID == "" {
 			return protocol.AgentRef{}, errors.New("app: resume needs a session ID")
 		}
-		resolved, err := agent.NewSessionManager(agent.SessionConfig{CWD: p.rt.cwd}).Resolve(sessionID)
+		resolved, err := agent.NewSessionManager(agent.SessionConfig{}).Resolve(sessionID)
 		if err != nil {
 			return protocol.AgentRef{}, err
 		}
@@ -91,6 +116,9 @@ func (p *agentPool) NewAgent(_ context.Context, parentSessionID, sessionID strin
 	}
 	fresh := sessionID == ""
 	if fresh {
+		if err := validateCWD(cwd); err != nil {
+			return protocol.AgentRef{}, err
+		}
 		minted, err := sessions.NewID(time.Now(), nil)
 		if err != nil {
 			return protocol.AgentRef{}, err
@@ -99,14 +127,68 @@ func (p *agentPool) NewAgent(_ context.Context, parentSessionID, sessionID strin
 	} else if existing := p.agents[sessionID]; existing != nil {
 		return p.acquireRef(existing), nil
 	}
-	svc, err := startAgentService(p.ctx, p.hub, p.rt, agent.ID(parentSessionID), sessionID, !fresh, noSession)
+	svc, err := startAgentService(p.ctx, p.hub, p.rt, agent.ID(parentSessionID), sessionID, cwd, !fresh, noSession, "")
 	if err != nil {
 		return protocol.AgentRef{}, err
 	}
 	p.agents[sessionID] = svc
 	p.order = append(p.order, sessionID)
+	svc.wireCompaction(p)
 	p.publishLifecycle(sessionID, protocol.TopicSessionStart)
 	return p.acquireRef(svc), nil
+}
+
+// Spawn implements transport.Actions: it starts a child agent under
+// parentSessionID with a freshly minted session ID. An ephemeral child keeps
+// its session in memory, so it never appears in the session list or survives
+// a restart. The parent must be a live session in the pool.
+func (p *agentPool) Spawn(_ context.Context, parentSessionID string, ephemeral bool, system string) (protocol.AgentRef, error) {
+	if parentSessionID == "" {
+		return protocol.AgentRef{}, errors.New("app: spawn needs a parent session ID")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	parent := p.agents[parentSessionID]
+	if parent == nil {
+		return protocol.AgentRef{}, errors.New("app: unknown parent session " + parentSessionID)
+	}
+	sessionID, err := sessions.NewID(time.Now(), nil)
+	if err != nil {
+		return protocol.AgentRef{}, err
+	}
+	svc, err := startAgentService(p.ctx, p.hub, p.rt, agent.ID(parentSessionID), sessionID, parent.cwd, false, ephemeral, system)
+	if err != nil {
+		return protocol.AgentRef{}, err
+	}
+	p.agents[sessionID] = svc
+	p.order = append(p.order, sessionID)
+	svc.wireCompaction(p)
+	p.publishLifecycle(sessionID, protocol.TopicSessionStart)
+	return p.acquireRef(svc), nil
+}
+
+// CloseAgent implements transport.Actions: it drops the agent of sessionID from
+// the pool and closes its session store. A durable session file stays on disk
+// and can be resumed later; an ephemeral session is released with its agent.
+func (p *agentPool) CloseAgent(_ context.Context, sessionID string) error {
+	p.mu.Lock()
+	svc := p.agents[sessionID]
+	if svc != nil {
+		delete(p.agents, sessionID)
+		for i, id := range p.order {
+			if id == sessionID {
+				p.order = append(p.order[:i], p.order[i+1:]...)
+				break
+			}
+		}
+	}
+	p.mu.Unlock()
+	if svc == nil {
+		return errors.New("app: unknown session " + sessionID)
+	}
+	p.publishLifecycle(sessionID, protocol.TopicSessionEnd)
+	svc.Close()
+	return nil
 }
 
 // publishLifecycle announces a session coming up or going down on its agent
@@ -184,11 +266,7 @@ func (p *agentPool) Mentions(_ context.Context, sessionID, query string, limit i
 	if svc == nil {
 		return nil, errors.New("app: unknown session " + sessionID)
 	}
-	cwd := p.rt.cwd
-	if prompt := svc.prompts.Load(); prompt != nil && prompt.cwd != "" {
-		cwd = prompt.cwd
-	}
-	files, err := mention.Search(cwd, query, limit)
+	files, err := mention.Search(svc.cwd, query, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -235,11 +313,7 @@ func resolveSelection(rt *runtimeService, svc *agentService, model, effort strin
 	if _, err := protocol.EffortEnabled(effort); err != nil {
 		return protocol.ModelPayload{}, err
 	}
-	cwd := rt.cwd
-	if prompt := svc.prompts.Load(); prompt != nil && prompt.cwd != "" {
-		cwd = prompt.cwd
-	}
-	snapshot, err := config.Load(cwd)
+	snapshot, err := config.Load(svc.cwd)
 	if err != nil {
 		return protocol.ModelPayload{}, err
 	}
@@ -262,11 +336,7 @@ func (p *agentPool) Models(_ context.Context, sessionID, model string) ([]protoc
 	if svc == nil {
 		return nil, errors.New("app: unknown session " + sessionID)
 	}
-	cwd := p.rt.cwd
-	if prompt := svc.prompts.Load(); prompt != nil && prompt.cwd != "" {
-		cwd = prompt.cwd
-	}
-	snapshot, err := config.Load(cwd)
+	snapshot, err := config.Load(svc.cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -313,11 +383,7 @@ func (p *agentPool) Reload(_ context.Context) (int, error) {
 	home := userHome()
 	snapshots := make([]*promptSnapshot, len(live))
 	for i, svc := range live {
-		cwd := p.rt.cwd
-		if old := svc.prompts.Load(); old != nil && old.cwd != "" {
-			cwd = old.cwd
-		}
-		prompt, err := buildPromptSnapshot(home, cwd)
+		prompt, err := buildPromptSnapshot(home, svc.cwd)
 		if err != nil {
 			return 0, err
 		}
@@ -363,6 +429,29 @@ func (p *agentPool) Cancel(_ context.Context, sessionID string) error {
 	}
 	svc.service.Cancel()
 	return nil
+}
+
+// Compact implements transport.Actions: it runs one manual compaction of the
+// session's context with the optional focus instructions. A running turn is
+// canceled first, like pi's manual compact.
+func (p *agentPool) Compact(ctx context.Context, sessionID, instructions string) (protocol.CompactionPayload, error) {
+	p.mu.RLock()
+	svc := p.agents[sessionID]
+	p.mu.RUnlock()
+	if svc == nil {
+		return protocol.CompactionPayload{}, errors.New("app: unknown session " + sessionID)
+	}
+	svc.service.Cancel()
+	result, err := svc.compact(ctx, instructions)
+	if err != nil {
+		return protocol.CompactionPayload{}, err
+	}
+	return protocol.CompactionPayload{
+		TokensBefore: result.TokensBefore,
+		TokensAfter:  result.TokensAfter,
+		Summary:      result.Summary,
+		DropRows:     result.DroppedRows,
+	}, nil
 }
 
 // sweepIdleAgents closes agents that no client has subscribed to for

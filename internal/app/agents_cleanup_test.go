@@ -15,7 +15,7 @@ func newCleanupTestPool(t *testing.T, sweep, grace time.Duration) (*agentPool, *
 	ctx := context.Background()
 	hub := transport.New()
 	t.Cleanup(hub.Close)
-	rt := newRuntimeService(t.TempDir())
+	rt := newRuntimeService()
 	t.Cleanup(rt.shutdown)
 	pool := newAgentPoolWith(ctx, hub, rt, &Options{}, sweep, grace)
 	t.Cleanup(pool.Close)
@@ -24,11 +24,11 @@ func newCleanupTestPool(t *testing.T, sweep, grace time.Duration) (*agentPool, *
 
 func TestShouldCloseIdleAgentWithoutSubscriberAfterGrace(t *testing.T) {
 	pool, hub, ctx := newCleanupTestPool(t, time.Hour, time.Minute)
-	idle, err := pool.NewAgent(ctx, "", "", false, false)
+	idle, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent(idle) error = %v", err)
 	}
-	watched, err := pool.NewAgent(ctx, "", "", false, false)
+	watched, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent(watched) error = %v", err)
 	}
@@ -50,7 +50,7 @@ func TestShouldCloseIdleAgentWithoutSubscriberAfterGrace(t *testing.T) {
 
 func TestShouldSweepIdleAgentsInBackground(t *testing.T) {
 	pool, _, ctx := newCleanupTestPool(t, 5*time.Millisecond, 10*time.Millisecond)
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}

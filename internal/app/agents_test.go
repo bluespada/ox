@@ -18,16 +18,16 @@ func TestShouldCreateNewAgentByDefaultAndReuseOnResume(t *testing.T) {
 	cwd := t.TempDir()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(cwd)
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
-	first, err := pool.NewAgent(ctx, "", "", false, false)
+	first, err := pool.NewAgent(ctx, "", "", cwd, false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
-	second, err := pool.NewAgent(ctx, "", "", false, false)
+	second, err := pool.NewAgent(ctx, "", "", cwd, false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() second error = %v", err)
 	}
@@ -42,7 +42,7 @@ func TestShouldCreateNewAgentByDefaultAndReuseOnResume(t *testing.T) {
 		t.Fatalf("sessions on disk = %d (err %v), want none before a turn", len(rows), err)
 	}
 
-	if _, err := pool.NewAgent(ctx, "", "", true, false); err == nil {
+	if _, err := pool.NewAgent(ctx, "", "", cwd, true, false); err == nil {
 		t.Fatal("NewAgent(resume without session) error = nil, want error")
 	}
 
@@ -55,14 +55,14 @@ func TestShouldCreateNewAgentByDefaultAndReuseOnResume(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	scoped, err := pool.NewAgent(ctx, "", sessionID, false, false)
+	scoped, err := pool.NewAgent(ctx, "", sessionID, cwd, false, false)
 	if err != nil {
 		t.Fatalf("NewAgent(session) error = %v", err)
 	}
 	if scoped.SessionID != sessionID {
 		t.Fatalf("new agent session = %q, want %q", scoped.SessionID, sessionID)
 	}
-	scopedResume, err := pool.NewAgent(ctx, "", sessionID, true, false)
+	scopedResume, err := pool.NewAgent(ctx, "", sessionID, cwd, true, false)
 	if err != nil {
 		t.Fatalf("NewAgent(resume session) error = %v", err)
 	}
@@ -109,19 +109,19 @@ func TestShouldResolveExplicitResumeID(t *testing.T) {
 
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(cwd)
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
-	ref, err := pool.NewAgent(ctx, "", oldID[:20], true, false)
+	ref, err := pool.NewAgent(ctx, "", oldID[:20], cwd, true, false)
 	if err != nil {
 		t.Fatalf("NewAgent(resume prefix) error = %v", err)
 	}
 	if ref.SessionID != oldID {
 		t.Fatalf("resumed session = %q, want %q", ref.SessionID, oldID)
 	}
-	if _, err := pool.NewAgent(ctx, "", "no-such-session", true, false); err == nil {
+	if _, err := pool.NewAgent(ctx, "", "no-such-session", cwd, true, false); err == nil {
 		t.Fatal("NewAgent(resume unknown) error = nil, want error")
 	}
 }
@@ -133,12 +133,12 @@ func TestShouldSeedTheSessionStoreWithTheMintedID(t *testing.T) {
 	cwd := t.TempDir()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(cwd)
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", cwd, false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
@@ -180,12 +180,12 @@ func TestShouldRequireExistingSessionWhenResuming(t *testing.T) {
 	ctx := context.Background()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(cwd)
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
-	if _, err := pool.NewAgent(ctx, "", "no-such-session", true, false); err == nil {
+	if _, err := pool.NewAgent(ctx, "", "no-such-session", cwd, true, false); err == nil {
 		t.Fatal("NewAgent(resume unknown) error = nil, want error")
 	}
 }
@@ -229,11 +229,11 @@ func TestShouldSkipEmptySessionWhenResumingLatest(t *testing.T) {
 	ctx := context.Background()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(cwd)
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
-	ref, err := pool.NewAgent(ctx, "", fullID, true, false)
+	ref, err := pool.NewAgent(ctx, "", fullID, cwd, true, false)
 	if err != nil {
 		t.Fatalf("NewAgent(resume) error = %v", err)
 	}
@@ -273,11 +273,11 @@ func TestShouldReplayDurableTranscriptForAgentBoundToSession(t *testing.T) {
 	ctx := context.Background()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(cwd)
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
-	ref, err := pool.NewAgent(ctx, "", sessionID, false, false)
+	ref, err := pool.NewAgent(ctx, "", sessionID, cwd, false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}

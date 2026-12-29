@@ -21,11 +21,11 @@ func TestShouldSetModelAndPublishSelection(t *testing.T) {
 	ctx := context.Background()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(t.TempDir())
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
@@ -83,12 +83,12 @@ func TestShouldLeaveAgentRefSelectionEmptyWhenSessionNeverChose(t *testing.T) {
 	ctx := context.Background()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(t.TempDir())
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
 
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
@@ -108,11 +108,11 @@ func TestShouldCarrySavedSelectionOnAgentRefWhenSessionIsLive(t *testing.T) {
 	ctx := context.Background()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(t.TempDir())
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
@@ -120,7 +120,7 @@ func TestShouldCarrySavedSelectionOnAgentRefWhenSessionIsLive(t *testing.T) {
 		t.Fatalf("SetModel() error = %v", err)
 	}
 
-	again, err := pool.NewAgent(ctx, "", ref.SessionID, false, false)
+	again, err := pool.NewAgent(ctx, "", ref.SessionID, "", false, false)
 
 	if err != nil {
 		t.Fatalf("NewAgent(live session) error = %v", err)
@@ -140,10 +140,10 @@ func TestShouldRestoreSavedSelectionWhenResumingSession(t *testing.T) {
 	ctx := context.Background()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(t.TempDir())
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
@@ -154,7 +154,7 @@ func TestShouldRestoreSavedSelectionWhenResumingSession(t *testing.T) {
 
 	resumed := newAgentPool(ctx, hub, rt, &Options{})
 	defer resumed.Close()
-	got, err := resumed.NewAgent(ctx, "", ref.SessionID, true, false)
+	got, err := resumed.NewAgent(ctx, "", ref.SessionID, "", true, false)
 	if err != nil {
 		t.Fatalf("NewAgent(resume) error = %v", err)
 	}
@@ -162,7 +162,7 @@ func TestShouldRestoreSavedSelectionWhenResumingSession(t *testing.T) {
 		t.Fatalf("resumed ref selection = %q/%q, want openai/gpt high", got.Model, got.Effort)
 	}
 	svc := resumed.agents[got.SessionID]
-	setup, err := turnSetup(rt, svc.sessions, &svc.prompts)()
+	setup, err := turnSetup(rt, svc.cwd, svc.sessions, &svc.prompts, "")()
 	if err != nil {
 		t.Fatalf("turnSetup() error = %v", err)
 	}

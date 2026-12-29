@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,31 +21,45 @@ import (
 // disk. The session's model and effort live in the session manager, not here.
 type agentService struct {
 	session  string
+	cwd      string
 	sessions *agent.SessionManager
 	hub      *transport.Hub
 	service  *agent.Service
 	prompts  atomic.Pointer[promptSnapshot]
 	cancel   context.CancelFunc
 	closeOne sync.Once
+	// systemOverride replaces the prompt snapshot system text when set, for
+	// a spawned helper such as the compaction summarizer.
+	systemOverride string
+	pool           *agentPool
+	compactor      *agent.Compactor
 }
 
-// startAgentService starts the live agent for sessionID. reopen opens the
-// session store already on disk; a fresh session gets its store on the first
-// turn, seeded with sessionID.
-func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeService, parentID agent.ID, sessionID string, reopen, noSession bool) (*agentService, error) {
+// startAgentService starts the live agent for sessionID. cwd is the session's
+// working directory: the client's cwd for a fresh session, the stored
+// session's cwd when reopening one. reopen opens the session store already on
+// disk; a fresh session gets its store on the first turn, seeded with
+// sessionID.
+func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeService, parentID agent.ID, sessionID, cwd string, reopen, noSession bool, systemOverride string) (*agentService, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	bctx, cancel := context.WithCancel(ctx)
-	sessionsMgr := agent.NewSessionManager(agent.SessionConfig{CWD: rt.cwd, NoSession: noSession, ID: sessionID})
+	sessionsMgr := agent.NewSessionManager(agent.SessionConfig{
+		CWD:             cwd,
+		NoSession:       noSession,
+		ID:              sessionID,
+		ParentSessionID: string(parentID),
+	})
 	if reopen {
 		if err := sessionsMgr.Resume(sessionID); err != nil {
 			cancel()
 			return nil, err
 		}
+		cwd = sessionsMgr.SessionCWD(cwd)
 	}
-	s := &agentService{session: sessionID, sessions: sessionsMgr, hub: hub, cancel: cancel}
-	prompt, err := buildPromptSnapshot(userHome(), rt.cwd)
+	s := &agentService{session: sessionID, cwd: cwd, sessions: sessionsMgr, hub: hub, cancel: cancel, systemOverride: systemOverride}
+	prompt, err := buildPromptSnapshot(userHome(), cwd)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -63,17 +78,25 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 			}).Marshal(ev)
 			hub.Publish(&message)
 		},
-		Setup: turnSetup(rt, sessionsMgr, &s.prompts),
+		Setup: turnSetup(rt, cwd, sessionsMgr, &s.prompts, systemOverride),
 	})
 	return s, nil
+}
+
+// wireCompaction attaches the compactor and the pre-turn auto compaction hook.
+// It runs once the pool holds the service, so hooks can reach the pool.
+func (s *agentService) wireCompaction(pool *agentPool) {
+	s.pool = pool
+	s.compactor = newCompactor(pool, s)
+	s.service.SetCompactHook(s.runBeforeTurn)
 }
 
 // turnSetup resolves each turn's model, effort, system prompt, provider, and
 // cost. The session's saved selection wins when set; otherwise config defaults
 // apply. Config is reloaded every turn, so edits land on the next turn.
-func turnSetup(rt *runtimeService, sessions *agent.SessionManager, prompts *atomic.Pointer[promptSnapshot]) func() (agent.TurnSetup, error) {
+func turnSetup(rt *runtimeService, cwd string, sessions *agent.SessionManager, prompts *atomic.Pointer[promptSnapshot], systemOverride string) func() (agent.TurnSetup, error) {
 	return func() (agent.TurnSetup, error) {
-		snapshot, err := config.Load(rt.cwd)
+		snapshot, err := config.Load(cwd)
 		if err != nil {
 			return agent.TurnSetup{}, err
 		}
@@ -90,9 +113,19 @@ func turnSetup(rt *runtimeService, sessions *agent.SessionManager, prompts *atom
 		if err != nil {
 			return agent.TurnSetup{}, err
 		}
-		system := ""
-		if prompt := prompts.Load(); prompt != nil {
-			system = prompt.build(&sel, snapshot.Settings.Shell(), time.Now())
+		// A system override marks a helper agent such as the compaction
+		// summarizer, which runs without tools.
+		var borrow func(ctx context.Context, out io.Writer) (agent.ModelTool, func(), error)
+		if systemOverride == "" {
+			borrow = func(ctx context.Context, out io.Writer) (agent.ModelTool, func(), error) {
+				return rt.borrow(cwd, ctx, out)
+			}
+		}
+		system := systemOverride
+		if system == "" {
+			if prompt := prompts.Load(); prompt != nil {
+				system = prompt.build(&sel, snapshot.Settings.Shell(), time.Now())
+			}
 		}
 		reasoning := sel.Model.Reasoning != nil && *sel.Model.Reasoning
 		return agent.TurnSetup{
@@ -108,7 +141,7 @@ func turnSetup(rt *runtimeService, sessions *agent.SessionManager, prompts *atom
 			Cost: func(usage *protocol.Usage) *protocol.Cost {
 				return config.CalculateCost(sel.Model.Cost, usage)
 			},
-			Borrow: rt.borrow,
+			Borrow: borrow,
 		}, nil
 	}
 }

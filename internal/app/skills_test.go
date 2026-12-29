@@ -20,11 +20,11 @@ func TestShouldListInvocableSkillsFromTheAgentSnapshot(t *testing.T) {
 
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(cwd)
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", cwd, false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}

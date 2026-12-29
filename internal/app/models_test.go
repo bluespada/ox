@@ -17,11 +17,11 @@ func startModelsPool(t *testing.T) (pool *agentPool, sessionID string) {
 	ctx := context.Background()
 	hub := transport.New()
 	t.Cleanup(hub.Close)
-	rt := newRuntimeService(t.TempDir())
+	rt := newRuntimeService()
 	t.Cleanup(rt.shutdown)
 	pool = newAgentPool(ctx, hub, rt, &Options{})
 	t.Cleanup(pool.Close)
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
@@ -71,11 +71,11 @@ func TestShouldKeepModelEffortsEmptyWhenTheCatalogIsEmpty(t *testing.T) {
 	ctx := context.Background()
 	hub := transport.New()
 	defer hub.Close()
-	rt := newRuntimeService(t.TempDir())
+	rt := newRuntimeService()
 	defer rt.shutdown()
 	pool := newAgentPool(ctx, hub, rt, &Options{})
 	defer pool.Close()
-	ref, err := pool.NewAgent(ctx, "", "", false, false)
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
@@ -99,7 +99,7 @@ func TestShouldPrintModelsThroughTheLocalConnection(t *testing.T) {
 	}
 	defer conn.Cleanup()
 	var out bytes.Buffer
-	if err := printModels(context.Background(), conn, true, &out); err != nil {
+	if err := printModels(context.Background(), conn, cwd, true, &out); err != nil {
 		t.Fatalf("printModels() error = %v", err)
 	}
 	want := "anthropic/claude\nopenai/gpt (low,high)\n"

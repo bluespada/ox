@@ -17,33 +17,34 @@ import (
 )
 
 // runtimeService owns the process's execution runtime from start to shutdown.
+// It carries no working directory: every borrow takes the session's cwd, so
+// one daemon serves sessions from any workspace.
 type runtimeService struct {
-	cwd     string
 	manager *runtime.Manager
 }
 
-func newRuntimeService(cwd string) *runtimeService {
-	return &runtimeService{cwd: cwd, manager: runtime.NewManager(0)}
+func newRuntimeService() *runtimeService {
+	return &runtimeService{manager: runtime.NewManager(0)}
 }
 
 func (r *runtimeService) shutdown() {
 	_ = r.manager.Shutdown(nil) //nolint:staticcheck // nil waits on the runtime's bounded shutdown timeout
 }
 
-func (r *runtimeService) functions() []tools.Function {
+func (r *runtimeService) functions(cwd string) []tools.Function {
 	var list []tools.Function
-	list = append(list, shell.New(r.cwd, config.DefaultShell())...)
-	list = append(list, read.New(r.cwd)...)
-	list = append(list, write.New(r.cwd)...)
-	list = append(list, edit.New(r.cwd)...)
+	list = append(list, shell.New(cwd, config.DefaultShell())...)
+	list = append(list, read.New(cwd)...)
+	list = append(list, write.New(cwd)...)
+	list = append(list, edit.New(cwd)...)
 	return list
 }
 
-func (r *runtimeService) borrow(ctx context.Context, out io.Writer) (agent.ModelTool, func(), error) {
-	functions := r.functions()
+func (r *runtimeService) borrow(cwd string, ctx context.Context, out io.Writer) (agent.ModelTool, func(), error) {
+	functions := r.functions(cwd)
 	lease, release, err := r.manager.Borrow(ctx, func() *runtime.CodemodeTool {
 		options := runtime.DefaultOptions()
-		options.CWD = r.cwd
+		options.CWD = cwd
 		options.Stdout = out
 		options.Stderr = out
 		return runtime.NewCodemodeTool(&options, out, functions...)
