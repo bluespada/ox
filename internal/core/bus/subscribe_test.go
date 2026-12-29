@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestShouldStopDeliveringWhenSubscriptionRemoved(t *testing.T) {
@@ -57,6 +58,13 @@ func TestShouldReleaseHandlerGoroutineWhenSubscriptionRemoved(t *testing.T) {
 	}
 	remove()
 
+	// The handler goroutine closes sub.removed on its way out; the runtime may
+	// still count it for a moment after remove returns. Poll briefly so a real
+	// leak still fails while the goroutine's own exit is not a race.
+	deadline := time.Now().Add(2 * time.Second)
+	for goroutineCount() != before && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
 	if after := goroutineCount(); after != before {
 		t.Errorf("goroutines = %d after remove, want %d", after, before)
 	}
