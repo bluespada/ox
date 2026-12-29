@@ -42,6 +42,7 @@ message NewAgentRequest {
   string session_id = 2;
   bool resume = 3;
   bool no_session = 4;
+  string cwd = 5;
 }
 
 message NewAgentResponse {
@@ -63,6 +64,7 @@ message TranscriptItem {
   int64 thinking_ms = 5;
   int64 tool_ms = 6;
   int64 turn_ms = 7;
+  string level = 8;
 }
 
 message TranscriptResponse {
@@ -142,6 +144,30 @@ message CancelRequest {
 
 message CancelResponse {}
 
+message SpawnRequest {
+  string parent_session_id = 1;
+  bool ephemeral = 2;
+  string system = 3;
+}
+
+message CloseRequest {
+  string session_id = 1;
+}
+
+message CloseResponse {}
+
+message CompactRequest {
+  string session_id = 1;
+  string instructions = 2;
+}
+
+message CompactResponse {
+  int64 tokens_before = 1;
+  int64 tokens_after = 2;
+  string summary = 3;
+  int64 drop_rows = 4;
+}
+
 service Actions {
   rpc SubmitInput(InputRequest) returns (InputResponse);
   rpc NewAgent(NewAgentRequest) returns (NewAgentResponse);
@@ -152,4 +178,7 @@ service Actions {
   rpc SetModel(SetModelRequest) returns (SetModelResponse);
   rpc Models(ModelsRequest) returns (ModelsResponse);
   rpc Cancel(CancelRequest) returns (CancelResponse);
+  rpc Spawn(SpawnRequest) returns (NewAgentResponse);
+  rpc Close(CloseRequest) returns (CloseResponse);
+  rpc Compact(CompactRequest) returns (CompactResponse);
 }

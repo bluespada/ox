@@ -21,7 +21,7 @@ import (
 // turn.
 type Actions interface {
 	SubmitInput(ctx context.Context, sessionID, text string) (uint64, error)
-	NewAgent(ctx context.Context, parentSessionID, sessionID string, resume, noSession bool) (protocol.AgentRef, error)
+	NewAgent(ctx context.Context, parentSessionID, sessionID, cwd string, resume, noSession bool) (protocol.AgentRef, error)
 	Transcript(ctx context.Context, sessionID string) (protocol.TranscriptView, error)
 	Skills(ctx context.Context, sessionID string) ([]protocol.Skill, error)
 	Mentions(ctx context.Context, sessionID, query string, limit int) ([]protocol.MentionFile, error)
@@ -29,6 +29,9 @@ type Actions interface {
 	SetModel(ctx context.Context, sessionID, model, effort string) (protocol.ModelPayload, error)
 	Models(ctx context.Context, sessionID, model string) ([]protocol.ModelInfo, error)
 	Cancel(ctx context.Context, sessionID string) error
+	Spawn(ctx context.Context, parentSessionID string, ephemeral bool, system string) (protocol.AgentRef, error)
+	CloseAgent(ctx context.Context, sessionID string) error
+	Compact(ctx context.Context, sessionID, instructions string) (protocol.CompactionPayload, error)
 }
 
 type actionsService struct {
@@ -46,7 +49,7 @@ func (s *actionsService) SubmitInput(ctx context.Context, req *pb.InputRequest) 
 
 // NewAgent implements pb.ActionsService.
 func (s *actionsService) NewAgent(ctx context.Context, req *pb.NewAgentRequest) (*pb.NewAgentResponse, error) {
-	ref, err := s.actions.NewAgent(ctx, req.GetParentSessionId(), req.GetSessionId(), req.GetResume(), req.GetNoSession())
+	ref, err := s.actions.NewAgent(ctx, req.GetParentSessionId(), req.GetSessionId(), req.GetCwd(), req.GetResume(), req.GetNoSession())
 	if err != nil {
 		return nil, err
 	}
@@ -63,6 +66,7 @@ func (s *actionsService) Transcript(ctx context.Context, req *pb.TranscriptReque
 	for _, item := range view.Items {
 		out = append(out, &pb.TranscriptItem{
 			Kind:       item.Kind,
+			Level:      item.Level,
 			Name:       item.Name,
 			Text:       item.Text,
 			Args:       item.Args,
@@ -148,6 +152,37 @@ func (s *actionsService) Cancel(ctx context.Context, req *pb.CancelRequest) (*pb
 	return &pb.CancelResponse{}, nil
 }
 
+// Spawn implements pb.ActionsService.
+func (s *actionsService) Spawn(ctx context.Context, req *pb.SpawnRequest) (*pb.NewAgentResponse, error) {
+	ref, err := s.actions.Spawn(ctx, req.GetParentSessionId(), req.GetEphemeral(), req.GetSystem())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.NewAgentResponse{SessionId: ref.SessionID, Seq: ref.Seq, Model: ref.Model, Effort: ref.Effort}, nil
+}
+
+// Close implements pb.ActionsService.
+func (s *actionsService) Close(ctx context.Context, req *pb.CloseRequest) (*pb.CloseResponse, error) {
+	if err := s.actions.CloseAgent(ctx, req.GetSessionId()); err != nil {
+		return nil, err
+	}
+	return &pb.CloseResponse{}, nil
+}
+
+// Compact implements pb.ActionsService.
+func (s *actionsService) Compact(ctx context.Context, req *pb.CompactRequest) (*pb.CompactResponse, error) {
+	result, err := s.actions.Compact(ctx, req.GetSessionId(), req.GetInstructions())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.CompactResponse{
+		TokensBefore: int64(result.TokensBefore),
+		TokensAfter:  int64(result.TokensAfter),
+		Summary:      result.Summary,
+		DropRows:     int64(result.DropRows),
+	}, nil
+}
+
 // RegisterActions attaches the unary Actions service to the server's ttrpc
 // endpoint. It must be called before Serve.
 func (s *Server) RegisterActions(actions Actions) {
@@ -170,13 +205,14 @@ func (c *Client) SubmitInput(ctx context.Context, sessionID, text string) (uint6
 // NewAgent asks the server for the agent of a session. A fresh session is
 // created unless resume is set, in which case an existing session is resolved
 // and its live agent is reused when one is in the pool.
-func (c *Client) NewAgent(ctx context.Context, parentSessionID, sessionID string, resume, noSession bool) (protocol.AgentRef, error) {
+func (c *Client) NewAgent(ctx context.Context, parentSessionID, sessionID, cwd string, resume, noSession bool) (protocol.AgentRef, error) {
 	rpcLog.Infof("new agent parent=%s session=%s resume=%t no_session=%t", parentSessionID, sessionID, resume, noSession)
 	resp, err := c.actions.NewAgent(ctx, &pb.NewAgentRequest{
 		ParentSessionId: parentSessionID,
 		SessionId:       sessionID,
 		Resume:          resume,
 		NoSession:       noSession,
+		Cwd:             cwd,
 	})
 	if err != nil {
 		rpcLog.Warnf("new agent: %v", err)
@@ -204,6 +240,7 @@ func (c *Client) Transcript(ctx context.Context, sessionID string) (protocol.Tra
 	for _, item := range resp.GetItems() {
 		items = append(items, protocol.TranscriptItem{
 			Kind:       item.GetKind(),
+			Level:      item.GetLevel(),
 			Name:       item.GetName(),
 			Text:       item.GetText(),
 			Args:       item.GetArgs(),
@@ -298,6 +335,53 @@ func (c *Client) Models(ctx context.Context, sessionID, model string) ([]protoco
 		})
 	}
 	return out, nil
+}
+
+// Spawn asks the server for a child agent under parentSessionID. An ephemeral
+// child keeps its session in memory and writes nothing to disk. The child's
+// events arrive on the agent channel scoped to the returned session ID.
+func (c *Client) Spawn(ctx context.Context, parentSessionID string, ephemeral bool, system string) (protocol.AgentRef, error) {
+	rpcLog.Infof("spawn agent parent=%s ephemeral=%t", parentSessionID, ephemeral)
+	resp, err := c.actions.Spawn(ctx, &pb.SpawnRequest{ParentSessionId: parentSessionID, Ephemeral: ephemeral, System: system})
+	if err != nil {
+		rpcLog.Warnf("spawn agent: %v", err)
+		return protocol.AgentRef{}, err
+	}
+	return protocol.AgentRef{
+		SessionID: resp.GetSessionId(),
+		Seq:       resp.GetSeq(),
+		Model:     resp.GetModel(),
+		Effort:    resp.GetEffort(),
+	}, nil
+}
+
+// CloseAgent asks the server to release the agent of sessionID and close its
+// session store. The session file on disk, when one exists, stays.
+func (c *Client) CloseAgent(ctx context.Context, sessionID string) error {
+	rpcLog.Infof("close agent session=%s", sessionID)
+	if _, err := c.actions.Close(ctx, &pb.CloseRequest{SessionId: sessionID}); err != nil {
+		rpcLog.Warnf("close agent: %v", err)
+		return err
+	}
+	return nil
+}
+
+// Compact asks the server to compact the session's context with the optional
+// focus instructions. The compaction lifecycle events arrive on the agent
+// channel of the session as it runs; the reply carries the result.
+func (c *Client) Compact(ctx context.Context, sessionID, instructions string) (protocol.CompactionPayload, error) {
+	rpcLog.Infof("compact session=%s", sessionID)
+	resp, err := c.actions.Compact(ctx, &pb.CompactRequest{SessionId: sessionID, Instructions: instructions})
+	if err != nil {
+		rpcLog.Warnf("compact: %v", err)
+		return protocol.CompactionPayload{}, err
+	}
+	return protocol.CompactionPayload{
+		TokensBefore: int(resp.GetTokensBefore()),
+		TokensAfter:  int(resp.GetTokensAfter()),
+		Summary:      resp.GetSummary(),
+		DropRows:     int(resp.GetDropRows()),
+	}, nil
 }
 
 // Cancel asks the server to stop the session's running turn. The turn ends

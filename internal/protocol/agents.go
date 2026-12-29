@@ -2,10 +2,20 @@ package protocol
 
 // Transcript row kinds, matching the client's render rows.
 const (
-	TranscriptUser      = "user"
-	TranscriptAssistant = "assistant"
-	TranscriptReasoning = "reasoning"
-	TranscriptTool      = "tool"
+	TranscriptUser       = "user"
+	TranscriptAssistant  = "assistant"
+	TranscriptReasoning  = "reasoning"
+	TranscriptTool       = "tool"
+	TranscriptNotice     = "notice"
+	TranscriptCompaction = "compaction"
+)
+
+// Notice levels label the tone of a notice row: a status line, a caution, or
+// a failure.
+const (
+	NoticeInfo  = "info"
+	NoticeWarn  = "warn"
+	NoticeError = "error"
 )
 
 // AgentRef identifies the live agent a client acquired by its session ID. Seq
@@ -27,13 +37,15 @@ type AgentRef struct {
 // ToolMs on a tool row is how long the call ran, and TurnMs on the turn's last
 // row is the whole turn's elapsed time.
 type TranscriptItem struct {
-	Kind       string `json:"kind"`
-	Name       string `json:"name,omitempty"`
-	Text       string `json:"text,omitempty"`
-	Args       string `json:"args,omitempty"`
-	ThinkingMs int64  `json:"thinkingMs,omitempty"`
-	ToolMs     int64  `json:"toolMs,omitempty"`
-	TurnMs     int64  `json:"turnMs,omitempty"`
+	Kind         string `json:"kind"`
+	Level        string `json:"level,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Text         string `json:"text,omitempty"`
+	Args         string `json:"args,omitempty"`
+	TokensBefore int64  `json:"tokensBefore,omitempty"`
+	ThinkingMs   int64  `json:"thinkingMs,omitempty"`
+	ToolMs       int64  `json:"toolMs,omitempty"`
+	TurnMs       int64  `json:"turnMs,omitempty"`
 }
 
 // TranscriptView is the replayed state of one session: its rows and, when a

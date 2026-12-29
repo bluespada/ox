@@ -16,23 +16,28 @@ import (
 )
 
 type fakeActions struct {
-	sessionID    string
-	text         string
-	model        string
-	effort       string
-	refModel     string
-	refEffort    string
-	err          error
-	items        []protocol.TranscriptItem
-	turn         *protocol.TurnStatus
-	skills       []protocol.Skill
-	mentions     []protocol.MentionFile
-	mentionQuery string
-	mentionDelay time.Duration
-	reloadAgents int
-	canceled     bool
-	models       []protocol.ModelInfo
-	modelQuery   string
+	sessionID           string
+	text                string
+	model               string
+	effort              string
+	refModel            string
+	refEffort           string
+	err                 error
+	items               []protocol.TranscriptItem
+	turn                *protocol.TurnStatus
+	skills              []protocol.Skill
+	mentions            []protocol.MentionFile
+	mentionQuery        string
+	mentionDelay        time.Duration
+	reloadAgents        int
+	canceled            bool
+	spawned             bool
+	spawnSystem         string
+	closed              bool
+	compactInstructions string
+	models              []protocol.ModelInfo
+	modelQuery          string
+	cwd                 string
 }
 
 func (f *fakeActions) SubmitInput(_ context.Context, sessionID, text string) (uint64, error) {
@@ -40,7 +45,8 @@ func (f *fakeActions) SubmitInput(_ context.Context, sessionID, text string) (ui
 	return 42, f.err
 }
 
-func (f *fakeActions) NewAgent(_ context.Context, parentID, sessionID string, resume, noSession bool) (protocol.AgentRef, error) {
+func (f *fakeActions) NewAgent(_ context.Context, parentID, sessionID, cwd string, resume, noSession bool) (protocol.AgentRef, error) {
+	f.cwd = cwd
 	if f.err != nil {
 		return protocol.AgentRef{}, f.err
 	}
@@ -102,6 +108,25 @@ func (f *fakeActions) Cancel(_ context.Context, sessionID string) error {
 	f.sessionID = sessionID
 	f.canceled = true
 	return f.err
+}
+
+func (f *fakeActions) Spawn(_ context.Context, parentSessionID string, ephemeral bool, system string) (protocol.AgentRef, error) {
+	f.sessionID = parentSessionID
+	f.spawned = ephemeral
+	f.spawnSystem = system
+	return protocol.AgentRef{SessionID: "spawned-child"}, f.err
+}
+
+func (f *fakeActions) CloseAgent(_ context.Context, sessionID string) error {
+	f.sessionID = sessionID
+	f.closed = true
+	return f.err
+}
+
+func (f *fakeActions) Compact(_ context.Context, sessionID, instructions string) (protocol.CompactionPayload, error) {
+	f.sessionID = sessionID
+	f.compactInstructions = instructions
+	return protocol.CompactionPayload{TokensBefore: 900, TokensAfter: 200, Summary: "summary", DropRows: 3}, f.err
 }
 
 func TestShouldSubmitInputThroughActionsRPC(t *testing.T) {
@@ -275,7 +300,8 @@ func TestShouldCreateAgentThroughActionsRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.RegisterActions(&fakeActions{refModel: "openai/gpt", refEffort: "high"})
+	actions := &fakeActions{refModel: "openai/gpt", refEffort: "high"}
+	server.RegisterActions(actions)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = server.Serve(ctx) }()
@@ -288,12 +314,15 @@ func TestShouldCreateAgentThroughActionsRPC(t *testing.T) {
 	defer client.Close()
 	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer callCancel()
-	ref, err := client.NewAgent(callCtx, "", "session-1", true, false)
+	ref, err := client.NewAgent(callCtx, "", "session-1", "/tmp/project", true, false)
 	if err != nil {
 		t.Fatalf("NewAgent() error = %v", err)
 	}
 	if ref.SessionID != "session-1" || ref.Seq != 7 || ref.Model != "openai/gpt" || ref.Effort != "high" {
 		t.Fatalf("ref = %+v, want session-1 seq 7 openai/gpt high", ref)
+	}
+	if actions.cwd != "/tmp/project" {
+		t.Fatalf("server saw cwd = %q, want /tmp/project", actions.cwd)
 	}
 }
 
@@ -518,5 +547,47 @@ func TestShouldRouteLateTTRPCResponsesThroughTheOxLogger(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no ttrpc log observed after the late response")
+	}
+}
+
+func TestShouldCarryNoticeLevelThroughTheTranscriptRPC(t *testing.T) {
+	hub := New()
+	defer hub.Close()
+	mem := network.NewMemory()
+	defer mem.Close()
+	listener, err := mem.Listen("ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(listener, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := &fakeActions{items: []protocol.TranscriptItem{
+		{Kind: protocol.TranscriptNotice, Level: protocol.NoticeWarn, Text: "aborted"},
+	}}
+	server.RegisterActions(actions)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = server.Serve(ctx) }()
+	t.Cleanup(func() { _ = server.Shutdown(nil) }) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
+	conn, err := mem.Dial(ctx, "ox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(conn)
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer callCancel()
+
+	view, err := client.Transcript(callCtx, "session-1")
+	if err != nil {
+		t.Fatalf("Transcript() error = %v", err)
+	}
+	want := protocol.TranscriptView{Items: []protocol.TranscriptItem{
+		{Kind: protocol.TranscriptNotice, Level: protocol.NoticeWarn, Text: "aborted"},
+	}}
+	if !reflect.DeepEqual(view, want) {
+		t.Fatalf("Transcript() = %+v, want %+v", view, want)
 	}
 }

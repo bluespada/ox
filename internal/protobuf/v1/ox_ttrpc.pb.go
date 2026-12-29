@@ -114,6 +114,9 @@ type ActionsService interface {
 	SetModel(context.Context, *SetModelRequest) (*SetModelResponse, error)
 	Models(context.Context, *ModelsRequest) (*ModelsResponse, error)
 	Cancel(context.Context, *CancelRequest) (*CancelResponse, error)
+	Spawn(context.Context, *SpawnRequest) (*NewAgentResponse, error)
+	Close(context.Context, *CloseRequest) (*CloseResponse, error)
+	Compact(context.Context, *CompactRequest) (*CompactResponse, error)
 }
 
 func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
@@ -181,6 +184,27 @@ func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
 					return nil, err
 				}
 				return svc.Cancel(ctx, &req)
+			},
+			"Spawn": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req SpawnRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.Spawn(ctx, &req)
+			},
+			"Close": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req CloseRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.Close(ctx, &req)
+			},
+			"Compact": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req CompactRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.Compact(ctx, &req)
 			},
 		},
 	})
@@ -263,6 +287,30 @@ func (c *actionsClient) Models(ctx context.Context, req *ModelsRequest) (*Models
 func (c *actionsClient) Cancel(ctx context.Context, req *CancelRequest) (*CancelResponse, error) {
 	var resp CancelResponse
 	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Cancel", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) Spawn(ctx context.Context, req *SpawnRequest) (*NewAgentResponse, error) {
+	var resp NewAgentResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Spawn", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) Close(ctx context.Context, req *CloseRequest) (*CloseResponse, error) {
+	var resp CloseResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Close", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) Compact(ctx context.Context, req *CompactRequest) (*CompactResponse, error) {
+	var resp CompactResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Compact", req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
