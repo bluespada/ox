@@ -62,7 +62,7 @@ func reasoningSummary(item Item, colors *uikit.Colors) ranch.Element {
 			ranch.Span{Text: formatThoughtDuration(item.DurationMs), Style: ranch.TextStyle{Color: colors.Muted, Bold: true}},
 		)
 	}
-	return ranch.Spans{Lines: [][]ranch.Span{spans}}
+	return ranch.Spans{Lines: [][]ranch.Span{spans}, Wrap: true}
 }
 
 // formatThoughtDuration formats a reasoning duration as "12s" or "1m05s",

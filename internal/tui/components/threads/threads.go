@@ -63,15 +63,15 @@ func sameItems(a, b []Item) bool {
 }
 
 // Threads is the transcript pane. Its committed rows render through a ListView
-// builder in a retained scope, so only rows in the viewport are built and
-// painted and a delta never rebuilds them. The in-flight delta rows render as
-// an append-only column below the frozen region. docs holds one markdown
-// renderer per frozen row and deltaDocs one per delta row, both owned by the
-// render goroutine so a row's document and prefix cache survive across frames.
+// builder in the enclosing scope, so only rows in the viewport are built and
+// painted. The in-flight delta rows render as an append-only column below the
+// frozen region. docs holds one markdown renderer per frozen row and deltaDocs
+// one per delta row, both owned by the render goroutine so a row's document
+// and prefix cache survive across frames.
 type Threads struct {
 	store     *ranch.Store[state]
-	frozen    *frozenPane
 	delta     *deltaPane
+	inline    *inlinePane
 	docs      []*components.Markdown
 	deltaDocs []*components.Markdown
 	offset    *ranch.Store[int]
@@ -97,6 +97,62 @@ type Threads struct {
 	deltaDocsLen int
 }
 
+// inlinePane renders the frozen rows and the in-flight delta as one ListView
+// for inline mode. Both share one extent and offset so a growing delta scrolls
+// the terminal window once instead of laying two measured regions over each
+// other.
+type inlinePane struct {
+	threads *Threads
+}
+
+// Render implements ranch.Component.
+func (p *inlinePane) Render() ranch.Element {
+	t := p.threads
+	frozen := ranch.UseEqual(t.store, func(s *state) []Item { return s.Frozen }, sameItems)
+	delta := ranch.UseEqual(t.store, func(s *state) []Item { return s.Delta }, sameItems)
+	expanded := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ToolsExpanded })
+	showReasoning := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ShowReasoning })
+	colors := uikit.UseColors()
+	width := max(ranch.TerminalSize().Width, 1)
+	now := ranch.Use(t.clock, func(v *int64) int64 { return *v })
+	live := t.liveTimes()
+	syncDocs(&t.docs, &t.docsLen, len(frozen))
+	syncDocs(&t.deltaDocs, &t.deltaDocsLen, len(delta))
+	total := len(frozen) + len(delta)
+	row := func(i int) ranch.Element {
+		if i < 0 || i >= total {
+			return nil
+		}
+		if i < len(frozen) {
+			last := i == len(frozen)-1 && len(delta) == 0
+			return t.frozenRows.Render(i, markdownAt(&t.docs, i), frozen[i], &colors, width, messages.Options{Expanded: expanded, ShowReasoning: showReasoning}, last)
+		}
+		j := i - len(frozen)
+		sinceMs, streaming := int64(0), false
+		if at, ok := live[j]; ok {
+			sinceMs, streaming = now-at, true
+		}
+		return t.deltaRows.Render(j, markdownAt(&t.deltaDocs, j), delta[j], &colors, width, messages.Options{
+			Expanded:      expanded,
+			ShowReasoning: showReasoning,
+			SinceMs:       sinceMs,
+			Streaming:     streaming,
+		}, j == len(delta)-1)
+	}
+	// Inline draws every row, so build the memoized rows once per change to
+	// register each markdown renderer's document store as a dependency of
+	// this scope; the list itself paints them.
+	for i := range total {
+		row(i)
+	}
+	return ranch.ListView{
+		Offset: t.offset,
+		Count:  total,
+		Order:  ranch.OrderDesc,
+		Row:    row,
+	}
+}
+
 // liveState records when each delta row last received stream text and whether
 // the fade ticker is running.
 type liveState struct {
@@ -116,8 +172,8 @@ func New(items ...Item) *Threads {
 		frozenRows: &messages.RowRenderer{},
 		deltaRows:  &messages.RowRenderer{},
 	}
-	threads.frozen = &frozenPane{threads: threads}
 	threads.delta = &deltaPane{threads: threads}
+	threads.inline = &inlinePane{threads: threads}
 	offset.Subscribe(func() {
 		threads.follow.Follow(int(threads.extent.Load()), threads.frozenViewport())
 	})
@@ -364,11 +420,11 @@ func (t *Threads) FinishTool(name, result, errText string) {
 // Compact drops the leading rows a compaction superseded and appends its
 // summary row. Rows appended after the compaction started, including the open
 // delta, stay after the summary.
-func (t *Threads) Compact(dropped int, tokensBefore int64, summary string) {
+func (t *Threads) Compact(dropped int, tokensBefore, tokensAfter int64, summary string) {
 	if dropped < 0 {
 		dropped = 0
 	}
-	item := Item{Kind: KindCompaction, TokensBefore: tokensBefore, Text: summary}
+	item := Item{Kind: KindCompaction, TokensBefore: tokensBefore, TokensAfter: tokensAfter, Text: summary}
 	t.store.Update(func(s *state) {
 		frozen := cloneItems(s.Frozen)
 		delta := cloneItems(s.Delta)
@@ -435,10 +491,9 @@ func cloneItems(items []Item) []Item {
 	return append([]Item(nil), items...)
 }
 
-// Render implements ranch.Component. Both regions are mounted in retained
-// scopes of their own and this function only lays them out: it reads no
-// transcript store, so a delta, its fade clock, or a composer keystroke never
-// re-runs the other region's render.
+// Render implements ranch.Component. The frozen region renders in this
+// scope; the delta region is retained so a delta, its fade clock, or a
+// composer keystroke rebuilds only the delta.
 func (t *Threads) Render() ranch.Element {
 	clip := int(t.clip.Load())
 	if clip <= 0 {
@@ -447,39 +502,35 @@ func (t *Threads) Render() ranch.Element {
 		if t.offset.Get() != 0 {
 			t.offset.Set(0)
 		}
-	} else {
-		t.follow.Follow(int(t.extent.Load()), t.frozenViewport())
+		// Inline draws one append-only list over the frozen rows plus the
+		// in-flight delta. Both regions in one ListView share one extent and
+		// offset, so a growing delta scrolls the frozen rows above the window
+		// once and never repaints over them.
+		return ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
+			Children: []ranch.Element{ranch.Mount(t.inline)},
+		}
 	}
+	t.follow.Follow(int(t.extent.Load()), t.frozenViewport())
 	// The frozen region takes the rows the delta leaves over. Pin the root to
 	// the clipped viewport so an unbounded measure cannot let the frozen list
 	// grow past the screen while the delta is streaming.
-	height := 0
-	if clip > 0 {
-		height = clip
-	}
 	return ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Height: height},
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Height: clip},
 		Children: []ranch.Element{
 			ranch.Box{
 				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1},
-				Children: []ranch.Element{ranch.Mount(t.frozen)},
+				Children: []ranch.Element{t.frozenList()},
 			},
 			ranch.Mount(t.delta),
 		},
 	}
 }
 
-// frozenPane renders the committed transcript. It runs in a retained scope of
-// its own, so a delta never rebuilds it.
-type frozenPane struct {
-	threads *Threads
-}
-
-// Render implements ranch.Component. ListView builds rows on demand from the
-// frozen snapshot the scope read, so only rows near the viewport are built and
-// painted.
-func (p *frozenPane) Render() ranch.Element {
-	t := p.threads
+// frozenList renders the committed transcript in the enclosing scope. ListView
+// builds rows on demand from the frozen snapshot, so only rows near the
+// viewport are built and painted.
+func (t *Threads) frozenList() ranch.Element {
 	items := ranch.UseEqual(t.store, func(s *state) []Item { return s.Frozen }, sameItems)
 	expanded := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ToolsExpanded })
 	showReasoning := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ShowReasoning })
@@ -548,8 +599,9 @@ func (t *Threads) cachedExtent(count, width int) (extent int, ok bool) {
 }
 
 // deltaPane renders the in-flight delta rows as an append-only column. It runs
-// in its own retained scope, so a delta, the fade clock, or a composer
-// keystroke rebuilds only this region and never the frozen list.
+// in its own retained scope, so a delta or the fade clock rebuilds only this
+// region; the frozen list stays clean because its selector compares the
+// frozen backing array.
 type deltaPane struct {
 	threads *Threads
 }
