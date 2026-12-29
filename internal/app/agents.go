@@ -433,7 +433,7 @@ func (p *agentPool) Cancel(_ context.Context, sessionID string) error {
 
 // Compact implements transport.Actions: it runs one manual compaction of the
 // session's context with the optional focus instructions. A running turn is
-// canceled first, like pi's manual compact.
+// canceled first and commits before the compaction starts on the same worker.
 func (p *agentPool) Compact(ctx context.Context, sessionID, instructions string) (protocol.CompactionPayload, error) {
 	p.mu.RLock()
 	svc := p.agents[sessionID]
@@ -441,8 +441,7 @@ func (p *agentPool) Compact(ctx context.Context, sessionID, instructions string)
 	if svc == nil {
 		return protocol.CompactionPayload{}, errors.New("app: unknown session " + sessionID)
 	}
-	svc.service.Cancel()
-	result, err := svc.compact(ctx, instructions)
+	result, err := svc.service.CompactTurn(ctx, instructions)
 	if err != nil {
 		return protocol.CompactionPayload{}, err
 	}

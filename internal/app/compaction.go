@@ -112,9 +112,11 @@ func (s *agentService) emitCompaction(topic protocol.Topic, payload protocol.Com
 	s.hub.Publish(&envelope)
 }
 
-// compact runs one manual compaction of this session and returns its result.
-func (s *agentService) compact(ctx context.Context, instructions string) (sessions.CompactionResult, error) {
-	if store := s.sessions.Active(); store == nil {
+// runManualCompaction runs one manual compaction on the service worker, after
+// any canceled turn has finished and committed. It is the ServiceOptions
+// CompactRun hook.
+func (s *agentService) runManualCompaction(ctx context.Context, store *sessions.Store, instructions string) (sessions.CompactionResult, error) {
+	if store == nil {
 		return sessions.CompactionResult{}, errCompactionUnavailable
 	}
 	s.reloadCompactionPolicy()

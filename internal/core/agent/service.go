@@ -41,6 +41,9 @@ type ServiceOptions struct {
 	// service compacts the session before building the request. Nil disables
 	// automatic compaction.
 	Compact func(ctx context.Context, store *sessions.Store)
+	// CompactRun runs one manual compaction on the worker goroutine, first
+	// canceling and finishing any running turn, and returns its result.
+	CompactRun func(ctx context.Context, store *sessions.Store, instructions string) (sessions.CompactionResult, error)
 	// EmitCompaction publishes one compaction lifecycle event on the agent
 	// channel. Nil drops compaction events.
 	EmitCompaction func(topic protocol.Topic, payload protocol.CompactionPayload)
@@ -52,18 +55,42 @@ type Service struct {
 	opts       ServiceOptions
 	ctx        context.Context
 	cancel     context.CancelFunc
-	jobs       chan string
+	jobs       chan serviceJob
 	nextSeq    atomic.Uint64
 	wg         sync.WaitGroup
 	history    []protocol.Message
 	turnStop   atomic.Pointer[context.CancelFunc]
 	activeTurn atomic.Pointer[protocol.TurnStatus]
+	compacting atomic.Bool
 	now        func() time.Time
 	closeOne   sync.Once
 }
 
+// serviceJob is one unit of work for the worker goroutine: a prompt turn or a
+// manual compaction. The worker runs them strictly in order, so a compaction
+// always starts after the turn it canceled has committed.
+type serviceJob struct {
+	text    string
+	compact *compactJob
+}
+
+// compactJob is a queued manual compaction; done receives its outcome.
+type compactJob struct {
+	ctx          context.Context
+	instructions string
+	done         chan compactOutcome
+}
+
+type compactOutcome struct {
+	result sessions.CompactionResult
+	err    error
+}
+
 // ErrServiceClosed means the agent service is shutting down.
 var ErrServiceClosed = errors.New("agent: service closed")
+
+// ErrCompactionUnavailable means the service has no compaction runner wired.
+var ErrCompactionUnavailable = errors.New("agent: compaction unavailable")
 
 // NewService starts a service worker on ctx.
 func NewService(ctx context.Context, opts ServiceOptions) *Service {
@@ -75,21 +102,85 @@ func NewService(ctx context.Context, opts ServiceOptions) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Service{opts: opts, ctx: sctx, cancel: cancel, jobs: make(chan string, 16), now: now}
+	s := &Service{opts: opts, ctx: sctx, cancel: cancel, jobs: make(chan serviceJob, 16), now: now}
 	logScope.Infof("id=%s service start", opts.ID)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		for {
 			select {
-			case text := <-s.jobs:
-				s.runTurn(text)
+			case job := <-s.jobs:
+				s.runJob(job)
 			case <-sctx.Done():
 				return
 			}
 		}
 	}()
 	return s
+}
+
+// runJob runs one queued unit of work on the worker goroutine.
+func (s *Service) runJob(job serviceJob) {
+	if job.compact != nil {
+		s.runCompact(job.compact)
+		return
+	}
+	s.runTurn(job.text)
+}
+
+// runCompact runs one queued manual compaction on the worker goroutine. Any
+// running turn was already canceled by CompactTurn, and because the worker
+// runs jobs in order that turn has finished and committed before this runs.
+func (s *Service) runCompact(job *compactJob) {
+	defer s.compacting.Store(false)
+	var store *sessions.Store
+	if s.opts.Sessions != nil {
+		store = s.opts.Sessions.Active()
+	}
+	if s.opts.CompactRun == nil {
+		job.done <- compactOutcome{err: ErrCompactionUnavailable}
+		return
+	}
+	result, err := s.opts.CompactRun(job.ctx, store, job.instructions)
+	job.done <- compactOutcome{result: result, err: err}
+}
+
+// CompactTurn cancels any running turn and queues one manual compaction on
+// the worker, so the cancellation finishes and commits before the compaction
+// reads or writes the session store. It reports ErrCompactionRunning when a
+// compaction is already queued or running, and ErrServiceClosed when the
+// service is shutting down.
+func (s *Service) CompactTurn(ctx context.Context, instructions string) (sessions.CompactionResult, error) {
+	select {
+	case <-s.ctx.Done():
+		return sessions.CompactionResult{}, ErrServiceClosed
+	default:
+	}
+	if !s.compacting.CompareAndSwap(false, true) {
+		return sessions.CompactionResult{}, ErrCompactionRunning
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	job := &compactJob{ctx: ctx, instructions: instructions, done: make(chan compactOutcome, 1)}
+	s.Cancel()
+	select {
+	case s.jobs <- serviceJob{compact: job}:
+	case <-s.ctx.Done():
+		s.compacting.Store(false)
+		return sessions.CompactionResult{}, ErrServiceClosed
+	default:
+		s.compacting.Store(false)
+		return sessions.CompactionResult{}, ErrQueueFull
+	}
+	select {
+	case outcome := <-job.done:
+		return outcome.result, outcome.err
+	case <-ctx.Done():
+		return sessions.CompactionResult{}, ctx.Err()
+	case <-s.ctx.Done():
+		return sessions.CompactionResult{}, ErrServiceClosed
+	}
 }
 
 // Submit queues one prompt for the worker and returns its submission
@@ -103,7 +194,7 @@ func (s *Service) Submit(text string) (uint64, error) {
 	}
 	seq := s.nextSeq.Add(1)
 	select {
-	case s.jobs <- text:
+	case s.jobs <- serviceJob{text: text}:
 		return seq, nil
 	case <-s.ctx.Done():
 		return 0, ErrServiceClosed
@@ -124,6 +215,12 @@ func (s *Service) Cancel() {
 // built, so the hook can close over the caller that owns the service.
 func (s *Service) SetCompactHook(hook func(ctx context.Context, store *sessions.Store)) {
 	s.opts.Compact = hook
+}
+
+// SetCompactRunner attaches the worker-side manual compaction runner after the
+// service is built, so the runner can close over the caller's compactor.
+func (s *Service) SetCompactRunner(run func(ctx context.Context, store *sessions.Store, instructions string) (sessions.CompactionResult, error)) {
+	s.opts.CompactRun = run
 }
 
 // ID returns the agent service's ID.
