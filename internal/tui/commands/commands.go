@@ -33,6 +33,7 @@ var All = []Command{
 	{Name: "/reload", Detail: "reload prompts and skills", Topic: protocol.TopicReload},
 	{Name: "/model", Detail: "set the session model: <provider>/<model>", Topic: protocol.TopicModelSet},
 	{Name: "/effort", Detail: "set the reasoning effort level", Topic: protocol.TopicEffortSet},
+	{Name: "/compact", Detail: "compact the context: [focus]", Topic: protocol.TopicCompact},
 }
 
 // Lookup finds the command a submitted prompt names. Arguments after the name

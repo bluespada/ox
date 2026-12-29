@@ -106,7 +106,7 @@ func (f *poolFake) acceptedInput() []string {
 	return append([]string(nil), f.accepted...)
 }
 
-func (f *poolFake) NewAgent(_ context.Context, parentID, sessionID string, resume, noSession bool) (protocol.AgentRef, error) {
+func (f *poolFake) NewAgent(_ context.Context, parentID, sessionID, cwd string, resume, noSession bool) (protocol.AgentRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if resume && sessionID == "" {
@@ -193,6 +193,31 @@ func (f *poolFake) Models(_ context.Context, sessionID, model string) ([]protoco
 		}
 	}
 	return nil, errors.New("app: model not found")
+}
+
+func (f *poolFake) Spawn(_ context.Context, parentSessionID string, ephemeral bool, _ string) (protocol.AgentRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.sessions[parentSessionID] {
+		return protocol.AgentRef{}, errors.New("app: unknown parent session " + parentSessionID)
+	}
+	f.next++
+	sessionID := fmt.Sprintf("session-%d", f.next)
+	if !ephemeral {
+		f.sessions[sessionID] = true
+	}
+	return protocol.AgentRef{SessionID: sessionID, Seq: f.hub.Seq(protocol.ChannelAgent)}, nil
+}
+
+func (f *poolFake) Compact(_ context.Context, _ string, _ string) (protocol.CompactionPayload, error) {
+	return protocol.CompactionPayload{}, nil
+}
+
+func (f *poolFake) CloseAgent(_ context.Context, sessionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.sessions, sessionID)
+	return nil
 }
 
 func (f *poolFake) Cancel(_ context.Context, sessionID string) error {

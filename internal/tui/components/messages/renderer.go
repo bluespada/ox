@@ -142,6 +142,14 @@ func rawMarkdown(doc *components.Markdown, item Item, colors *uikit.Colors, widt
 		doc.Effect = components.Opacity
 		doc.Content = item.Text
 		return doc.Static(max(width-reasoningChrome, 1)), true
+	case KindCompaction:
+		if item.Text == "" || !opt.Expanded {
+			return nil, false
+		}
+		doc.Style = colors.MarkdownStyle()
+		doc.Effect = components.Opacity
+		doc.Content = item.Text
+		return doc.Static(max(width-gutterWidth, 1)), true
 	default:
 		return nil, false
 	}
@@ -188,6 +196,10 @@ func renderRow(doc *components.Markdown, item Item, colors *uikit.Colors, width 
 		return reasoningRow(raw, colors, !opt.Streaming), raw
 	case KindTool:
 		return renderTool(item, colors, opt.Expanded), nil
+	case KindNotice:
+		return renderNotice(item, colors), nil
+	case KindCompaction:
+		return renderCompaction(doc, item, colors, width, opt.Expanded), nil
 	case KindUser:
 		if item.Text == "" {
 			return nil, nil

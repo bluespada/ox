@@ -33,6 +33,19 @@ func TestShouldReuseAUnchangedRowAcrossRenders(t *testing.T) {
 	}
 }
 
+func TestShouldRebuildANoticeRowWhenItsLevelChanges(t *testing.T) {
+	renderer := &RowRenderer{}
+	colors := testColors()
+	doc := &components.Markdown{}
+
+	first := renderer.Render(0, doc, Item{Kind: KindNotice, Level: NoticeInfo, Text: "hi"}, colors, 80, Options{}, true)
+	second := renderer.Render(0, doc, Item{Kind: KindNotice, Level: NoticeWarn, Text: "hi"}, colors, 80, Options{}, true)
+
+	if first == second {
+		t.Fatal("Render() kept the notice row after its level changed")
+	}
+}
+
 func TestShouldRebuildARowWhenTheItemChanges(t *testing.T) {
 	renderer := &RowRenderer{}
 	colors := testColors()

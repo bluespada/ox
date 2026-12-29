@@ -9,6 +9,7 @@ import (
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/tui/components/threads"
+	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 type replayActions struct {
@@ -16,13 +17,15 @@ type replayActions struct {
 	transcript []protocol.TranscriptItem
 	selection  protocol.ModelPayload
 	turn       *protocol.TurnStatus
+	cwd        string
 }
 
 func (a *replayActions) SubmitInput(context.Context, string, string) (uint64, error) {
 	return 1, nil
 }
 
-func (a *replayActions) NewAgent(context.Context, string, string, bool, bool) (protocol.AgentRef, error) {
+func (a *replayActions) NewAgent(_ context.Context, _ string, _ string, cwd string, _, _ bool) (protocol.AgentRef, error) {
+	a.cwd = cwd
 	return protocol.AgentRef{
 		SessionID: "session-1",
 		Seq:       a.hub.Seq(protocol.ChannelAgent),
@@ -57,6 +60,18 @@ func (a *replayActions) Models(context.Context, string, string) ([]protocol.Mode
 
 func (a *replayActions) Cancel(context.Context, string) error {
 	return nil
+}
+
+func (a *replayActions) Spawn(context.Context, string, bool, string) (protocol.AgentRef, error) {
+	return protocol.AgentRef{}, nil
+}
+
+func (a *replayActions) CloseAgent(context.Context, string) error {
+	return nil
+}
+
+func (a *replayActions) Compact(context.Context, string, string) (protocol.CompactionPayload, error) {
+	return protocol.CompactionPayload{}, nil
 }
 
 func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
@@ -98,5 +113,32 @@ func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	}
 	if got := app.Threads.Snapshot(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("transcript = %+v, want %+v", got, want)
+	}
+}
+
+func TestShouldSendClientCWDWhenAcquiringAgent(t *testing.T) {
+	previous := tuistate.UI.Get()
+	t.Cleanup(func() { tuistate.UI.Set(previous) })
+	tuistate.UI.Set(tuistate.UIState{CWD: "/home/me/project"})
+	mem, hub, server := startTestServer(t)
+	actions := &replayActions{hub: hub}
+	server.RegisterActions(actions)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client, err := app.dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.setClient(client)
+
+	if err := app.acquireAgent(ctx); err != nil {
+		t.Fatalf("acquireAgent() error = %v", err)
+	}
+
+	// replayActions has no lock; the RPC completed synchronously and no other
+	// goroutine touches the field.
+	if actions.cwd != "/home/me/project" {
+		t.Fatalf("server saw cwd = %q, want client launch cwd /home/me/project", actions.cwd)
 	}
 }

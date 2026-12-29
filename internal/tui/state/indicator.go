@@ -9,8 +9,26 @@ import (
 // Turn status labels the indicator shows while a turn runs. A tool call
 // replaces the status with its own reported status.
 const (
-	StatusWorking   = protocol.StatusWorking
-	StatusReasoning = protocol.StatusReasoning
+	StatusWorking    = protocol.StatusWorking
+	StatusReasoning  = protocol.StatusReasoning
+	StatusCompacting = "compacting"
+)
+
+// IndicatorKind selects which activity the indicator shows, so a compaction
+// can borrow the row with its own color and counters.
+type IndicatorKind uint8
+
+const (
+	// IndicatorTurn is a running model turn.
+	IndicatorTurn IndicatorKind = iota
+	// IndicatorCompaction is a running context compaction.
+	IndicatorCompaction
+)
+
+// Compaction reasons label the compaction indicator status.
+const (
+	CompactionManual    = "manual"
+	CompactionThreshold = "threshold"
 )
 
 // IndicatorState is the live turn indicator state in the TUI's global state:
@@ -19,6 +37,7 @@ const (
 // the elapsed time the ticker updates.
 type IndicatorState struct {
 	Active    bool
+	Kind      IndicatorKind
 	Status    string
 	Input     int
 	Output    int

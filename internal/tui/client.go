@@ -67,7 +67,7 @@ func (a *App) acquireAgent(ctx context.Context) error {
 		session = a.resumeID
 		resume = session != ""
 	}
-	ref, err := client.NewAgent(callCtx, "", session, resume, a.noSession)
+	ref, err := client.NewAgent(callCtx, "", session, tuistate.UI.Get().CWD, resume, a.noSession)
 	if err != nil {
 		return err
 	}
@@ -199,14 +199,33 @@ func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
 			kind = threads.KindReasoning
 		case protocol.TranscriptTool:
 			kind = threads.KindTool
+		case protocol.TranscriptNotice:
+			kind = threads.KindNotice
+		case protocol.TranscriptCompaction:
+			kind = threads.KindCompaction
 		}
-		item := threads.Item{Kind: kind, Name: row.Name, Text: row.Text, Args: row.Args}
+		item := threads.Item{Kind: kind, Name: row.Name, Text: row.Text, Args: row.Args, TokensBefore: row.TokensBefore}
 		if kind == threads.KindReasoning {
 			item.DurationMs = row.ThinkingMs
+		}
+		if kind == threads.KindNotice {
+			item.Level = noticeLevel(row.Level)
 		}
 		items = append(items, item)
 	}
 	return items
+}
+
+// noticeLevel maps a protocol notice level to the transcript row tone.
+func noticeLevel(level string) threads.NoticeKind {
+	switch level {
+	case protocol.NoticeWarn:
+		return threads.NoticeWarn
+	case protocol.NoticeError:
+		return threads.NoticeError
+	default:
+		return threads.NoticeInfo
+	}
 }
 
 func (a *App) currentClient() *transport.Client {
@@ -411,9 +430,24 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 	case protocol.TopicTurnCanceled:
 		a.Threads.FinishReasoning()
 		a.Threads.Commit()
-		if tev.Error != "" {
-			a.Threads.AppendError(tev.Error)
+		a.Threads.Notify(threads.NoticeWarn, "aborted")
+		indicators.Stop()
+	case protocol.TopicCompactionStart:
+		var payload protocol.CompactionPayload
+		if err := ev.Decode(&payload); err == nil {
+			indicators.StartCompaction(payload.Reason)
 		}
+	case protocol.TopicCompactionResult:
+		var payload protocol.CompactionPayload
+		if err := ev.Decode(&payload); err == nil {
+			a.Threads.Compact(payload.DropRows, int64(payload.TokensBefore), payload.Summary)
+		}
+	case protocol.TopicCompactionError:
+		var payload protocol.CompactionPayload
+		if err := ev.Decode(&payload); err == nil && payload.Error != "" {
+			a.Threads.AppendError("compaction: " + payload.Error)
+		}
+	case protocol.TopicCompactionEnd:
 		indicators.Stop()
 	case protocol.TopicError:
 		a.Threads.AppendError(tev.Error)
@@ -462,7 +496,29 @@ func (a *App) execCommand(topic protocol.Topic, args string) {
 		a.changeSelection(args, "", "usage: /model <provider>/<model>")
 	case protocol.TopicEffortSet:
 		a.changeSelection("", args, "usage: /effort <level>")
+	case protocol.TopicCompact:
+		a.compact(args)
 	}
+}
+
+// compact asks the server to compact the session's context through the
+// Compact action. The lifecycle events arrive on the agent channel, so the
+// indicator and the transcript update the same way for a command from any
+// client.
+func (a *App) compact(instructions string) {
+	client := a.currentClient()
+	if client == nil {
+		a.Threads.AppendError("not connected to daemon")
+		return
+	}
+	sessionID := a.sessionID()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if _, err := client.Compact(ctx, sessionID, strings.TrimSpace(instructions)); err != nil {
+			a.Threads.AppendError(err.Error())
+		}
+	}()
 }
 
 // changeSelection sends a model or effort change through the SetModel action,
@@ -558,7 +614,7 @@ func (a *App) startNewAgent(ctx context.Context) error {
 		}
 		return errors.New("not connected to daemon")
 	}
-	ref, err := client.NewAgent(ctx, "", "", false, a.noSession)
+	ref, err := client.NewAgent(ctx, "", "", tuistate.UI.Get().CWD, false, a.noSession)
 	if err != nil {
 		return err
 	}

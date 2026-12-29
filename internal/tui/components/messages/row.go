@@ -28,6 +28,10 @@ const (
 	KindTool
 	// KindReasoning is assistant reasoning rendered as muted markdown.
 	KindReasoning
+	// KindNotice is a notice row: an abort, a warning, or a status line.
+	KindNotice
+	// KindCompaction is a compaction summary row.
+	KindCompaction
 )
 
 // Item is one transcript row.
@@ -46,6 +50,11 @@ type Item struct {
 	// DurationMs is how long a finished reasoning row streamed, shown in the
 	// collapsed "Thought for Ns" summary.
 	DurationMs int64
+	// Level is the tone of a notice row; ignored by other kinds.
+	Level NoticeKind
+	// TokensBefore is the context size a compaction row replaced, shown in
+	// its header.
+	TokensBefore int64
 }
 
 // Options control how one row renders.

@@ -22,6 +22,8 @@ func TestShouldLookupSlashCommandsByFirstWord(t *testing.T) {
 		{"/model openai/gpt", protocol.TopicModelSet, "openai/gpt", true},
 		{"/effort", protocol.TopicEffortSet, "", true},
 		{"/effort high", protocol.TopicEffortSet, "high", true},
+		{"/compact", protocol.TopicCompact, "", true},
+		{"/compact focus on api", protocol.TopicCompact, "focus on api", true},
 		{"/unknown", "", "", false},
 		{"hello /quit", "", "", false},
 		{"", "", "", false},
@@ -41,7 +43,7 @@ func TestShouldCompleteSlashCommands(t *testing.T) {
 		t.Fatalf("Complete(/n) = %+v, want /new", items)
 	}
 	all := registry.Complete(completion.Query{Sigil: completion.SigilCommand, Text: ""})
-	if len(all) != 5 {
-		t.Fatalf("Complete(/) = %+v, want 5 commands", all)
+	if len(all) != 6 {
+		t.Fatalf("Complete(/) = %+v, want 6 commands", all)
 	}
 }

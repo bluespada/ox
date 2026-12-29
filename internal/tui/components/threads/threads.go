@@ -23,13 +23,24 @@ const docRetain = 256
 type Kind = messages.Kind
 
 const (
-	KindUser      = messages.KindUser
-	KindAssistant = messages.KindAssistant
-	KindTool      = messages.KindTool
-	KindReasoning = messages.KindReasoning
+	KindUser       = messages.KindUser
+	KindAssistant  = messages.KindAssistant
+	KindTool       = messages.KindTool
+	KindReasoning  = messages.KindReasoning
+	KindNotice     = messages.KindNotice
+	KindCompaction = messages.KindCompaction
 )
 
 type Item = messages.Item
+
+// NoticeKind is the tone of a notice row.
+type NoticeKind = messages.NoticeKind
+
+const (
+	NoticeInfo  = messages.NoticeInfo
+	NoticeWarn  = messages.NoticeWarn
+	NoticeError = messages.NoticeError
+)
 
 // state holds the transcript in two regions: Frozen is the locally stored
 // transcript, replaced only when a request commits (or a replay loads rows),
@@ -350,14 +361,46 @@ func (t *Threads) FinishTool(name, result, errText string) {
 	})
 }
 
-// AppendError appends an assistant error notice. While a request streams the
-// notice joins the delta so it stays in order below the streamed rows; once
-// the delta is empty it is stored in the frozen transcript.
-func (t *Threads) AppendError(text string) {
+// Compact drops the leading rows a compaction superseded and appends its
+// summary row. Rows appended after the compaction started, including the open
+// delta, stay after the summary.
+func (t *Threads) Compact(dropped int, tokensBefore int64, summary string) {
+	if dropped < 0 {
+		dropped = 0
+	}
+	item := Item{Kind: KindCompaction, TokensBefore: tokensBefore, Text: summary}
+	t.store.Update(func(s *state) {
+		frozen := cloneItems(s.Frozen)
+		delta := cloneItems(s.Delta)
+		total := len(frozen) + len(delta)
+		if dropped > total {
+			dropped = total
+		}
+		switch {
+		case dropped >= len(frozen):
+			delta = delta[dropped-len(frozen):]
+			frozen = nil
+		default:
+			frozen = frozen[dropped:]
+		}
+		s.Frozen = frozen
+		s.Delta = delta
+		if len(s.Delta) > 0 {
+			s.Delta = append(s.Delta, item)
+			return
+		}
+		s.Frozen = append(s.Frozen, item)
+	})
+}
+
+// Notify appends a notice row. While a request streams the notice joins the
+// delta so it stays in order below the streamed rows; once the delta is empty
+// it is stored in the frozen transcript.
+func (t *Threads) Notify(level NoticeKind, text string) {
 	if text == "" {
 		return
 	}
-	item := Item{Kind: KindAssistant, Text: "error: " + text}
+	item := Item{Kind: KindNotice, Level: level, Text: text}
 	t.store.Update(func(s *state) {
 		if len(s.Delta) > 0 {
 			s.Delta = append(cloneItems(s.Delta), item)
@@ -365,6 +408,11 @@ func (t *Threads) AppendError(text string) {
 		}
 		s.Frozen = append(cloneItems(s.Frozen), item)
 	})
+}
+
+// AppendError appends an error notice row.
+func (t *Threads) AppendError(text string) {
+	t.Notify(NoticeError, text)
 }
 
 // Snapshot returns a copy of the transcript rows: the frozen transcript

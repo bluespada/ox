@@ -67,6 +67,22 @@ func Restore(status string, input, output int, startedMs int64) {
 	})
 }
 
+// StartCompaction shows the compaction indicator: the warning-colored spinner
+// with the compaction status and the elapsed clock, no token counters. The
+// indicator stops with Stop like a turn.
+func StartCompaction(reason string) {
+	status := tuistate.StatusCompacting
+	if reason == tuistate.CompactionThreshold {
+		status = "auto-compacting"
+	}
+	tuistate.Indicator.Set(tuistate.IndicatorState{
+		Active:    true,
+		Kind:      tuistate.IndicatorCompaction,
+		Status:    status,
+		StartedMs: now().UnixMilli(),
+	})
+}
+
 // Stop hides the indicator at the end of a turn.
 func Stop() {
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
@@ -116,26 +132,45 @@ func (c *Component) Render() ranch.Element {
 	colors := uikit.UseColors()
 
 	elapsed := time.Duration(elapsedMs) * time.Millisecond
+	kind := ranch.Use(tuistate.Indicator, func(s *tuistate.IndicatorState) tuistate.IndicatorKind { return s.Kind })
+	spinner := spinnerStyle(colors, kind)
+	statusColor := colors.Accent
+	tail := counters(input, output, elapsed)
+	if kind == tuistate.IndicatorCompaction {
+		statusColor = colors.Warning
+		tail = "(" + elapsedLabel(elapsed) + ")"
+	}
+	_ = spinner
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
 		Children: []ranch.Element{
-			components.Spinner{Style: colors.StreamStyle()},
+			components.Spinner{Style: spinner},
 			ranch.Box{
 				Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Shrink: 1},
 				Children: []ranch.Element{
 					ranch.Text{
 						Style: ranch.TextStyle{
-							Color: colors.Accent,
+							Color: statusColor,
 							Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis, MaxLine: 1},
 						},
 						Child: Capitalize(status),
 					},
 				},
 			},
-			ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: counters(input, output, elapsed)},
-			// ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: "esc to cancel"},
+			ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: tail},
 		},
 	}
+}
+
+// spinnerStyle returns the spinner palette for the indicator kind: the normal
+// stream palette for a turn, the warning bar for a compaction.
+func spinnerStyle(colors uikit.Colors, kind tuistate.IndicatorKind) components.TextStyle {
+	style := colors.StreamStyle()
+	if kind == tuistate.IndicatorCompaction {
+		style.Bar = colors.Warning
+		style.Muted = colors.Warning
+	}
+	return style
 }
 
 // Capitalize upper-cases the first rune of text and leaves the rest as is.

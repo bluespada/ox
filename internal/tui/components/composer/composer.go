@@ -132,7 +132,6 @@ func (c *Component) Replace(start, end int, text string) {
 	end = min(max(end, start), len(current.Draft))
 	next := current.Draft[:start] + text + current.Draft[end:]
 	cursor := cursorAtOffset(next, start+len(text))
-	c.cursor = cursor
 	c.store.Set(state{Draft: next, Cursor: cursor})
 	c.notifyQuery()
 }
@@ -159,7 +158,6 @@ func (c *Component) submit() {
 	if text == "" {
 		return
 	}
-	c.cursor = ranch.InputCursor{}
 	c.store.Update(func(s *state) {
 		s.Draft = ""
 		s.Cursor = ranch.InputCursor{}
