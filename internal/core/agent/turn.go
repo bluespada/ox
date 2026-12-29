@@ -10,6 +10,10 @@ import (
 	"github.com/bluespada/ox/internal/protocol"
 )
 
+// abortNotice is the notice row a canceled turn commits beside its staged
+// messages, so a resumed transcript still shows that the turn was canceled.
+const abortNotice = "aborted"
+
 // TurnOutput is where a turn reports its visible output. The line-mode
 // terminal and the TUI sink implement the same events differently: lines of
 // text for the terminal, structured transcript entries for the TUI.
@@ -303,6 +307,18 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	steps, err := built.Run(ctx, t.Stream, t.Request, onEvent)
 	if err != nil {
 		if errors.Is(err, ErrCanceled) || errors.Is(err, context.Canceled) {
+			if t.Store != nil {
+				t.Store.StageTurnDuration(now().Sub(started).Milliseconds())
+				if _, stageErr := t.Store.StageNotice(sessions.NoticeWarn, abortNotice); stageErr != nil {
+					finish(protocol.TopicTurnCanceled, stageErr.Error())
+					return nil, err
+				}
+				if commitErr := t.Store.CommitTurn(); commitErr != nil {
+					finish(protocol.TopicTurnCanceled, commitErr.Error())
+					return nil, err
+				}
+				turnCommitted = true
+			}
 			finish(protocol.TopicTurnCanceled, "canceled")
 		} else {
 			finish(protocol.TopicTurnEnd, err.Error())

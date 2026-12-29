@@ -14,7 +14,7 @@ func (s *Service) Transcript() protocol.TranscriptView {
 	var view protocol.TranscriptView
 	if s.opts.Sessions != nil {
 		if store := s.opts.Sessions.Active(); store != nil {
-			view.Items = transcriptRows(store.LiveEntries())
+			view.Items = transcriptRows(store.ActiveLiveEntries())
 		}
 	}
 	if turn := s.activeTurn.Load(); turn != nil {
@@ -31,6 +31,14 @@ func transcriptRows(entries []sessions.Entry) []protocol.TranscriptItem {
 	toolAt := map[string]int{}
 	for i := range entries {
 		entry := &entries[i]
+		if entry.Type == sessions.KindNotice {
+			items = append(items, protocol.TranscriptItem{Kind: protocol.TranscriptNotice, Level: entry.Level, Text: entry.Text})
+			continue
+		}
+		if entry.Compaction != nil {
+			items = append(items, protocol.TranscriptItem{Kind: protocol.TranscriptCompaction, Text: entry.Compaction.Summary, TokensBefore: int64(entry.Compaction.TokensBefore)})
+			continue
+		}
 		if entry.Type != sessions.KindMessage || entry.Message == nil {
 			continue
 		}

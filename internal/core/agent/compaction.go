@@ -126,6 +126,11 @@ func (c *Compactor) Release() { c.compacting.Store(false) }
 // and end events. It reports ErrCompactionRunning without publishing when
 // another compaction holds the in-flight flag.
 func (c *Compactor) Run(ctx context.Context, reason string) (sessions.CompactionResult, error) {
+	return c.RunWith(ctx, reason, "")
+}
+
+// RunWith is Run with extra focus instructions appended to the summary prompt.
+func (c *Compactor) RunWith(ctx context.Context, reason, instructions string) (sessions.CompactionResult, error) {
 	if !c.Reserve() {
 		return sessions.CompactionResult{}, ErrCompactionRunning
 	}
@@ -141,7 +146,7 @@ func (c *Compactor) Run(ctx context.Context, reason string) (sessions.Compaction
 	if err != nil {
 		return c.failed(cycle, reason, err)
 	}
-	result, err := store.Compact(ctx, c.cfg.KeepRecentTokens, summarizer)
+	result, err := store.CompactWith(ctx, c.cfg.KeepRecentTokens, instructions, summarizer)
 	if err != nil {
 		if reason == ReasonThreshold {
 			c.SetFailedAt(tokens)

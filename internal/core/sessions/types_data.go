@@ -431,7 +431,19 @@ type DocumentQuery struct {
 // EntryType identifies one compatibility entry projection.
 type EntryType string
 
-const KindMessage EntryType = "message"
+const (
+	KindMessage EntryType = "message"
+	// KindNotice is a local notice entry: an abort, a status line, or an error
+	// shown in the transcript outside the conversation.
+	KindNotice EntryType = "notice"
+)
+
+// Notice levels label the tone of a notice entry.
+const (
+	NoticeInfo  = "info"
+	NoticeWarn  = "warn"
+	NoticeError = "error"
+)
 
 // Entry is the compatibility projection of one durable message entry.
 type Entry struct {
@@ -453,6 +465,11 @@ type Entry struct {
 	// Compaction, when Type is "compaction", carries the summary and the
 	// token counts the compaction recorded.
 	Compaction *CompactionSummary
+
+	// Level and Text are set on a notice entry: the tone ("info", "warn",
+	// "error") and the message to show.
+	Level string
+	Text  string
 }
 
 // CompactionSummary is one compaction entry's displayed content.

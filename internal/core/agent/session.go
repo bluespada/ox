@@ -36,6 +36,9 @@ type SessionConfig struct {
 	// ID seeds the first created session with this ID instead of minting a
 	// fresh one.
 	ID string
+	// ParentSessionID names the session that spawned this one; empty marks a
+	// root session.
+	ParentSessionID string
 }
 
 // sessionSlot is the active store plus the ownership flag that says whether
@@ -74,7 +77,7 @@ func (m *SessionManager) Ensure() (*sessions.Store, error) {
 		return slot.store, nil
 	}
 	if m.cfg.NoSession {
-		store, err := sessions.CreateMemoryStore(m.cfg.CWD, sessions.StoreOptions{ID: m.cfg.ID})
+		store, err := sessions.CreateMemoryStore(m.cfg.CWD, sessions.StoreOptions{ID: m.cfg.ID, ParentSessionID: m.cfg.ParentSessionID})
 		if err != nil {
 			return nil, err
 		}
@@ -88,7 +91,7 @@ func (m *SessionManager) Ensure() (*sessions.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store, err := sessions.CreateStore(root, m.cfg.CWD, sessions.StoreOptions{ID: m.cfg.ID})
+	store, err := sessions.CreateStore(root, m.cfg.CWD, sessions.StoreOptions{ID: m.cfg.ID, ParentSessionID: m.cfg.ParentSessionID})
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +169,17 @@ func (m *SessionManager) Resume(id string) error {
 	}
 	m.Adopt(store)
 	return nil
+}
+
+// SessionCWD returns the working directory of the active session store, or
+// fallback when no store is open.
+func (m *SessionManager) SessionCWD(fallback string) string {
+	if slot := m.slot.Load(); slot != nil && slot.store != nil {
+		if cwd := slot.store.CWD(); cwd != "" {
+			return cwd
+		}
+	}
+	return fallback
 }
 
 // Rows lists the sessions matching query. When tab is 0 the list is limited

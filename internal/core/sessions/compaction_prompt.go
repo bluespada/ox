@@ -13,13 +13,19 @@ import (
 // request for the history, without the split-turn prefix that rides its own
 // request.
 func SummarizePrompt(prep *CompactionPreparation) (system, prompt string) {
+	return SummarizePromptWith(prep, "")
+}
+
+// SummarizePromptWith builds the history summarization request and appends
+// extra focus instructions to the summary prompt when given.
+func SummarizePromptWith(prep *CompactionPreparation, focus string) (system, prompt string) {
 	history := *prep
 	history.TurnPrefix = nil
 	history.IsSplitTurn = false
-	return historyPrompt(&history)
+	return historyPrompt(&history, focus)
 }
 
-func historyPrompt(prep *CompactionPreparation) (system, prompt string) {
+func historyPrompt(prep *CompactionPreparation, focus string) (system, prompt string) {
 	instructions := summarizationPrompt
 	if prep.PreviousSummary != "" {
 		instructions = updateSummarizationPrompt
@@ -33,12 +39,21 @@ func historyPrompt(prep *CompactionPreparation) (system, prompt string) {
 		b.WriteString(prep.PreviousSummary)
 		b.WriteString("\n</previous-summary>\n\n")
 	}
-	b.WriteString(instructions)
+	b.WriteString(withFocus(instructions, focus))
 	return summarizationSystemPrompt, b.String()
 }
 
-func turnPrefixPromptFor(messages []protocol.Message) string {
-	return "# Conversation\n" + serializeConversation(messages) + "\n\n# Instructions\n" + turnPrefixPrompt
+// withFocus appends the optional extra focus line to a compaction prompt.
+func withFocus(prompt, focus string) string {
+	focus = strings.TrimSpace(focus)
+	if focus == "" {
+		return prompt
+	}
+	return prompt + "\n\nAdditional focus: " + focus
+}
+
+func turnPrefixPromptFor(messages []protocol.Message, focus string) string {
+	return withFocus("# Conversation\n"+serializeConversation(messages)+"\n\n# Instructions\n"+turnPrefixPrompt, focus)
 }
 
 func combineUsage(a, b *protocol.Usage) *protocol.Usage {

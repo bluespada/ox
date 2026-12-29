@@ -37,6 +37,13 @@ type ServiceOptions struct {
 	// Now is the clock for the active turn snapshot and turn durations; nil
 	// uses time.Now.
 	Now func() time.Time
+	// Compact hooks a pre-turn compaction check: when it reports due, the
+	// service compacts the session before building the request. Nil disables
+	// automatic compaction.
+	Compact func(ctx context.Context, store *sessions.Store)
+	// EmitCompaction publishes one compaction lifecycle event on the agent
+	// channel. Nil drops compaction events.
+	EmitCompaction func(topic protocol.Topic, payload protocol.CompactionPayload)
 }
 
 // Service owns one agent's conversation history and runs submitted prompts in
@@ -113,6 +120,12 @@ func (s *Service) Cancel() {
 	}
 }
 
+// SetCompactHook attaches the pre-turn compaction check after the service is
+// built, so the hook can close over the caller that owns the service.
+func (s *Service) SetCompactHook(hook func(ctx context.Context, store *sessions.Store)) {
+	s.opts.Compact = hook
+}
+
 // ID returns the agent service's ID.
 func (s *Service) ID() ID { return s.opts.ID }
 
@@ -165,6 +178,9 @@ func (s *Service) runTurn(text string) {
 			s.emit(&protocol.TurnEvent{Session: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
 			return
 		}
+	}
+	if s.opts.Compact != nil && store != nil {
+		s.opts.Compact(turnCtx, store)
 	}
 	history := slices.Clone(s.history)
 	if store != nil {

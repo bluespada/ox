@@ -72,6 +72,13 @@ func (s *Store) PrepareCompaction(keepRecentTokens int) (CompactionPreparation, 
 // Compact runs one summarization over the active context and persists the
 // compaction entry. Nothing is written when the summarizer fails or ctx ends.
 func (s *Store) Compact(ctx context.Context, keepRecentTokens int, summarizer Summarizer) (CompactionResult, error) {
+	return s.CompactWith(ctx, keepRecentTokens, "", summarizer)
+}
+
+// CompactWith runs one compaction with optional extra focus instructions
+// appended to the summary prompt, so /compact <prompt> steers what the
+// summarizer emphasizes.
+func (s *Store) CompactWith(ctx context.Context, keepRecentTokens int, instructions string, summarizer Summarizer) (CompactionResult, error) {
 	entries, err := s.activeEntries()
 	if err != nil {
 		return CompactionResult{}, err
@@ -81,7 +88,7 @@ func (s *Store) Compact(ctx context.Context, keepRecentTokens int, summarizer Su
 		return CompactionResult{}, ErrNothingToCompact
 	}
 	tokensBefore := estimateEntries(entries)
-	system, prompt := SummarizePrompt(&prep)
+	system, prompt := SummarizePromptWith(&prep, instructions)
 	text, usage, err := summarizer.Summarize(ctx, system, prompt)
 	if err != nil {
 		return CompactionResult{}, err
@@ -91,7 +98,7 @@ func (s *Store) Compact(ctx context.Context, keepRecentTokens int, summarizer Su
 		prefix.Messages = prep.TurnPrefix
 		prefix.TurnPrefix = nil
 		prefix.IsSplitTurn = false
-		prefixPrompt := turnPrefixPromptFor(prefix.Messages)
+		prefixPrompt := turnPrefixPromptFor(prefix.Messages, instructions)
 		prefixText, prefixUsage, prefixErr := summarizer.Summarize(ctx, summarizationSystemPrompt, prefixPrompt)
 		if prefixErr != nil {
 			return CompactionResult{}, prefixErr

@@ -38,6 +38,9 @@ type StoreOptions struct {
 	ID       string
 	Fsync    bool
 	ReadOnly bool
+	// ParentSessionID is the session that spawned this one, empty for a root
+	// session. It names a session ID, unlike the fork lineage ParentSession.
+	ParentSessionID string
 }
 
 func (o StoreOptions) clock() time.Time {
@@ -63,6 +66,9 @@ type messageData struct {
 	ThinkingMs int64               `json:"thinkingMs,omitempty"`
 	ToolMs     int64               `json:"toolMs,omitempty"`
 	TurnMs     int64               `json:"turnMs,omitempty"`
+	// Level and Text carry a notice entry's tone and message.
+	Level string `json:"level,omitempty"`
+	Text  string `json:"text,omitempty"`
 }
 
 var sessionMetaDefinition = &DocDefinition{
@@ -81,8 +87,10 @@ type Store struct {
 	cwd       string
 	createdAt string
 	parent    string
-	model     string
-	effort    string
+	// parentSessionID is the session that spawned this one, empty for a root.
+	parentSessionID string
+	model           string
+	effort          string
 
 	storage Storage
 	session *Session
@@ -97,6 +105,13 @@ type Store struct {
 type pendingMessage struct {
 	message protocol.Message
 	meta    MessageMeta
+	// notice is set for a staged notice entry; message and meta stay zero.
+	notice *pendingNotice
+}
+
+type pendingNotice struct {
+	level string
+	text  string
 }
 
 var emptyMeta = MessageMeta{}
@@ -145,17 +160,18 @@ func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{
-		root:           root,
-		dir:            base,
-		path:           filepath.Join(base, mainFileName),
-		id:             id,
-		cwd:            absCWD,
-		createdAt:      createdAt,
-		storage:        storage,
-		session:        NewSession(storage, SessionOptions{Now: opts.clock}),
-		lock:           lock,
-		opts:           opts,
-		conversationID: RootConversationID,
+		root:            root,
+		dir:             base,
+		path:            filepath.Join(base, mainFileName),
+		id:              id,
+		cwd:             absCWD,
+		createdAt:       createdAt,
+		parentSessionID: opts.ParentSessionID,
+		storage:         storage,
+		session:         NewSession(storage, SessionOptions{Now: opts.clock}),
+		lock:            lock,
+		opts:            opts,
+		conversationID:  RootConversationID,
 	}
 	err = store.session.Commit(context.Background(), func(tx *Tx) error {
 		if _, err := tx.CreateRootConversation(); err != nil {
@@ -169,6 +185,9 @@ func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 		doc.Value["cwd"] = absCWD
 		doc.Value["createdAt"] = createdAt
 		doc.Value["conversationId"] = float64(RootConversationID)
+		if opts.ParentSessionID != "" {
+			doc.Value["parentSessionId"] = opts.ParentSessionID
+		}
 		return nil
 	})
 	if err != nil {
@@ -201,13 +220,14 @@ func CreateMemoryStore(cwd string, opts StoreOptions) (*Store, error) {
 	createdAt := now.UTC().Format(time.RFC3339Nano)
 	storage := NewMemoryStorage()
 	store := &Store{
-		id:             id,
-		cwd:            absCWD,
-		createdAt:      createdAt,
-		storage:        storage,
-		session:        NewSession(storage, SessionOptions{Now: opts.clock}),
-		opts:           opts,
-		conversationID: RootConversationID,
+		id:              id,
+		cwd:             absCWD,
+		createdAt:       createdAt,
+		parentSessionID: opts.ParentSessionID,
+		storage:         storage,
+		session:         NewSession(storage, SessionOptions{Now: opts.clock}),
+		opts:            opts,
+		conversationID:  RootConversationID,
 	}
 	err = store.session.Commit(context.Background(), func(tx *Tx) error {
 		if _, err := tx.CreateRootConversation(); err != nil {
@@ -308,6 +328,9 @@ func (s *Store) applyMeta(meta JSONObject) {
 	if value, ok := meta["parentSession"].(string); ok {
 		s.parent = value
 	}
+	if value, ok := meta["parentSessionId"].(string); ok {
+		s.parentSessionID = value
+	}
 	if value, ok := meta["model"].(string); ok {
 		s.model = value
 	}
@@ -400,6 +423,10 @@ func (s *Store) CreatedAt() string { return s.createdAt }
 // ParentSession returns the forked-from session path, or "".
 func (s *Store) ParentSession() string { return s.parent }
 
+// ParentSessionID returns the session that spawned this one, or "" for a root
+// session.
+func (s *Store) ParentSessionID() string { return s.parentSessionID }
+
 // ConversationID returns the active conversation identity.
 func (s *Store) ConversationID() ConversationID { return s.conversationID }
 
@@ -491,6 +518,15 @@ func (s *Store) StageMessage(message *protocol.Message, meta *MessageMeta) (Entr
 	}, nil
 }
 
+// StageNotice buffers one notice entry for the next CommitTurn, so a notice
+// such as an abort is persisted atomically with the turn's messages.
+func (s *Store) StageNotice(level, text string) (Entry, error) {
+	s.pendingMu.Lock()
+	s.pending = append(s.pending, pendingMessage{notice: &pendingNotice{level: level, text: text}})
+	s.pendingMu.Unlock()
+	return Entry{Type: KindNotice, Level: level, Text: text}, nil
+}
+
 // StageTurnDuration records how long the pending turn has run so far on its
 // last staged message. The next CommitTurn persists it as the turn's total;
 // a call with nothing staged does nothing.
@@ -513,6 +549,15 @@ func (s *Store) CommitTurn() error {
 	pending := append([]pendingMessage(nil), s.pending...)
 	if err := s.session.Commit(context.Background(), func(tx *Tx) error {
 		for i := range pending {
+			if notice := pending[i].notice; notice != nil {
+				if _, err := tx.AppendEntry(s.conversationID, &EntryDraft{
+					Kind: string(KindNotice),
+					Data: s.encodeNoticeData(notice.level, notice.text),
+				}); err != nil {
+					return err
+				}
+				continue
+			}
 			message := pending[i].message
 			if err := validateTransportMessage(&message); err != nil {
 				return err
@@ -549,10 +594,34 @@ func (s *Store) DiscardTurn() error {
 // the turn in progress. A client attaching mid-turn can replay rows that are
 // buffered until CommitTurn without persisting them early.
 func (s *Store) LiveEntries() []Entry {
+	return s.withPending(s.Entries())
+}
+
+// ActiveLiveEntries is LiveEntries scoped to the active context: the newest
+// compaction marker first, then every later entry, then the staged turn rows.
+// A resumed screen replays these so a compaction renders as its compact row
+// and the superseded history stays off screen.
+func (s *Store) ActiveLiveEntries() []Entry {
+	records, err := s.activeEntries()
+	if err != nil {
+		return nil
+	}
+	entries := make([]Entry, 0, len(records))
+	for _, record := range records {
+		entries = append(entries, entryProjection(&record))
+	}
+	return s.withPending(entries)
+}
+
+// withPending appends the staged turn rows to committed entries.
+func (s *Store) withPending(entries []Entry) []Entry {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
-	entries := s.Entries()
 	for i := range s.pending {
+		if notice := s.pending[i].notice; notice != nil {
+			entries = append(entries, Entry{Type: KindNotice, Level: notice.level, Text: notice.text})
+			continue
+		}
 		message := s.pending[i].message
 		meta := s.pending[i].meta
 		copied := cloneMessages([]protocol.Message{message})[0]
@@ -1012,7 +1081,19 @@ func entryProjection(record *EntryRecord) Entry {
 		ToolMs:     data.ToolMs,
 		TurnMs:     data.TurnMs,
 		Compaction: compaction,
+		Level:      data.Level,
+		Text:       data.Text,
 	}
+}
+
+func (s *Store) encodeNoticeData(level, text string) json.RawMessage {
+	data := messageData{
+		Timestamp: s.opts.clock().UTC().Format(time.RFC3339Nano),
+		Level:     level,
+		Text:      text,
+	}
+	encoded, _ := json.Marshal(data)
+	return encoded
 }
 
 func (s *Store) encodeMessageData(meta *MessageMeta) json.RawMessage {
