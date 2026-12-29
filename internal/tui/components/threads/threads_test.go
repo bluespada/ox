@@ -139,30 +139,22 @@ func TestShouldHideStreamingReasoningUntilExpanded(t *testing.T) {
 	}
 }
 
-func TestShouldKeepDeltasOutOfTheFrozenTranscriptUntilCommit(t *testing.T) {
+func TestShouldKeepStreamedRowsInOrderBeforeAndAfterCommit(t *testing.T) {
 	pane := New(Item{Kind: KindUser, Text: "stored"})
 	pane.StartTurn("prompt")
 	pane.AppendText("answer")
 
-	before := pane.store.Get()
-	if want := []Item{{Kind: KindUser, Text: "stored"}}; !reflect.DeepEqual(before.Frozen, want) {
-		t.Fatalf("frozen after delta = %+v, want %+v", before.Frozen, want)
-	}
-	if want := []Item{{Kind: KindUser, Text: "prompt"}, {Kind: KindAssistant, Text: "answer"}}; !reflect.DeepEqual(before.Delta, want) {
-		t.Fatalf("delta after stream = %+v, want %+v", before.Delta, want)
-	}
-
-	pane.Commit()
-	after := pane.store.Get()
-	want := []Item{
+	streaming := []Item{
 		{Kind: KindUser, Text: "stored"},
 		{Kind: KindUser, Text: "prompt"},
 		{Kind: KindAssistant, Text: "answer"},
 	}
-	if !reflect.DeepEqual(after.Frozen, want) {
-		t.Fatalf("frozen after commit = %+v, want %+v", after.Frozen, want)
+	if got := pane.Snapshot(); !reflect.DeepEqual(got, streaming) {
+		t.Fatalf("Snapshot() while streaming = %+v, want %+v", got, streaming)
 	}
-	if len(after.Delta) != 0 {
-		t.Fatalf("delta after commit = %+v, want empty", after.Delta)
+
+	pane.Commit()
+	if got := pane.Snapshot(); !reflect.DeepEqual(got, streaming) {
+		t.Fatalf("Snapshot() after commit = %+v, want %+v", got, streaming)
 	}
 }

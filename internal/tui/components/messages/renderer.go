@@ -73,6 +73,22 @@ func (r *RowRenderer) Reset() {
 	r.slots = r.slots[:0]
 }
 
+// Shift drops the leading n cached rows so every surviving row keeps its
+// element at its new index after the row list lost that many rows from the
+// head, as compaction does.
+func (r *RowRenderer) Shift(n int) {
+	if n <= 0 {
+		return
+	}
+	if n >= len(r.slots) {
+		r.Reset()
+		return
+	}
+	copy(r.slots, r.slots[n:])
+	clear(r.slots[len(r.slots)-n:])
+	r.slots = r.slots[:len(r.slots)-n]
+}
+
 // Get returns the element built for row index, or nil when the row is empty
 // or index is out of range.
 func (r *RowRenderer) Get(index int) *Row {
