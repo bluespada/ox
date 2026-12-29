@@ -85,7 +85,7 @@ func TestShouldShowContextTokensCacheTurnsAndCostOnTheBottomRow(t *testing.T) {
 	h := rentest.Render(t, New(), rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
 
-	for _, want := range []string{"45K/200K (22%)", "↑102K ↓808", "0%", "T7", "$4.20"} {
+	for _, want := range []string{"45K/200K (22%)", "↑102K ↓808", "⇄ 0%", "T7", "$4.20"} {
 		if !h.WaitText(want) {
 			t.Fatalf("screen = %q, want metric %q", h.Text(), want)
 		}

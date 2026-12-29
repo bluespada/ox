@@ -121,7 +121,7 @@ func metrics(usage protocol.UsageState, colors uikit.Colors) []ranch.Element {
 	if usage.Session.CacheRead > 0 || usage.Session.CacheWrite > 0 {
 		prompt := usage.Session.Input + usage.Session.CacheRead + usage.Session.CacheWrite
 		if prompt > 0 {
-			add(fmt.Sprintf("%d%%", usage.Session.CacheRead*100/prompt), colors.Muted, false)
+			add(fmt.Sprintf("⇄ %d%%", usage.Session.CacheRead*100/prompt), colors.Muted, false)
 		}
 	}
 	if usage.Turns > 0 {
