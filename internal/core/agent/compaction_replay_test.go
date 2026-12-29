@@ -46,7 +46,7 @@ func TestShouldReplayACompactionEntryAsACompactionRow(t *testing.T) {
 
 	got := svc.Transcript()
 	want := protocol.TranscriptView{Items: []protocol.TranscriptItem{
-		{Kind: protocol.TranscriptCompaction, Text: "## Goal\nkeep", TokensBefore: int64(result.TokensBefore)},
+		{Kind: protocol.TranscriptCompaction, Text: "## Goal\nkeep", TokensBefore: int64(result.TokensBefore), TokensAfter: int64(result.TokensAfter)},
 		{Kind: protocol.TranscriptUser, Text: "tail"},
 		{Kind: protocol.TranscriptAssistant, Text: "tail answer"},
 	}}

@@ -225,31 +225,18 @@ func keptMessages(entries []EntryRecord, firstKept EntryID) []protocol.Message {
 }
 
 // droppedRowCount counts the transcript rows before firstKept that a
-// compaction supersedes. A screen drops that many leading rows, so anything
-// appended while the compaction ran stays on screen.
+// compaction supersedes, using the same projection the replay view renders so
+// the count matches the rows a screen holds. A screen drops that many leading
+// rows, so anything appended while the compaction ran stays on screen.
 func droppedRowCount(entries []EntryRecord, firstKept EntryID) int {
-	count := 0
+	before := make([]Entry, 0, len(entries))
 	for i := range entries {
 		if entries[i].ID == firstKept {
-			return count
+			break
 		}
-		if entries[i].Head == nil && len(entries[i].Model) > 0 && isReplayedMessage(&entries[i].Model[0]) {
-			count++
-		}
+		before = append(before, entryProjection(&entries[i]))
 	}
-	return 0
-}
-
-// isReplayedMessage reports whether a persisted message becomes a transcript
-// row on resume: a user prompt, a non-empty answer, or a tool result.
-func isReplayedMessage(message *protocol.Message) bool {
-	switch message.Role {
-	case protocol.RoleUser, protocol.RoleTool:
-		return true
-	case protocol.RoleAssistant:
-		return message.Text != ""
-	}
-	return false
+	return len(TranscriptRows(before))
 }
 
 // messagesOf flattens entries to their model messages, skipping the head
