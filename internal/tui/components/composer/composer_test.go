@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bluespada/ranch"
@@ -25,6 +26,51 @@ func TestShouldInsertAtCursorPositionAfterMovingLeft(t *testing.T) {
 
 	if got := composer.store.Get().Draft; got != "aXbc" {
 		t.Fatalf("Draft = %q, want aXbc", got)
+	}
+}
+
+// setDraft loads multiline text directly: rentest cannot encode Shift+Enter
+// and plain Enter submits.
+func setDraft(composer *Component, h *rentest.Handle, lines ...string) {
+	composer.Replace(0, 0, strings.Join(lines, "\n"))
+	h.Wait()
+}
+
+func TestShouldGrowAccentBarWithInputHeight(t *testing.T) {
+	composer := New()
+	h := rentest.Render(t, cursorApp{composer: composer}, rentest.Size{Width: 30, Height: 10})
+	defer h.Close()
+
+	if got := strings.Count(h.Text(), "┃"); got != 1 {
+		t.Fatalf("bars = %d, want 1 for an empty draft\n%s", got, h.Text())
+	}
+	setDraft(composer, h, "one", "two", "three")
+	if got := strings.Count(h.Text(), "┃"); got != 3 {
+		t.Fatalf("bars = %d, want 3 after three lines\n%s", got, h.Text())
+	}
+}
+
+func TestShouldCapComposerRowsFromTerminalHeight(t *testing.T) {
+	cases := []struct {
+		rows, want int
+	}{
+		{0, 6},
+		{10, 5},
+		{20, 6},
+		{30, 9},
+	}
+	for _, c := range cases {
+		if got := maxLines(c.rows); got != c.want {
+			t.Errorf("maxLines(%d) = %d, want %d", c.rows, got, c.want)
+		}
+	}
+
+	composer := New()
+	h := rentest.Render(t, cursorApp{composer: composer}, rentest.Size{Width: 30, Height: 10})
+	defer h.Close()
+	setDraft(composer, h, "a", "b", "c", "d", "e", "f", "g")
+	if got := strings.Count(h.Text(), "┃"); got != 5 {
+		t.Fatalf("bars = %d, want 5 rows on a 10-row terminal\n%s", got, h.Text())
 	}
 }
 

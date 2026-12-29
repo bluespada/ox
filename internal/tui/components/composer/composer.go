@@ -11,9 +11,16 @@ import (
 	"github.com/bluespada/ox/internal/tui/components/sigils"
 )
 
-const maxLines = 6
-
 var errNotCursorKey = errors.New("composer: not a cursor key")
+
+// maxLines bounds the composer rows from the terminal height the way pi's
+// editor does: at least 5 rows, otherwise 30% of the screen.
+func maxLines(rows int) int {
+	if rows <= 0 {
+		return 6
+	}
+	return max(5, rows*3/10)
+}
 
 type state struct {
 	Draft  string
@@ -65,19 +72,21 @@ func highlightSigils(line string, color ranch.Color) []ranch.Span {
 	return spans
 }
 
-// Render implements ranch.Component.
+// Render implements ranch.Component. The accent bar on the left is a box
+// border, so it spans every row the input grows to and shrinks with it.
 func (c *Component) Render() ranch.Element {
 	draft := ranch.Use(c.store, func(s *state) string { return s.Draft })
 	c.cursor = ranch.Use(c.store, func(s *state) ranch.InputCursor { return s.Cursor })
 	colors := uikit.UseColors()
-	return ranch.Input{
+	lines := maxLines(ranch.TerminalSize().Height)
+	input := ranch.Input{
 		Style: ranch.InputStyle{
 			Color:         colors.Foreground,
 			Placeholder:   colors.Muted,
 			Cursor:        colors.Accent,
 			CursorNative:  true,
 			InputType:     ranch.InputTypeMultiLine,
-			MaxLine:       maxLines,
+			MaxLine:       lines,
 			CurPosHandler: c.cursorHandler(),
 			Highlight: func(line string) []ranch.Span {
 				return highlightSigils(line, colors.Accent)
@@ -95,6 +104,15 @@ func (c *Component) Render() ranch.Element {
 			c.store.Update(func(s *state) { s.Cursor = next })
 			c.notifyQuery()
 		},
+	}
+	return ranch.Box{
+		Style: ranch.BoxStyle{
+			Flex:    ranch.StyleFlexCol,
+			Border:  ranch.BorderStyleCustom{Left: true, Vertical: '┃'},
+			Color:   colors.Accent,
+			Padding: ranch.Padding{Left: 1},
+		},
+		Children: []ranch.Element{input},
 	}
 }
 
