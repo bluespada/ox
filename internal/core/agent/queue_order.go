@@ -144,5 +144,14 @@ func (q *OrderedQueue) Flush() []OrderedItem {
 	return items
 }
 
+func (q *OrderedQueue) Snapshot() []string {
+	items := q.load()
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, item.Text)
+	}
+	return out
+}
+
 // Len reports how many messages are queued in enqueue order.
 func (q *OrderedQueue) Len() int { return len(q.load()) }

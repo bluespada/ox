@@ -25,15 +25,16 @@ func (l *eventRecorder) Emit(ev protocol.TurnEvent) { //nolint:gocritic // mirro
 	l.mu.Unlock()
 }
 
-func (l *eventRecorder) find(topic protocol.Topic) (protocol.TurnEvent, bool) {
+func (l *eventRecorder) count(topic protocol.Topic) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	n := 0
 	for i := range l.evs {
 		if l.evs[i].Topic == topic {
-			return l.evs[i], true
+			n++
 		}
 	}
-	return protocol.TurnEvent{}, false
+	return n
 }
 
 func (l *eventRecorder) last(topic protocol.Topic) (protocol.TurnEvent, bool) {
@@ -47,37 +48,60 @@ func (l *eventRecorder) last(topic protocol.Topic) (protocol.TurnEvent, bool) {
 	return protocol.TurnEvent{}, false
 }
 
-func waitForEvent(t *testing.T, log *eventRecorder, topic protocol.Topic) protocol.TurnEvent {
+func waitForQueueItems(t *testing.T, log *eventRecorder, want int) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if ev, ok := log.find(topic); ok {
-			return ev
+		if ev, ok := log.last(protocol.TopicQueueState); ok && ev.Queue != nil && len(ev.Queue.Items) == want {
+			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("no %s event arrived", topic)
-	return protocol.TurnEvent{}
+	t.Fatalf("no queue snapshot with %d items arrived", want)
 }
 
-// blockedTurn is a turn whose provider stream waits until release closes, so a
-// test can observe the queue while the worker is busy.
+// blockedTurn is a turn whose first provider request waits until release
+// closes, so a test can observe the queue while the worker is busy. Later
+// requests answer at once with a stop reply, which is where a steering prompt
+// the test submitted mid-turn gets picked up.
 type blockedTurn struct {
 	opened  chan struct{}
 	release chan struct{}
-	once    sync.Once
+	openOne sync.Once
+	relOne  sync.Once
 }
 
 func newBlockedTurn() *blockedTurn {
 	return &blockedTurn{opened: make(chan struct{}), release: make(chan struct{})}
 }
 
-func (b *blockedTurn) releaseOnce() { b.once.Do(func() { close(b.release) }) }
+func (b *blockedTurn) releaseOnce() { b.relOne.Do(func() { close(b.release) }) }
 
 func (b *blockedTurn) stream(ctx context.Context, _ *protocol.Request) (protocol.Stream, error) {
-	close(b.opened)
+	first := false
+	b.openOne.Do(func() { first = true; close(b.opened) })
+	if !first {
+		return &oneShotStream{events: []protocol.Event{
+			{Type: protocol.EventDone, Message: &protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop}},
+		}}, nil
+	}
 	return &waitStream{ctx: ctx, release: b.release}, nil
 }
+
+type oneShotStream struct {
+	events []protocol.Event
+	sent   bool
+}
+
+func (s *oneShotStream) Next() (protocol.Event, error) {
+	if s.sent {
+		return protocol.Event{}, io.EOF
+	}
+	s.sent = true
+	return s.events[0], nil
+}
+
+func (*oneShotStream) Close() error { return nil }
 
 type waitStream struct {
 	ctx     context.Context
@@ -102,15 +126,13 @@ func (s *waitStream) Next() (protocol.Event, error) {
 
 func (*waitStream) Close() error { return nil }
 
-func TestShouldQueueAQueuedPromptBehindTheRunningTurnInOrder(t *testing.T) {
+func TestShouldQueueAPromptSubmittedWhileATurnRuns(t *testing.T) {
 	blocked := newBlockedTurn()
 	log := &eventRecorder{}
 	svc := NewService(context.Background(), ServiceOptions{
-		ID:   "session-1",
-		Emit: log.Emit,
-		Setup: func() (TurnSetup, error) {
-			return TurnSetup{Stream: blocked.stream}, nil
-		},
+		ID:    "session-1",
+		Emit:  log.Emit,
+		Setup: func() (TurnSetup, error) { return TurnSetup{Stream: blocked.stream}, nil },
 	})
 	t.Cleanup(func() {
 		blocked.releaseOnce()
@@ -130,43 +152,30 @@ func TestShouldQueueAQueuedPromptBehindTheRunningTurnInOrder(t *testing.T) {
 	if got := svc.Pending(); len(got) != 2 || got[0] != "second" || got[1] != "third" {
 		t.Fatalf("Pending() = %v, want [second third]", got)
 	}
-	ev := waitForEvent(t, log, protocol.TopicQueueState)
-	if ev.Queue == nil || len(ev.Queue.Items) != 1 || ev.Queue.Items[0] != "second" {
-		t.Fatalf("first queue snapshot = %+v, want [second]", ev.Queue)
-	}
 	waitForQueueItems(t, log, 2)
-	ev, _ = log.last(protocol.TopicQueueState)
-	if ev.Queue == nil || len(ev.Queue.Items) != 2 || ev.Queue.Items[0] != "second" || ev.Queue.Items[1] != "third" {
-		t.Fatalf("last queue snapshot = %+v, want [second third]", ev.Queue)
+	ev, _ := log.last(protocol.TopicQueueState)
+	if ev.Queue.Items[0] != "second" || ev.Queue.Items[1] != "third" {
+		t.Fatalf("queue snapshot = %v, want [second third]", ev.Queue.Items)
 	}
 }
 
-func waitForQueueItems(t *testing.T, log *eventRecorder, want int) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if ev, ok := log.last(protocol.TopicQueueState); ok && ev.Queue != nil && len(ev.Queue.Items) == want {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("no queue snapshot with %d items arrived", want)
-}
-
-func TestShouldStartTheQueuedPromptWhenTheRunningTurnEnds(t *testing.T) {
+func TestShouldSteerARunningTurnWithAQueuedPromptAtTheNextRequest(t *testing.T) {
 	blocked := newBlockedTurn()
 	log := &eventRecorder{}
-	starts := 0
+	var mu sync.Mutex
+	var requests []protocol.Request
 	svc := NewService(context.Background(), ServiceOptions{
 		ID:   "session-1",
 		Emit: log.Emit,
 		Setup: func() (TurnSetup, error) {
-			starts++
-			if starts == 1 {
-				return TurnSetup{Stream: blocked.stream}, nil
-			}
-			script := &streamScript{events: [][]protocol.Event{{doneMessage(&protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop})}}}
-			return TurnSetup{Stream: script.stream}, nil
+			return TurnSetup{Stream: func(ctx context.Context, req *protocol.Request) (protocol.Stream, error) {
+				mu.Lock()
+				copied := *req
+				copied.Messages = append([]protocol.Message(nil), req.Messages...)
+				requests = append(requests, copied)
+				mu.Unlock()
+				return blocked.stream(ctx, req)
+			}}, nil
 		},
 	})
 	t.Cleanup(func() {
@@ -177,27 +186,51 @@ func TestShouldStartTheQueuedPromptWhenTheRunningTurnEnds(t *testing.T) {
 		t.Fatalf("Submit(first) error = %v", err)
 	}
 	<-blocked.opened
-	if _, err := svc.Submit("second"); err != nil {
-		t.Fatalf("Submit(second) error = %v", err)
+	if _, err := svc.Submit("change course"); err != nil {
+		t.Fatalf("Submit(change course) error = %v", err)
 	}
 	blocked.releaseOnce()
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		log.mu.Lock()
-		found := false
-		for i := range log.evs {
-			if log.evs[i].Topic == protocol.TopicTurnStart && log.evs[i].Text == "second" {
-				found = true
-			}
-		}
-		log.mu.Unlock()
-		if found {
-			return
+		mu.Lock()
+		n := len(requests)
+		mu.Unlock()
+		if n == 2 {
+			break
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal("the queued prompt never started as the next turn")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 2 {
+		t.Fatalf("provider requests = %d, want the turn to make a second request with the steer", len(requests))
+	}
+	last := requests[1].Messages[len(requests[1].Messages)-1]
+	if last.Role != protocol.RoleUser || last.Text != "change course" {
+		t.Fatalf("second request last message = %+v, want the steered user prompt", last)
+	}
+	if log.count(protocol.TopicTurnStart) != 1 {
+		t.Fatalf("turn starts = %d, want the steer inside the running turn", log.count(protocol.TopicTurnStart))
+	}
+	ev := waitForTopic(t, log, protocol.TopicUserMessage)
+	if ev.Text != "change course" {
+		t.Fatalf("user message = %q, want the steered prompt", ev.Text)
+	}
+	waitForQueueItems(t, log, 0)
+}
+
+func waitForTopic(t *testing.T, log *eventRecorder, topic protocol.Topic) protocol.TurnEvent {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if ev, ok := log.last(topic); ok {
+			return ev
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("no %s event arrived", topic)
+	return protocol.TurnEvent{}
 }
 
 func TestShouldReportErrQueueFullWhenPendingIsAtTheLimit(t *testing.T) {
@@ -265,11 +298,10 @@ func TestShouldDrainQueuedPromptsAndPublishAnEmptySnapshot(t *testing.T) {
 	}
 }
 
-func TestShouldRunAutomaticCompactionBeforeTheNextQueuedPrompt(t *testing.T) {
+func TestShouldRunAutomaticCompactionBeforeTheNextPromptStartsANewTurn(t *testing.T) {
 	blocked := newBlockedTurn()
 	log := &eventRecorder{}
 	compacted := make(chan string, 1)
-	starts := 0
 	store := newCompactionStore(t)
 	manager := NewSessionManager(SessionConfig{NoSession: true})
 	manager.Adopt(store)
@@ -282,14 +314,7 @@ func TestShouldRunAutomaticCompactionBeforeTheNextQueuedPrompt(t *testing.T) {
 			compacted <- reason
 			return sessions.CompactionResult{}, nil
 		},
-		Setup: func() (TurnSetup, error) {
-			starts++
-			if starts == 1 {
-				return TurnSetup{Stream: blocked.stream}, nil
-			}
-			script := &streamScript{events: [][]protocol.Event{{doneMessage(&protocol.AssistantMessage{Text: "ok", StopReason: protocol.StopReasonStop})}}}
-			return TurnSetup{Stream: script.stream}, nil
-		},
+		Setup: func() (TurnSetup, error) { return TurnSetup{Stream: blocked.stream}, nil },
 	})
 	t.Cleanup(func() {
 		blocked.releaseOnce()
@@ -299,10 +324,11 @@ func TestShouldRunAutomaticCompactionBeforeTheNextQueuedPrompt(t *testing.T) {
 		t.Fatalf("Submit(first) error = %v", err)
 	}
 	<-blocked.opened
+	blocked.releaseOnce()
+	waitForTopic(t, log, protocol.TopicTurnEnd)
 	if _, err := svc.Submit("second"); err != nil {
 		t.Fatalf("Submit(second) error = %v", err)
 	}
-	blocked.releaseOnce()
 
 	select {
 	case got := <-compacted:
@@ -310,6 +336,6 @@ func TestShouldRunAutomaticCompactionBeforeTheNextQueuedPrompt(t *testing.T) {
 			t.Fatalf("compaction reason = %q, want %q", got, ReasonThreshold)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("automatic compaction never ran before the queued prompt")
+		t.Fatal("automatic compaction never ran before the next prompt's turn")
 	}
 }

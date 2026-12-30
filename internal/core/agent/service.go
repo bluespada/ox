@@ -61,8 +61,7 @@ type Service struct {
 	cancel        context.CancelFunc
 	compacts      chan *compactJob
 	wake          chan struct{}
-	pendingMu     sync.Mutex
-	pending       []string
+	queue         *Queue
 	nextSeq       atomic.Uint64
 	wg            sync.WaitGroup
 	history       []protocol.Message
@@ -71,6 +70,7 @@ type Service struct {
 	contextWindow atomic.Int64
 	compacting    atomic.Bool
 	busy          atomic.Bool
+	announced     atomic.Bool
 	now           func() time.Time
 	closeOne      sync.Once
 }
@@ -103,7 +103,15 @@ func NewService(ctx context.Context, opts ServiceOptions) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Service{opts: opts, ctx: sctx, cancel: cancel, compacts: make(chan *compactJob, 1), wake: make(chan struct{}, 1), now: now}
+	s := &Service{
+		opts:     opts,
+		ctx:      sctx,
+		cancel:   cancel,
+		compacts: make(chan *compactJob, 1),
+		wake:     make(chan struct{}, 1),
+		queue:    NewQueue(QueueOneAtATime, maxPending, 0, 0),
+		now:      now,
+	}
 	logScope.Infof("id=%s service start", opts.ID)
 	s.wg.Add(1)
 	go func() {
@@ -130,13 +138,13 @@ func (s *Service) worker() {
 			continue
 		default:
 		}
-		if s.pendingCount() > 0 {
+		if s.queue.Len() > 0 {
 			s.busy.Store(true)
 			if s.opts.CompactDue != nil && s.opts.CompactDue() {
 				s.runAutoCompact()
 			}
-			if text, ok := s.popPending(); ok {
-				if s.pendingCount() > 0 {
+			if text, ok := s.queue.Pop(); ok {
+				if s.announced.Load() {
 					s.emitQueueState()
 				}
 				s.runTurn(text)
@@ -232,45 +240,36 @@ func (s *Service) CompactTurn(ctx context.Context, instructions string) (session
 }
 
 // Submit queues one prompt for the worker and returns its submission
-// sequence. It does not block: a full queue or closed service returns an
-// error so a caller can report the input was not accepted.
+// sequence. A prompt submitted while a turn runs joins the steering queue, so
+// the running turn picks it up at its next request boundary; otherwise it
+// starts a new turn. It does not block: a full queue or closed service
+// returns an error so a caller can report the input was not accepted.
 func (s *Service) Submit(text string) (uint64, error) {
 	select {
 	case <-s.ctx.Done():
 		return 0, ErrServiceClosed
 	default:
 	}
-	waits := s.busy.Load()
-	s.pendingMu.Lock()
-	if len(s.pending) >= maxPending {
-		s.pendingMu.Unlock()
-		return 0, ErrQueueFull
+	if err := s.queue.Enqueue(text); err != nil {
+		return 0, err
 	}
-	s.pending = append(s.pending, text)
-	s.pendingMu.Unlock()
 	seq := s.nextSeq.Add(1)
-	if waits {
+	if s.busy.Load() {
 		s.emitQueueState()
 	}
 	s.signal()
 	return seq, nil
 }
 
-// Pending returns the queued prompts that have not started, oldest first.
 func (s *Service) Pending() []string {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	return append([]string(nil), s.pending...)
+	return s.queue.Snapshot()
 }
 
 // DrainPending removes every queued prompt and returns them joined by a
 // newline, in the order they were submitted. A drained queue is neither run
 // nor reported as delivered.
 func (s *Service) DrainPending() string {
-	s.pendingMu.Lock()
-	items := s.pending
-	s.pending = nil
-	s.pendingMu.Unlock()
+	items := s.queue.Clear()
 	if len(items) == 0 {
 		return ""
 	}
@@ -286,21 +285,9 @@ func (s *Service) CompactionStatus() (reason string, startedMs int64, ok bool) {
 	return s.opts.CompactionStatus()
 }
 
-func (s *Service) pendingCount() int {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	return len(s.pending)
-}
-
-func (s *Service) popPending() (string, bool) {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	if len(s.pending) == 0 {
-		return "", false
-	}
-	text := s.pending[0]
-	s.pending = append([]string(nil), s.pending[1:]...)
-	return text, true
+func (s *Service) onDelivered(_, text string) {
+	s.emit(&protocol.TurnEvent{Session: s.opts.ID.String(), Topic: protocol.TopicUserMessage, Text: text})
+	s.emitQueueState()
 }
 
 // signal wakes the worker to look at the queue.
@@ -358,10 +345,12 @@ func (s *Service) Close() {
 // emitQueueState publishes the current queue snapshot on the agent channel,
 // so every attached screen shows the same pending prompts.
 func (s *Service) emitQueueState() {
+	items := s.Pending()
+	s.announced.Store(len(items) > 0)
 	s.emit(&protocol.TurnEvent{
 		Session: s.opts.ID.String(),
 		Topic:   protocol.TopicQueueState,
-		Queue:   &protocol.QueuePayload{Items: s.Pending()},
+		Queue:   &protocol.QueuePayload{Items: items},
 	})
 }
 
@@ -420,13 +409,17 @@ func (s *Service) runTurn(text string) {
 	}
 	s.contextWindow.Store(int64(setup.ContextWindow))
 	turn := Turn{
-		SessionID:     s.opts.ID,
-		ParentID:      s.opts.ParentID,
-		Request:       &protocol.Request{Model: setup.Model, System: setup.System, Messages: messages, Effort: setup.Effort},
-		Stream:        setup.Stream,
-		Emit:          func(ev protocol.TurnEvent) { s.emit(&ev) },
-		Store:         store,
-		UserText:      text,
+		SessionID: s.opts.ID,
+		ParentID:  s.opts.ParentID,
+		Request:   &protocol.Request{Model: setup.Model, System: setup.System, Messages: messages, Effort: setup.Effort},
+		Stream:    setup.Stream,
+		Emit:      func(ev protocol.TurnEvent) { s.emit(&ev) },
+		Store:     store,
+		UserText:  text,
+		Hooks: Hooks{
+			Steering:    s.queue,
+			OnDelivered: s.onDelivered,
+		},
 		ContextWindow: setup.ContextWindow,
 		Cost:          setup.Cost,
 		Borrow:        setup.Borrow,
