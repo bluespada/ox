@@ -55,8 +55,11 @@ func TestShouldDropTheOldRowsRendererWhenTheTranscriptGrowsPastTheWindow(t *test
 		h.Close()
 		t.Fatal("the transcript extent never grew after the appends")
 	}
-	h.Wait()
-	h.Wait()
+	want := 2*(len(items)+docRetain-1) + 1
+	if !h.WaitFor(func() bool { return pane.extent.Load() == int64(want) }) {
+		h.Close()
+		t.Fatalf("extent = %d, want the full transcript measured at %d", pane.extent.Load(), want)
+	}
 	h.Close()
 
 	if pane.docs[0] != nil {
