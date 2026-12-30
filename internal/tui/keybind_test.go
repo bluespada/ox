@@ -47,3 +47,42 @@ func TestShouldIgnoreModifiersOtherThanTheBoundOnes(t *testing.T) {
 		t.Fatal("handleKey(Ctrl+Alt+O) = true, want only the exact Ctrl+O chord to bind")
 	}
 }
+
+func TestShouldNotRepeatAToggleBindingOnKeyRepeat(t *testing.T) {
+	previousView := tuistate.View.Get()
+	t.Cleanup(func() { tuistate.View.Set(previousView) })
+	tuistate.View.Set(tuistate.ViewState{})
+
+	app := NewTUI(&Options{})
+	if !app.handleKey(ranch.Key{Code: ranch.KeyO, Mods: ranch.ModCtrl}) {
+		t.Fatal("Ctrl+O press = unhandled, want the toggle")
+	}
+	if !app.handleKey(ranch.Key{Code: ranch.KeyO, Mods: ranch.ModCtrl, Kind: ranch.KeyRepeat}) {
+		t.Fatal("Ctrl+O repeat = unhandled, want the key consumed without toggling")
+	}
+	if !tuistate.View.Get().ToolsExpanded {
+		t.Fatal("ToolsExpanded = false, want the repeat to leave the toggle on")
+	}
+}
+
+func TestShouldNotCancelWhileTheResumePickerOwnsEscape(t *testing.T) {
+	previousSessions := tuistate.Sessions.Get()
+	previousIndicator := tuistate.Indicator.Get()
+	t.Cleanup(func() {
+		tuistate.Sessions.Set(previousSessions)
+		tuistate.Indicator.Set(previousIndicator)
+	})
+	tuistate.Sessions.Set(tuistate.SessionsState{Open: true})
+	tuistate.Indicator.Set(tuistate.IndicatorState{Active: true})
+
+	app := NewTUI(&Options{})
+	if !app.handleKey(ranch.Key{Code: ranch.KeyEsc}) {
+		t.Fatal("Esc with the picker open = unhandled, want the close binding")
+	}
+	if tuistate.Sessions.Get().Open {
+		t.Fatal("picker still open after Esc")
+	}
+	if !tuistate.Indicator.Get().Active {
+		t.Fatal("indicator stopped after the Esc that closed the picker, want the turn still running")
+	}
+}

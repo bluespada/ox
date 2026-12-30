@@ -34,6 +34,10 @@ type keybind struct {
 	chord keyChord
 	when  func(a *App) bool
 	run   func(a *App)
+	// repeat allows key-repeat events, for bindings whose action is a move.
+	// A held key repeats its press, so a destructive or toggling binding
+	// that ran on the first press must not run again on every repeat.
+	repeat bool
 }
 
 func completionOpen(a *App) bool {
@@ -53,7 +57,7 @@ func queueDrainable(a *App) bool {
 }
 
 func turnActive(a *App) bool {
-	return !completionOpen(a) && tuistate.Indicator.Get().Active
+	return !sessionPicker(a) && !completionOpen(a) && tuistate.Indicator.Get().Active
 }
 
 // keybinds is the whole keymap, checked top to bottom. The menu bindings come
@@ -61,16 +65,18 @@ func turnActive(a *App) bool {
 // stops a turn only fires once the menu is closed.
 var keybinds = []keybind{
 	{
-		name:  "resume-up",
-		chord: keyChord{code: ranch.KeyUp},
-		when:  sessionPicker,
-		run:   func(a *App) { a.moveResume(-1) },
+		name:   "resume-up",
+		chord:  keyChord{code: ranch.KeyUp},
+		when:   sessionPicker,
+		run:    func(a *App) { a.moveResume(-1) },
+		repeat: true,
 	},
 	{
-		name:  "resume-down",
-		chord: keyChord{code: ranch.KeyDown},
-		when:  sessionPicker,
-		run:   func(a *App) { a.moveResume(1) },
+		name:   "resume-down",
+		chord:  keyChord{code: ranch.KeyDown},
+		when:   sessionPicker,
+		run:    func(a *App) { a.moveResume(1) },
+		repeat: true,
 	},
 	{
 		name:  "resume-scope",
@@ -91,16 +97,18 @@ var keybinds = []keybind{
 		run:   func(a *App) { a.closeResume() },
 	},
 	{
-		name:  "completion-up",
-		chord: keyChord{code: ranch.KeyUp},
-		when:  completionOpen,
-		run:   func(a *App) { a.shell.Completions.Move(-1) },
+		name:   "completion-up",
+		chord:  keyChord{code: ranch.KeyUp},
+		when:   completionOpen,
+		run:    func(a *App) { a.shell.Completions.Move(-1) },
+		repeat: true,
 	},
 	{
-		name:  "completion-down",
-		chord: keyChord{code: ranch.KeyDown},
-		when:  completionOpen,
-		run:   func(a *App) { a.shell.Completions.Move(1) },
+		name:   "completion-down",
+		chord:  keyChord{code: ranch.KeyDown},
+		when:   completionOpen,
+		run:    func(a *App) { a.shell.Completions.Move(1) },
+		repeat: true,
 	},
 	{
 		name:  "completion-accept",
@@ -131,6 +139,18 @@ var keybinds = []keybind{
 		chord: keyChord{code: ranch.KeyDown, mods: ranch.ModCtrl},
 		when:  queueDrainable,
 		run:   func(a *App) { a.drainQueue() },
+	},
+	{
+		name:  "interrupt",
+		chord: keyChord{code: ranch.KeyC, mods: ranch.ModCtrl},
+		run: func(a *App) {
+			draft := a.Composer.Draft()
+			if draft != "" {
+				a.Composer.Replace(0, len(draft), "")
+				return
+			}
+			ranch.Quit()
+		},
 	},
 	{
 		name:  "toggle-tools",
@@ -172,6 +192,11 @@ func (a *App) handleKey(key ranch.Key) bool {
 		}
 		if b.when != nil && !b.when(a) {
 			continue
+		}
+		// A held key repeats its press; swallow the repeats for a binding
+		// whose action must run once, so they never fall through to editing.
+		if key.Kind == ranch.KeyRepeat && !b.repeat {
+			return true
 		}
 		b.run(a)
 		return true

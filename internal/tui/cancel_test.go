@@ -47,3 +47,34 @@ func TestShouldCancelTheRunningTurnOnEscape(t *testing.T) {
 		return len(sessions) == 1 && sessions[0] == "session-1"
 	})
 }
+
+func TestShouldClearTheDraftOnCtrlCInsteadOfQuitting(t *testing.T) {
+	app := NewTUI(&Options{})
+	app.Composer.Replace(0, 0, "hello")
+
+	if !app.handleKey(ranch.Key{Code: ranch.KeyC, Mods: ranch.ModCtrl}) {
+		t.Fatal("Ctrl+C with a draft = unhandled, want the clear binding")
+	}
+	if got := app.Composer.Draft(); got != "" {
+		t.Fatalf("draft = %q, want empty after Ctrl+C", got)
+	}
+}
+
+func TestShouldClearTheInputOnCtrlCWhileATurnRuns(t *testing.T) {
+	previous := tuistate.Indicator.Get()
+	t.Cleanup(func() { tuistate.Indicator.Set(previous) })
+	tuistate.Indicator.Set(tuistate.IndicatorState{Active: true})
+
+	app := NewTUI(&Options{})
+	app.Composer.Replace(0, 0, "draft text")
+
+	if !app.handleKey(ranch.Key{Code: ranch.KeyC, Mods: ranch.ModCtrl}) {
+		t.Fatal("Ctrl+C with a draft = unhandled, want the clear binding")
+	}
+	if got := app.Composer.Draft(); got != "" {
+		t.Fatalf("draft = %q, want empty", got)
+	}
+	if !tuistate.Indicator.Get().Active {
+		t.Fatal("indicator stopped, want Ctrl+C with a draft to leave the turn alone")
+	}
+}
