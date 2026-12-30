@@ -432,6 +432,19 @@ func (p *agentPool) Cancel(_ context.Context, sessionID string) error {
 	return nil
 }
 
+// DrainQueue implements transport.Actions: it removes the queued prompts
+// behind the running turn and returns them joined, so a screen can restore
+// them into its draft. The service publishes the emptied queue snapshot.
+func (p *agentPool) DrainQueue(_ context.Context, sessionID string) (string, error) {
+	p.mu.RLock()
+	svc := p.agents[sessionID]
+	p.mu.RUnlock()
+	if svc == nil {
+		return "", errors.New("app: unknown session " + sessionID)
+	}
+	return svc.service.DrainPending(), nil
+}
+
 // Compact implements transport.Actions: it runs one manual compaction of the
 // session's context with the optional focus instructions. A running turn is
 // canceled first and commits before the compaction starts on the same worker.

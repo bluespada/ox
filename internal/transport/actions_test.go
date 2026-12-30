@@ -36,6 +36,9 @@ type fakeActions struct {
 	spawnSystem         string
 	closed              bool
 	compactInstructions string
+	drainedQueue        string
+	compaction          *protocol.CompactionStatus
+	queue               []string
 	models              []protocol.ModelInfo
 	modelQuery          string
 	cwd                 string
@@ -59,7 +62,13 @@ func (f *fakeActions) Transcript(_ context.Context, sessionID string) (protocol.
 	if f.err != nil {
 		return protocol.TranscriptView{}, f.err
 	}
-	return protocol.TranscriptView{Items: f.items, Turn: f.turn, Usage: f.usage}, nil
+	return protocol.TranscriptView{
+		Items:      f.items,
+		Turn:       f.turn,
+		Compaction: f.compaction,
+		Queue:      f.queue,
+		Usage:      f.usage,
+	}, nil
 }
 
 func (f *fakeActions) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
@@ -128,6 +137,12 @@ func (f *fakeActions) Compact(_ context.Context, sessionID, instructions string)
 	f.sessionID = sessionID
 	f.compactInstructions = instructions
 	return protocol.CompactionPayload{TokensBefore: 900, TokensAfter: 200, Summary: "summary", DropRows: 3}, f.err
+}
+
+func (f *fakeActions) DrainQueue(_ context.Context, sessionID string) (string, error) {
+	f.sessionID = sessionID
+	f.drainedQueue = "first\nsecond"
+	return f.drainedQueue, f.err
 }
 
 func TestShouldSubmitInputThroughActionsRPC(t *testing.T) {

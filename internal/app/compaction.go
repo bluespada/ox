@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
@@ -80,6 +81,7 @@ func newCompactor(pool *agentPool, svc *agentService) *agent.Compactor {
 				Aborted:      ev.Aborted,
 			})
 		},
+		Now: time.Now,
 	}
 	return agent.NewCompactor(agent.CompactionConfig{}, hooks)
 }
@@ -92,18 +94,15 @@ func (s *agentService) reloadCompactionPolicy() {
 	}
 }
 
-// runBeforeTurn runs an automatic compaction when the policy says the session
-// is due. It is the ServiceOptions.Compact hook.
-func (s *agentService) runBeforeTurn(ctx context.Context, store *sessions.Store) {
+// compactDue reports whether the queue worker should run an automatic
+// compaction before starting its next queued prompt. Helper agents such as
+// the summarizer never compact themselves.
+func (s *agentService) compactDue() bool {
 	if s.systemOverride != "" {
-		// Helper agents such as the summarizer never compact themselves.
-		return
+		return false
 	}
 	s.reloadCompactionPolicy()
-	if !s.compactor.Due(store) {
-		return
-	}
-	_, _ = s.compactor.Run(ctx, agent.ReasonThreshold)
+	return s.compactor.Due(s.sessions.Active())
 }
 
 // emitCompaction publishes one compaction lifecycle event on the agent
@@ -120,13 +119,13 @@ func (s *agentService) emitCompaction(topic protocol.Topic, payload protocol.Com
 	s.hub.Publish(&envelope)
 }
 
-// runManualCompaction runs one manual compaction on the service worker, after
-// any canceled turn has finished and committed. It is the ServiceOptions
-// CompactRun hook.
-func (s *agentService) runManualCompaction(ctx context.Context, store *sessions.Store, instructions string) (sessions.CompactionResult, error) {
+// runCompaction runs one compaction on the service worker, after any canceled
+// turn has finished and committed. It is the ServiceOptions.CompactRun hook
+// for both manual /compact and the automatic threshold compaction.
+func (s *agentService) runCompaction(ctx context.Context, store *sessions.Store, reason, instructions string) (sessions.CompactionResult, error) {
 	if store == nil {
 		return sessions.CompactionResult{}, errCompactionUnavailable
 	}
 	s.reloadCompactionPolicy()
-	return s.compactor.RunWith(ctx, agent.ReasonManual, instructions)
+	return s.compactor.RunWith(ctx, reason, instructions)
 }

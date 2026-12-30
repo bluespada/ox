@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,17 +38,20 @@ type ServiceOptions struct {
 	// Now is the clock for the active turn snapshot and turn durations; nil
 	// uses time.Now.
 	Now func() time.Time
-	// Compact hooks a pre-turn compaction check: when it reports due, the
-	// service compacts the session before building the request. Nil disables
-	// automatic compaction.
-	Compact func(ctx context.Context, store *sessions.Store)
-	// CompactRun runs one manual compaction on the worker goroutine, first
-	// canceling and finishing any running turn, and returns its result.
-	CompactRun func(ctx context.Context, store *sessions.Store, instructions string) (sessions.CompactionResult, error)
-	// EmitCompaction publishes one compaction lifecycle event on the agent
-	// channel. Nil drops compaction events.
-	EmitCompaction func(topic protocol.Topic, payload protocol.CompactionPayload)
+	// CompactDue reports whether the session should compact automatically
+	// before the next queued prompt. Nil disables automatic compaction.
+	CompactDue func() bool
+	// CompactRun runs one compaction on the worker goroutine, first canceling
+	// and finishing any running turn, and returns its result. reason is
+	// ReasonManual or ReasonThreshold.
+	CompactRun func(ctx context.Context, store *sessions.Store, reason, instructions string) (sessions.CompactionResult, error)
+	// CompactionStatus reports the compaction currently in flight, if any, so
+	// an attaching screen can restore its indicator.
+	CompactionStatus func() (reason string, startedMs int64, ok bool)
 }
+
+// maxPending bounds the queued prompts behind the running turn.
+const maxPending = 16
 
 // Service owns one agent's conversation history and runs submitted prompts in
 // order. Wiring supplies Setup and Emit; Service owns the turn loop.
@@ -55,7 +59,10 @@ type Service struct {
 	opts          ServiceOptions
 	ctx           context.Context
 	cancel        context.CancelFunc
-	jobs          chan serviceJob
+	compacts      chan *compactJob
+	wake          chan struct{}
+	pendingMu     sync.Mutex
+	pending       []string
 	nextSeq       atomic.Uint64
 	wg            sync.WaitGroup
 	history       []protocol.Message
@@ -63,16 +70,9 @@ type Service struct {
 	activeTurn    atomic.Pointer[protocol.TurnStatus]
 	contextWindow atomic.Int64
 	compacting    atomic.Bool
+	busy          atomic.Bool
 	now           func() time.Time
 	closeOne      sync.Once
-}
-
-// serviceJob is one unit of work for the worker goroutine: a prompt turn or a
-// manual compaction. The worker runs them strictly in order, so a compaction
-// always starts after the turn it canceled has committed.
-type serviceJob struct {
-	text    string
-	compact *compactJob
 }
 
 // compactJob is a queued manual compaction; done receives its outcome.
@@ -103,30 +103,56 @@ func NewService(ctx context.Context, opts ServiceOptions) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Service{opts: opts, ctx: sctx, cancel: cancel, jobs: make(chan serviceJob, 16), now: now}
+	s := &Service{opts: opts, ctx: sctx, cancel: cancel, compacts: make(chan *compactJob, 1), wake: make(chan struct{}, 1), now: now}
 	logScope.Infof("id=%s service start", opts.ID)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		for {
-			select {
-			case job := <-s.jobs:
-				s.runJob(job)
-			case <-sctx.Done():
-				return
-			}
-		}
+		s.worker()
 	}()
 	return s
 }
 
-// runJob runs one queued unit of work on the worker goroutine.
-func (s *Service) runJob(job serviceJob) {
-	if job.compact != nil {
-		s.runCompact(job.compact)
-		return
+// worker runs queued prompts and compactions strictly one at a time. A
+// queued manual compaction goes first; otherwise, when a prompt waits and the
+// policy says the session is due, an automatic compaction runs right before
+// that prompt starts.
+func (s *Service) worker() {
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		default:
+		}
+		select {
+		case job := <-s.compacts:
+			s.runCompact(job)
+			continue
+		default:
+		}
+		if s.pendingCount() > 0 {
+			s.busy.Store(true)
+			if s.opts.CompactDue != nil && s.opts.CompactDue() {
+				s.runAutoCompact()
+			}
+			if text, ok := s.popPending(); ok {
+				if s.pendingCount() > 0 {
+					s.emitQueueState()
+				}
+				s.runTurn(text)
+				s.busy.Store(false)
+				continue
+			}
+			s.busy.Store(false)
+		}
+		select {
+		case <-s.ctx.Done():
+			return
+		case job := <-s.compacts:
+			s.runCompact(job)
+		case <-s.wake:
+		}
 	}
-	s.runTurn(job.text)
 }
 
 // runCompact runs one queued manual compaction on the worker goroutine. Any
@@ -142,8 +168,28 @@ func (s *Service) runCompact(job *compactJob) {
 		job.done <- compactOutcome{err: ErrCompactionUnavailable}
 		return
 	}
-	result, err := s.opts.CompactRun(job.ctx, store, job.instructions)
+	result, err := s.opts.CompactRun(job.ctx, store, ReasonManual, job.instructions)
 	job.done <- compactOutcome{result: result, err: err}
+}
+
+// runAutoCompact runs one automatic compaction on the worker goroutine between
+// turns, so the compaction indicator and the next turn never overlap.
+func (s *Service) runAutoCompact() {
+	if !s.compacting.CompareAndSwap(false, true) {
+		return
+	}
+	defer s.compacting.Store(false)
+	if s.opts.CompactRun == nil {
+		return
+	}
+	var store *sessions.Store
+	if s.opts.Sessions != nil {
+		store = s.opts.Sessions.Active()
+	}
+	if store == nil {
+		return
+	}
+	_, _ = s.opts.CompactRun(s.ctx, store, ReasonThreshold, "")
 }
 
 // CompactTurn cancels any running turn and queues one manual compaction on
@@ -166,7 +212,7 @@ func (s *Service) CompactTurn(ctx context.Context, instructions string) (session
 	job := &compactJob{ctx: ctx, instructions: instructions, done: make(chan compactOutcome, 1)}
 	s.Cancel()
 	select {
-	case s.jobs <- serviceJob{compact: job}:
+	case s.compacts <- job:
 	case <-s.ctx.Done():
 		s.compacting.Store(false)
 		return sessions.CompactionResult{}, ErrServiceClosed
@@ -174,6 +220,7 @@ func (s *Service) CompactTurn(ctx context.Context, instructions string) (session
 		s.compacting.Store(false)
 		return sessions.CompactionResult{}, ErrQueueFull
 	}
+	s.signal()
 	select {
 	case outcome := <-job.done:
 		return outcome.result, outcome.err
@@ -193,14 +240,74 @@ func (s *Service) Submit(text string) (uint64, error) {
 		return 0, ErrServiceClosed
 	default:
 	}
-	seq := s.nextSeq.Add(1)
-	select {
-	case s.jobs <- serviceJob{text: text}:
-		return seq, nil
-	case <-s.ctx.Done():
-		return 0, ErrServiceClosed
-	default:
+	waits := s.busy.Load()
+	s.pendingMu.Lock()
+	if len(s.pending) >= maxPending {
+		s.pendingMu.Unlock()
 		return 0, ErrQueueFull
+	}
+	s.pending = append(s.pending, text)
+	s.pendingMu.Unlock()
+	seq := s.nextSeq.Add(1)
+	if waits {
+		s.emitQueueState()
+	}
+	s.signal()
+	return seq, nil
+}
+
+// Pending returns the queued prompts that have not started, oldest first.
+func (s *Service) Pending() []string {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	return append([]string(nil), s.pending...)
+}
+
+// DrainPending removes every queued prompt and returns them joined by a
+// newline, in the order they were submitted. A drained queue is neither run
+// nor reported as delivered.
+func (s *Service) DrainPending() string {
+	s.pendingMu.Lock()
+	items := s.pending
+	s.pending = nil
+	s.pendingMu.Unlock()
+	if len(items) == 0 {
+		return ""
+	}
+	s.emitQueueState()
+	return strings.Join(items, "\n")
+}
+
+// CompactionStatus reports the compaction currently running, if any.
+func (s *Service) CompactionStatus() (reason string, startedMs int64, ok bool) {
+	if s.opts.CompactionStatus == nil {
+		return "", 0, false
+	}
+	return s.opts.CompactionStatus()
+}
+
+func (s *Service) pendingCount() int {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	return len(s.pending)
+}
+
+func (s *Service) popPending() (string, bool) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if len(s.pending) == 0 {
+		return "", false
+	}
+	text := s.pending[0]
+	s.pending = append([]string(nil), s.pending[1:]...)
+	return text, true
+}
+
+// signal wakes the worker to look at the queue.
+func (s *Service) signal() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -212,16 +319,22 @@ func (s *Service) Cancel() {
 	}
 }
 
-// SetCompactHook attaches the pre-turn compaction check after the service is
-// built, so the hook can close over the caller that owns the service.
-func (s *Service) SetCompactHook(hook func(ctx context.Context, store *sessions.Store)) {
-	s.opts.Compact = hook
+// SetCompactDue attaches the automatic compaction check after the service is
+// built, so the check can close over the session store and context.
+func (s *Service) SetCompactDue(due func() bool) {
+	s.opts.CompactDue = due
 }
 
-// SetCompactRunner attaches the worker-side manual compaction runner after the
+// SetCompactRunner attaches the worker-side compaction runner after the
 // service is built, so the runner can close over the caller's compactor.
-func (s *Service) SetCompactRunner(run func(ctx context.Context, store *sessions.Store, instructions string) (sessions.CompactionResult, error)) {
+func (s *Service) SetCompactRunner(run func(ctx context.Context, store *sessions.Store, reason, instructions string) (sessions.CompactionResult, error)) {
 	s.opts.CompactRun = run
+}
+
+// SetCompactionStatus attaches the running compaction snapshot after the
+// service is built, so a Transcript call can restore the compaction indicator.
+func (s *Service) SetCompactionStatus(fn func() (reason string, startedMs int64, ok bool)) {
+	s.opts.CompactionStatus = fn
 }
 
 // ID returns the agent service's ID.
@@ -239,6 +352,16 @@ func (s *Service) Close() {
 		if s.opts.Sessions != nil {
 			s.opts.Sessions.Close()
 		}
+	})
+}
+
+// emitQueueState publishes the current queue snapshot on the agent channel,
+// so every attached screen shows the same pending prompts.
+func (s *Service) emitQueueState() {
+	s.emit(&protocol.TurnEvent{
+		Session: s.opts.ID.String(),
+		Topic:   protocol.TopicQueueState,
+		Queue:   &protocol.QueuePayload{Items: s.Pending()},
 	})
 }
 
@@ -276,9 +399,6 @@ func (s *Service) runTurn(text string) {
 			s.emit(&protocol.TurnEvent{Session: s.opts.ID.String(), Topic: protocol.TopicTurnEnd, Error: err.Error()})
 			return
 		}
-	}
-	if s.opts.Compact != nil && store != nil {
-		s.opts.Compact(turnCtx, store)
 	}
 	history := slices.Clone(s.history)
 	if store != nil {

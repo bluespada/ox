@@ -98,6 +98,12 @@ func (a *App) handleCompletionKey(key ranch.Key) bool {
 			tuistate.View.Update(func(s *tuistate.ViewState) { s.ShowReasoning = !s.ShowReasoning })
 			ranch.Revalidate()
 			return true
+		case ranch.KeyDown:
+			if len(tuistate.Queue.Get().Items) == 0 {
+				return false
+			}
+			a.drainQueue()
+			return true
 		}
 	}
 	if _, ok := a.shell.Completions.Selected(); !ok {

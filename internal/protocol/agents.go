@@ -55,10 +55,24 @@ type TranscriptItem struct {
 type TranscriptView struct {
 	Items []TranscriptItem `json:"items"`
 	Turn  *TurnStatus      `json:"turn,omitempty"`
+	// Compaction is the compaction still running when the view was built, so
+	// an attaching screen restores the compaction indicator live events would
+	// have built.
+	Compaction *CompactionStatus `json:"compaction,omitempty"`
+	// Queue is the prompts still waiting behind the running turn, oldest
+	// first, so a restored screen shows the same queue the live events built.
+	Queue []string `json:"queue,omitempty"`
 	// Usage is the session's persisted totals and the running turn's usage,
 	// so an attaching screen restores the status line and indicator without
 	// replaying every event.
 	Usage UsageState `json:"usage"`
+}
+
+// CompactionStatus is the snapshot of a compaction that is still running: the
+// indicator label reason and the unix millisecond it started.
+type CompactionStatus struct {
+	Reason    string `json:"reason,omitempty"`
+	StartedMs int64  `json:"startedMs,omitempty"`
 }
 
 // TurnStatus is the snapshot of a session's running turn: the indicator

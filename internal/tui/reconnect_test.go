@@ -238,6 +238,10 @@ func (f *poolFake) Compact(_ context.Context, _ string, _ string) (protocol.Comp
 	return protocol.CompactionPayload{}, nil
 }
 
+func (f *poolFake) DrainQueue(_ context.Context, _ string) (string, error) {
+	return "", nil
+}
+
 func (f *poolFake) CloseAgent(_ context.Context, sessionID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

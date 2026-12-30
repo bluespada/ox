@@ -69,10 +69,17 @@ message TranscriptItem {
   int64 tokens_after = 10;
 }
 
+message CompactionStatus {
+  string reason = 1;
+  int64 started_ms = 2;
+}
+
 message TranscriptResponse {
   repeated TranscriptItem items = 1;
   TurnStatus turn = 2;
   UsageState usage = 3;
+  CompactionStatus compaction = 4;
+  repeated string queue = 5;
 }
 
 message UsageCost {
@@ -201,6 +208,14 @@ message CompactResponse {
   int64 drop_rows = 4;
 }
 
+message DrainQueueRequest {
+  string session_id = 1;
+}
+
+message DrainQueueResponse {
+  string text = 1;
+}
+
 service Actions {
   rpc SubmitInput(InputRequest) returns (InputResponse);
   rpc NewAgent(NewAgentRequest) returns (NewAgentResponse);
@@ -214,4 +229,5 @@ service Actions {
   rpc Spawn(SpawnRequest) returns (NewAgentResponse);
   rpc Close(CloseRequest) returns (CloseResponse);
   rpc Compact(CompactRequest) returns (CompactResponse);
+  rpc DrainQueue(DrainQueueRequest) returns (DrainQueueResponse);
 }

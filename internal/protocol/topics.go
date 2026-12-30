@@ -43,6 +43,7 @@ const (
 	TopicQueueDelivered Topic = "app.queue_delivered"
 	TopicQueueDropped   Topic = "app.queue_dropped"
 	TopicQueueCleared   Topic = "app.queue_cleared"
+	TopicQueueState     Topic = "app.queue_state"
 
 	TopicCompactionStart  Topic = "app.session_compact_start"
 	TopicCompactionResult Topic = "app.session_compact_result"

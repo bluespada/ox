@@ -84,14 +84,16 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 	return s, nil
 }
 
-// wireCompaction attaches the compactor, the pre-turn auto compaction hook,
-// and the worker-side manual compaction runner. It runs once the pool holds
-// the service, so hooks can reach the pool.
+// wireCompaction attaches the compactor, the automatic compaction check the
+// queue worker runs between turns, the worker-side compaction runner, and the
+// running compaction snapshot. It runs once the pool holds the service, so
+// hooks can reach the pool.
 func (s *agentService) wireCompaction(pool *agentPool) {
 	s.pool = pool
 	s.compactor = newCompactor(pool, s)
-	s.service.SetCompactHook(s.runBeforeTurn)
-	s.service.SetCompactRunner(s.runManualCompaction)
+	s.service.SetCompactDue(s.compactDue)
+	s.service.SetCompactRunner(s.runCompaction)
+	s.service.SetCompactionStatus(s.compactor.Status)
 }
 
 // turnSetup resolves each turn's model, effort, system prompt, provider, and

@@ -27,8 +27,8 @@ func TestShouldCancelTheRunningTurnThenRunCompactionWhenCompactTurnIsCalled(t *t
 				return cancelStream{ctx: ctx}, nil
 			}}, nil
 		},
-		CompactRun: func(_ context.Context, _ *sessions.Store, instructions string) (sessions.CompactionResult, error) {
-			compacted <- instructions
+		CompactRun: func(_ context.Context, _ *sessions.Store, reason, instructions string) (sessions.CompactionResult, error) {
+			compacted <- reason + "/" + instructions
 			return sessions.CompactionResult{Summary: "summary"}, nil
 		},
 	})
@@ -63,8 +63,8 @@ canceled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("CompactTurn() did not finish after the turn canceled")
 	}
-	if got := <-compacted; got != "focus" {
-		t.Fatalf("compaction instructions = %q, want focus", got)
+	if got := <-compacted; got != "manual/focus" {
+		t.Fatalf("compaction reason/instructions = %q, want manual/focus", got)
 	}
 }
 
@@ -95,7 +95,7 @@ func TestShouldReportErrCompactionRunningWhenASecondCompactionIsQueued(t *testin
 	release := make(chan struct{})
 	svc := NewService(context.Background(), ServiceOptions{
 		ID: "session-1",
-		CompactRun: func(context.Context, *sessions.Store, string) (sessions.CompactionResult, error) {
+		CompactRun: func(context.Context, *sessions.Store, string, string) (sessions.CompactionResult, error) {
 			close(entered)
 			<-release
 			return sessions.CompactionResult{}, nil

@@ -7,17 +7,19 @@ import (
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/composer"
 	"github.com/bluespada/ox/internal/tui/components/indicators"
+	"github.com/bluespada/ox/internal/tui/components/queue"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
 	"github.com/bluespada/ox/internal/tui/components/threads"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
-// Shell is the main layout: transcript above, indicator above the composer,
-// status line last.
+// Shell is the main layout: transcript above, queue above indicator above the
+// composer, status line last.
 type Shell struct {
 	Threads     *threads.Threads
 	Composer    *composer.Component
 	Completions *completion.Menu
+	Queue       *queue.Component
 	Indicator   *indicators.Component
 	Status      *statusline.Component
 	Fullscreen  bool
@@ -29,6 +31,7 @@ func New(threadsPane *threads.Threads, composerPane *composer.Component) *Shell 
 		Threads:     threadsPane,
 		Composer:    composerPane,
 		Completions: completion.NewMenu(tuistate.Completions),
+		Queue:       queue.New(),
 		Indicator:   indicators.New(),
 		Status:      statusline.New(),
 	}
@@ -43,6 +46,12 @@ func (s *Shell) Render() ranch.Element {
 	width := max(ranch.TerminalSize().Width, 1)
 	constraints := ranch.Constraints{MaxWidth: width}
 	composerEl := s.Composer.Render()
+	// The queue scope stays mounted on every frame so its dependency on the
+	// queue store keeps getting checked while it renders nothing; hiding the
+	// mount would also remove that dependency and freeze the slot. Its height
+	// is zero while the queue is empty, so an empty queue still costs no row.
+	queued := ranch.Use(tuistate.Queue, func(state *tuistate.QueueState) bool { return len(state.Items) > 0 })
+	queueEl := ranch.Mount(s.Queue)
 	active := ranch.Use(tuistate.Indicator, func(state *tuistate.IndicatorState) bool { return state.Active })
 	var indicatorEl ranch.Element
 	if active {
@@ -53,6 +62,9 @@ func (s *Shell) Render() ranch.Element {
 	viewport := 0
 	if s.Fullscreen {
 		chrome := composerEl.Measure(constraints).Height
+		if queued {
+			chrome += queueEl.Measure(constraints).Height
+		}
 		if indicatorEl != nil {
 			chrome += indicatorEl.Measure(constraints).Height
 		}
@@ -65,6 +77,9 @@ func (s *Shell) Render() ranch.Element {
 	s.Threads.SetViewport(viewport)
 	children := []ranch.Element{
 		s.Threads.Render(),
+	}
+	if queued {
+		children = append(children, queueEl)
 	}
 	if indicatorEl != nil {
 		children = append(children, indicatorEl)

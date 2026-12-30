@@ -18,7 +18,8 @@ import (
 // updated. SetModel sets the session's model ref and effort level and returns
 // the resolved pair. Models lists every configured model, or only the named
 // model with its supported effort levels. Cancel stops the session's running
-// turn.
+// turn. DrainQueue removes the queued prompts behind the running turn and
+// returns them joined.
 type Actions interface {
 	SubmitInput(ctx context.Context, sessionID, text string) (uint64, error)
 	NewAgent(ctx context.Context, parentSessionID, sessionID, cwd string, resume, noSession bool) (protocol.AgentRef, error)
@@ -32,6 +33,7 @@ type Actions interface {
 	Spawn(ctx context.Context, parentSessionID string, ephemeral bool, system string) (protocol.AgentRef, error)
 	CloseAgent(ctx context.Context, sessionID string) error
 	Compact(ctx context.Context, sessionID, instructions string) (protocol.CompactionPayload, error)
+	DrainQueue(ctx context.Context, sessionID string) (string, error)
 }
 
 type actionsService struct {
@@ -77,13 +79,19 @@ func (s *actionsService) Transcript(ctx context.Context, req *pb.TranscriptReque
 			TurnMs:       item.TurnMs,
 		})
 	}
-	resp := &pb.TranscriptResponse{Items: out}
+	resp := &pb.TranscriptResponse{Items: out, Queue: view.Queue}
 	if view.Turn != nil {
 		resp.Turn = &pb.TurnStatus{
 			Status:    view.Turn.Status,
 			Input:     int64(view.Turn.Input),
 			Output:    int64(view.Turn.Output),
 			StartedMs: view.Turn.StartedMs,
+		}
+	}
+	if view.Compaction != nil {
+		resp.Compaction = &pb.CompactionStatus{
+			Reason:    view.Compaction.Reason,
+			StartedMs: view.Compaction.StartedMs,
 		}
 	}
 	resp.Usage = usageStateToProto(view.Usage)
@@ -186,6 +194,15 @@ func (s *actionsService) Compact(ctx context.Context, req *pb.CompactRequest) (*
 	}, nil
 }
 
+// DrainQueue implements pb.ActionsService.
+func (s *actionsService) DrainQueue(ctx context.Context, req *pb.DrainQueueRequest) (*pb.DrainQueueResponse, error) {
+	text, err := s.actions.DrainQueue(ctx, req.GetSessionId())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.DrainQueueResponse{Text: text}, nil
+}
+
 // RegisterActions attaches the unary Actions service to the server's ttrpc
 // endpoint. It must be called before Serve.
 func (s *Server) RegisterActions(actions Actions) {
@@ -254,13 +271,19 @@ func (c *Client) Transcript(ctx context.Context, sessionID string) (protocol.Tra
 			TurnMs:       item.GetTurnMs(),
 		})
 	}
-	view := protocol.TranscriptView{Items: items, Usage: usageStateFromProto(resp.GetUsage())}
+	view := protocol.TranscriptView{Items: items, Queue: resp.GetQueue(), Usage: usageStateFromProto(resp.GetUsage())}
 	if turn := resp.GetTurn(); turn != nil {
 		view.Turn = &protocol.TurnStatus{
 			Status:    turn.GetStatus(),
 			Input:     int(turn.GetInput()),
 			Output:    int(turn.GetOutput()),
 			StartedMs: turn.GetStartedMs(),
+		}
+	}
+	if compaction := resp.GetCompaction(); compaction != nil {
+		view.Compaction = &protocol.CompactionStatus{
+			Reason:    compaction.GetReason(),
+			StartedMs: compaction.GetStartedMs(),
 		}
 	}
 	return view, nil
@@ -388,6 +411,18 @@ func (c *Client) Compact(ctx context.Context, sessionID, instructions string) (p
 		Summary:      resp.GetSummary(),
 		DropRows:     int(resp.GetDropRows()),
 	}, nil
+}
+
+// DrainQueue removes every queued prompt behind the running turn and returns
+// them joined, so the screen can put them back into its draft.
+func (c *Client) DrainQueue(ctx context.Context, sessionID string) (string, error) {
+	rpcLog.Infof("drain queue session=%s", sessionID)
+	resp, err := c.actions.DrainQueue(ctx, &pb.DrainQueueRequest{SessionId: sessionID})
+	if err != nil {
+		rpcLog.Warnf("drain queue: %v", err)
+		return "", err
+	}
+	return resp.GetText(), nil
 }
 
 // Cancel asks the server to stop the session's running turn. The turn ends

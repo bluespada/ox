@@ -609,18 +609,72 @@ func (x *TranscriptItem) GetTokensAfter() int64 {
 	return 0
 }
 
+type CompactionStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	StartedMs     int64                  `protobuf:"varint,2,opt,name=started_ms,json=startedMs,proto3" json:"started_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompactionStatus) Reset() {
+	*x = CompactionStatus{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompactionStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompactionStatus) ProtoMessage() {}
+
+func (x *CompactionStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompactionStatus.ProtoReflect.Descriptor instead.
+func (*CompactionStatus) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *CompactionStatus) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *CompactionStatus) GetStartedMs() int64 {
+	if x != nil {
+		return x.StartedMs
+	}
+	return 0
+}
+
 type TranscriptResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Items         []*TranscriptItem      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	Turn          *TurnStatus            `protobuf:"bytes,2,opt,name=turn,proto3" json:"turn,omitempty"`
 	Usage         *UsageState            `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
+	Compaction    *CompactionStatus      `protobuf:"bytes,4,opt,name=compaction,proto3" json:"compaction,omitempty"`
+	Queue         []string               `protobuf:"bytes,5,rep,name=queue,proto3" json:"queue,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TranscriptResponse) Reset() {
 	*x = TranscriptResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[9]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -632,7 +686,7 @@ func (x *TranscriptResponse) String() string {
 func (*TranscriptResponse) ProtoMessage() {}
 
 func (x *TranscriptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[9]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -645,7 +699,7 @@ func (x *TranscriptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptResponse.ProtoReflect.Descriptor instead.
 func (*TranscriptResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{9}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *TranscriptResponse) GetItems() []*TranscriptItem {
@@ -669,6 +723,20 @@ func (x *TranscriptResponse) GetUsage() *UsageState {
 	return nil
 }
 
+func (x *TranscriptResponse) GetCompaction() *CompactionStatus {
+	if x != nil {
+		return x.Compaction
+	}
+	return nil
+}
+
+func (x *TranscriptResponse) GetQueue() []string {
+	if x != nil {
+		return x.Queue
+	}
+	return nil
+}
+
 type UsageCost struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Input         float64                `protobuf:"fixed64,1,opt,name=input,proto3" json:"input,omitempty"`
@@ -682,7 +750,7 @@ type UsageCost struct {
 
 func (x *UsageCost) Reset() {
 	*x = UsageCost{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[10]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -694,7 +762,7 @@ func (x *UsageCost) String() string {
 func (*UsageCost) ProtoMessage() {}
 
 func (x *UsageCost) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[10]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -707,7 +775,7 @@ func (x *UsageCost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageCost.ProtoReflect.Descriptor instead.
 func (*UsageCost) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{10}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *UsageCost) GetInput() float64 {
@@ -759,7 +827,7 @@ type Usage struct {
 
 func (x *Usage) Reset() {
 	*x = Usage{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[11]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -771,7 +839,7 @@ func (x *Usage) String() string {
 func (*Usage) ProtoMessage() {}
 
 func (x *Usage) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[11]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -784,7 +852,7 @@ func (x *Usage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Usage.ProtoReflect.Descriptor instead.
 func (*Usage) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{11}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Usage) GetInput() int64 {
@@ -846,7 +914,7 @@ type UsageState struct {
 
 func (x *UsageState) Reset() {
 	*x = UsageState{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[12]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -858,7 +926,7 @@ func (x *UsageState) String() string {
 func (*UsageState) ProtoMessage() {}
 
 func (x *UsageState) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[12]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -871,7 +939,7 @@ func (x *UsageState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageState.ProtoReflect.Descriptor instead.
 func (*UsageState) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{12}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UsageState) GetSession() *Usage {
@@ -928,7 +996,7 @@ type TurnStatus struct {
 
 func (x *TurnStatus) Reset() {
 	*x = TurnStatus{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[13]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -940,7 +1008,7 @@ func (x *TurnStatus) String() string {
 func (*TurnStatus) ProtoMessage() {}
 
 func (x *TurnStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[13]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -953,7 +1021,7 @@ func (x *TurnStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnStatus.ProtoReflect.Descriptor instead.
 func (*TurnStatus) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{13}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TurnStatus) GetStatus() string {
@@ -993,7 +1061,7 @@ type SkillsRequest struct {
 
 func (x *SkillsRequest) Reset() {
 	*x = SkillsRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[14]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1005,7 +1073,7 @@ func (x *SkillsRequest) String() string {
 func (*SkillsRequest) ProtoMessage() {}
 
 func (x *SkillsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[14]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1018,7 +1086,7 @@ func (x *SkillsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillsRequest.ProtoReflect.Descriptor instead.
 func (*SkillsRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{14}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SkillsRequest) GetSessionId() string {
@@ -1038,7 +1106,7 @@ type Skill struct {
 
 func (x *Skill) Reset() {
 	*x = Skill{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[15]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1050,7 +1118,7 @@ func (x *Skill) String() string {
 func (*Skill) ProtoMessage() {}
 
 func (x *Skill) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[15]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1063,7 +1131,7 @@ func (x *Skill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Skill.ProtoReflect.Descriptor instead.
 func (*Skill) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{15}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Skill) GetName() string {
@@ -1089,7 +1157,7 @@ type SkillsResponse struct {
 
 func (x *SkillsResponse) Reset() {
 	*x = SkillsResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[16]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1101,7 +1169,7 @@ func (x *SkillsResponse) String() string {
 func (*SkillsResponse) ProtoMessage() {}
 
 func (x *SkillsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[16]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1114,7 +1182,7 @@ func (x *SkillsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillsResponse.ProtoReflect.Descriptor instead.
 func (*SkillsResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{16}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SkillsResponse) GetSkills() []*Skill {
@@ -1135,7 +1203,7 @@ type MentionsRequest struct {
 
 func (x *MentionsRequest) Reset() {
 	*x = MentionsRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[17]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1147,7 +1215,7 @@ func (x *MentionsRequest) String() string {
 func (*MentionsRequest) ProtoMessage() {}
 
 func (x *MentionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[17]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1160,7 +1228,7 @@ func (x *MentionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MentionsRequest.ProtoReflect.Descriptor instead.
 func (*MentionsRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{17}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *MentionsRequest) GetSessionId() string {
@@ -1193,7 +1261,7 @@ type MentionFile struct {
 
 func (x *MentionFile) Reset() {
 	*x = MentionFile{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[18]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1205,7 +1273,7 @@ func (x *MentionFile) String() string {
 func (*MentionFile) ProtoMessage() {}
 
 func (x *MentionFile) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[18]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1218,7 +1286,7 @@ func (x *MentionFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MentionFile.ProtoReflect.Descriptor instead.
 func (*MentionFile) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{18}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *MentionFile) GetPath() string {
@@ -1237,7 +1305,7 @@ type MentionsResponse struct {
 
 func (x *MentionsResponse) Reset() {
 	*x = MentionsResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[19]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1249,7 +1317,7 @@ func (x *MentionsResponse) String() string {
 func (*MentionsResponse) ProtoMessage() {}
 
 func (x *MentionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[19]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1262,7 +1330,7 @@ func (x *MentionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MentionsResponse.ProtoReflect.Descriptor instead.
 func (*MentionsResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{19}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MentionsResponse) GetFiles() []*MentionFile {
@@ -1280,7 +1348,7 @@ type ReloadRequest struct {
 
 func (x *ReloadRequest) Reset() {
 	*x = ReloadRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[20]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1292,7 +1360,7 @@ func (x *ReloadRequest) String() string {
 func (*ReloadRequest) ProtoMessage() {}
 
 func (x *ReloadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[20]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1305,7 +1373,7 @@ func (x *ReloadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReloadRequest.ProtoReflect.Descriptor instead.
 func (*ReloadRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{20}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{21}
 }
 
 type ReloadResponse struct {
@@ -1317,7 +1385,7 @@ type ReloadResponse struct {
 
 func (x *ReloadResponse) Reset() {
 	*x = ReloadResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[21]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1329,7 +1397,7 @@ func (x *ReloadResponse) String() string {
 func (*ReloadResponse) ProtoMessage() {}
 
 func (x *ReloadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[21]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1342,7 +1410,7 @@ func (x *ReloadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReloadResponse.ProtoReflect.Descriptor instead.
 func (*ReloadResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{21}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ReloadResponse) GetAgents() uint64 {
@@ -1363,7 +1431,7 @@ type SetModelRequest struct {
 
 func (x *SetModelRequest) Reset() {
 	*x = SetModelRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[22]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1375,7 +1443,7 @@ func (x *SetModelRequest) String() string {
 func (*SetModelRequest) ProtoMessage() {}
 
 func (x *SetModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[22]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1388,7 +1456,7 @@ func (x *SetModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetModelRequest.ProtoReflect.Descriptor instead.
 func (*SetModelRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{22}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SetModelRequest) GetSessionId() string {
@@ -1422,7 +1490,7 @@ type SetModelResponse struct {
 
 func (x *SetModelResponse) Reset() {
 	*x = SetModelResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[23]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1434,7 +1502,7 @@ func (x *SetModelResponse) String() string {
 func (*SetModelResponse) ProtoMessage() {}
 
 func (x *SetModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[23]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1447,7 +1515,7 @@ func (x *SetModelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetModelResponse.ProtoReflect.Descriptor instead.
 func (*SetModelResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{23}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SetModelResponse) GetModel() string {
@@ -1474,7 +1542,7 @@ type ModelsRequest struct {
 
 func (x *ModelsRequest) Reset() {
 	*x = ModelsRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[24]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1486,7 +1554,7 @@ func (x *ModelsRequest) String() string {
 func (*ModelsRequest) ProtoMessage() {}
 
 func (x *ModelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[24]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1499,7 +1567,7 @@ func (x *ModelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelsRequest.ProtoReflect.Descriptor instead.
 func (*ModelsRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{24}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ModelsRequest) GetSessionId() string {
@@ -1528,7 +1596,7 @@ type ModelInfo struct {
 
 func (x *ModelInfo) Reset() {
 	*x = ModelInfo{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[25]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1540,7 +1608,7 @@ func (x *ModelInfo) String() string {
 func (*ModelInfo) ProtoMessage() {}
 
 func (x *ModelInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[25]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1553,7 +1621,7 @@ func (x *ModelInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelInfo.ProtoReflect.Descriptor instead.
 func (*ModelInfo) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{25}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ModelInfo) GetRef() string {
@@ -1593,7 +1661,7 @@ type ModelsResponse struct {
 
 func (x *ModelsResponse) Reset() {
 	*x = ModelsResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[26]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1605,7 +1673,7 @@ func (x *ModelsResponse) String() string {
 func (*ModelsResponse) ProtoMessage() {}
 
 func (x *ModelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[26]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1618,7 +1686,7 @@ func (x *ModelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelsResponse.ProtoReflect.Descriptor instead.
 func (*ModelsResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{26}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ModelsResponse) GetModels() []*ModelInfo {
@@ -1637,7 +1705,7 @@ type CancelRequest struct {
 
 func (x *CancelRequest) Reset() {
 	*x = CancelRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[27]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1649,7 +1717,7 @@ func (x *CancelRequest) String() string {
 func (*CancelRequest) ProtoMessage() {}
 
 func (x *CancelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[27]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1662,7 +1730,7 @@ func (x *CancelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelRequest.ProtoReflect.Descriptor instead.
 func (*CancelRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{27}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *CancelRequest) GetSessionId() string {
@@ -1680,7 +1748,7 @@ type CancelResponse struct {
 
 func (x *CancelResponse) Reset() {
 	*x = CancelResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[28]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1692,7 +1760,7 @@ func (x *CancelResponse) String() string {
 func (*CancelResponse) ProtoMessage() {}
 
 func (x *CancelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[28]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1705,7 +1773,7 @@ func (x *CancelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelResponse.ProtoReflect.Descriptor instead.
 func (*CancelResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{28}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{29}
 }
 
 type SpawnRequest struct {
@@ -1719,7 +1787,7 @@ type SpawnRequest struct {
 
 func (x *SpawnRequest) Reset() {
 	*x = SpawnRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[29]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1731,7 +1799,7 @@ func (x *SpawnRequest) String() string {
 func (*SpawnRequest) ProtoMessage() {}
 
 func (x *SpawnRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[29]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1744,7 +1812,7 @@ func (x *SpawnRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpawnRequest.ProtoReflect.Descriptor instead.
 func (*SpawnRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{29}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SpawnRequest) GetParentSessionId() string {
@@ -1777,7 +1845,7 @@ type CloseRequest struct {
 
 func (x *CloseRequest) Reset() {
 	*x = CloseRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[30]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1789,7 +1857,7 @@ func (x *CloseRequest) String() string {
 func (*CloseRequest) ProtoMessage() {}
 
 func (x *CloseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[30]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1802,7 +1870,7 @@ func (x *CloseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseRequest.ProtoReflect.Descriptor instead.
 func (*CloseRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{30}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *CloseRequest) GetSessionId() string {
@@ -1820,7 +1888,7 @@ type CloseResponse struct {
 
 func (x *CloseResponse) Reset() {
 	*x = CloseResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[31]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1832,7 +1900,7 @@ func (x *CloseResponse) String() string {
 func (*CloseResponse) ProtoMessage() {}
 
 func (x *CloseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[31]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1845,7 +1913,7 @@ func (x *CloseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseResponse.ProtoReflect.Descriptor instead.
 func (*CloseResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{31}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{32}
 }
 
 type CompactRequest struct {
@@ -1858,7 +1926,7 @@ type CompactRequest struct {
 
 func (x *CompactRequest) Reset() {
 	*x = CompactRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[32]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1870,7 +1938,7 @@ func (x *CompactRequest) String() string {
 func (*CompactRequest) ProtoMessage() {}
 
 func (x *CompactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[32]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1883,7 +1951,7 @@ func (x *CompactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactRequest.ProtoReflect.Descriptor instead.
 func (*CompactRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{32}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CompactRequest) GetSessionId() string {
@@ -1912,7 +1980,7 @@ type CompactResponse struct {
 
 func (x *CompactResponse) Reset() {
 	*x = CompactResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[33]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1924,7 +1992,7 @@ func (x *CompactResponse) String() string {
 func (*CompactResponse) ProtoMessage() {}
 
 func (x *CompactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[33]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1937,7 +2005,7 @@ func (x *CompactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactResponse.ProtoReflect.Descriptor instead.
 func (*CompactResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{33}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CompactResponse) GetTokensBefore() int64 {
@@ -1966,6 +2034,94 @@ func (x *CompactResponse) GetDropRows() int64 {
 		return x.DropRows
 	}
 	return 0
+}
+
+type DrainQueueRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrainQueueRequest) Reset() {
+	*x = DrainQueueRequest{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrainQueueRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrainQueueRequest) ProtoMessage() {}
+
+func (x *DrainQueueRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrainQueueRequest.ProtoReflect.Descriptor instead.
+func (*DrainQueueRequest) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *DrainQueueRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type DrainQueueResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrainQueueResponse) Reset() {
+	*x = DrainQueueResponse{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrainQueueResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrainQueueResponse) ProtoMessage() {}
+
+func (x *DrainQueueResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrainQueueResponse.ProtoReflect.Descriptor instead.
+func (*DrainQueueResponse) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *DrainQueueResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
 }
 
 var File_internal_protobuf_v1_ox_proto protoreflect.FileDescriptor
@@ -2023,11 +2179,19 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\x05level\x18\b \x01(\tR\x05level\x12#\n" +
 	"\rtokens_before\x18\t \x01(\x03R\ftokensBefore\x12!\n" +
 	"\ftokens_after\x18\n" +
-	" \x01(\x03R\vtokensAfter\"\xac\x01\n" +
+	" \x01(\x03R\vtokensAfter\"I\n" +
+	"\x10CompactionStatus\x12\x16\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x1d\n" +
+	"\n" +
+	"started_ms\x18\x02 \x01(\x03R\tstartedMs\"\x84\x02\n" +
 	"\x12TranscriptResponse\x124\n" +
 	"\x05items\x18\x01 \x03(\v2\x1e.ox.protobuf.v1.TranscriptItemR\x05items\x12.\n" +
 	"\x04turn\x18\x02 \x01(\v2\x1a.ox.protobuf.v1.TurnStatusR\x04turn\x120\n" +
-	"\x05usage\x18\x03 \x01(\v2\x1a.ox.protobuf.v1.UsageStateR\x05usage\"\x8f\x01\n" +
+	"\x05usage\x18\x03 \x01(\v2\x1a.ox.protobuf.v1.UsageStateR\x05usage\x12@\n" +
+	"\n" +
+	"compaction\x18\x04 \x01(\v2 .ox.protobuf.v1.CompactionStatusR\n" +
+	"compaction\x12\x14\n" +
+	"\x05queue\x18\x05 \x03(\tR\x05queue\"\x8f\x01\n" +
 	"\tUsageCost\x12\x14\n" +
 	"\x05input\x18\x01 \x01(\x01R\x05input\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\x01R\x06output\x12\x1d\n" +
@@ -2120,10 +2284,15 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\rtokens_before\x18\x01 \x01(\x03R\ftokensBefore\x12!\n" +
 	"\ftokens_after\x18\x02 \x01(\x03R\vtokensAfter\x12\x18\n" +
 	"\asummary\x18\x03 \x01(\tR\asummary\x12\x1b\n" +
-	"\tdrop_rows\x18\x04 \x01(\x03R\bdropRows2\x93\x01\n" +
+	"\tdrop_rows\x18\x04 \x01(\x03R\bdropRows\"2\n" +
+	"\x11DrainQueueRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\"(\n" +
+	"\x12DrainQueueResponse\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text2\x93\x01\n" +
 	"\x06Events\x12F\n" +
 	"\tSubscribe\x12 .ox.protobuf.v1.SubscribeRequest\x1a\x15.ox.protobuf.v1.Event0\x01\x12A\n" +
-	"\aPublish\x12\x15.ox.protobuf.v1.Event\x1a\x1f.ox.protobuf.v1.PublishResponse2\x96\a\n" +
+	"\aPublish\x12\x15.ox.protobuf.v1.Event\x1a\x1f.ox.protobuf.v1.PublishResponse2\xeb\a\n" +
 	"\aActions\x12J\n" +
 	"\vSubmitInput\x12\x1c.ox.protobuf.v1.InputRequest\x1a\x1d.ox.protobuf.v1.InputResponse\x12M\n" +
 	"\bNewAgent\x12\x1f.ox.protobuf.v1.NewAgentRequest\x1a .ox.protobuf.v1.NewAgentResponse\x12S\n" +
@@ -2137,7 +2306,9 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\x06Cancel\x12\x1d.ox.protobuf.v1.CancelRequest\x1a\x1e.ox.protobuf.v1.CancelResponse\x12G\n" +
 	"\x05Spawn\x12\x1c.ox.protobuf.v1.SpawnRequest\x1a .ox.protobuf.v1.NewAgentResponse\x12D\n" +
 	"\x05Close\x12\x1c.ox.protobuf.v1.CloseRequest\x1a\x1d.ox.protobuf.v1.CloseResponse\x12J\n" +
-	"\aCompact\x12\x1e.ox.protobuf.v1.CompactRequest\x1a\x1f.ox.protobuf.v1.CompactResponseB7Z5github.com/bluespada/ox/internal/protobuf/v1;protobufb\x06proto3"
+	"\aCompact\x12\x1e.ox.protobuf.v1.CompactRequest\x1a\x1f.ox.protobuf.v1.CompactResponse\x12S\n" +
+	"\n" +
+	"DrainQueue\x12!.ox.protobuf.v1.DrainQueueRequest\x1a\".ox.protobuf.v1.DrainQueueResponseB7Z5github.com/bluespada/ox/internal/protobuf/v1;protobufb\x06proto3"
 
 var (
 	file_internal_protobuf_v1_ox_proto_rawDescOnce sync.Once
@@ -2151,7 +2322,7 @@ func file_internal_protobuf_v1_ox_proto_rawDescGZIP() []byte {
 	return file_internal_protobuf_v1_ox_proto_rawDescData
 }
 
-var file_internal_protobuf_v1_ox_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_internal_protobuf_v1_ox_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_internal_protobuf_v1_ox_proto_goTypes = []any{
 	(*SubscribeRequest)(nil),   // 0: ox.protobuf.v1.SubscribeRequest
 	(*Event)(nil),              // 1: ox.protobuf.v1.Event
@@ -2162,75 +2333,81 @@ var file_internal_protobuf_v1_ox_proto_goTypes = []any{
 	(*NewAgentResponse)(nil),   // 6: ox.protobuf.v1.NewAgentResponse
 	(*TranscriptRequest)(nil),  // 7: ox.protobuf.v1.TranscriptRequest
 	(*TranscriptItem)(nil),     // 8: ox.protobuf.v1.TranscriptItem
-	(*TranscriptResponse)(nil), // 9: ox.protobuf.v1.TranscriptResponse
-	(*UsageCost)(nil),          // 10: ox.protobuf.v1.UsageCost
-	(*Usage)(nil),              // 11: ox.protobuf.v1.Usage
-	(*UsageState)(nil),         // 12: ox.protobuf.v1.UsageState
-	(*TurnStatus)(nil),         // 13: ox.protobuf.v1.TurnStatus
-	(*SkillsRequest)(nil),      // 14: ox.protobuf.v1.SkillsRequest
-	(*Skill)(nil),              // 15: ox.protobuf.v1.Skill
-	(*SkillsResponse)(nil),     // 16: ox.protobuf.v1.SkillsResponse
-	(*MentionsRequest)(nil),    // 17: ox.protobuf.v1.MentionsRequest
-	(*MentionFile)(nil),        // 18: ox.protobuf.v1.MentionFile
-	(*MentionsResponse)(nil),   // 19: ox.protobuf.v1.MentionsResponse
-	(*ReloadRequest)(nil),      // 20: ox.protobuf.v1.ReloadRequest
-	(*ReloadResponse)(nil),     // 21: ox.protobuf.v1.ReloadResponse
-	(*SetModelRequest)(nil),    // 22: ox.protobuf.v1.SetModelRequest
-	(*SetModelResponse)(nil),   // 23: ox.protobuf.v1.SetModelResponse
-	(*ModelsRequest)(nil),      // 24: ox.protobuf.v1.ModelsRequest
-	(*ModelInfo)(nil),          // 25: ox.protobuf.v1.ModelInfo
-	(*ModelsResponse)(nil),     // 26: ox.protobuf.v1.ModelsResponse
-	(*CancelRequest)(nil),      // 27: ox.protobuf.v1.CancelRequest
-	(*CancelResponse)(nil),     // 28: ox.protobuf.v1.CancelResponse
-	(*SpawnRequest)(nil),       // 29: ox.protobuf.v1.SpawnRequest
-	(*CloseRequest)(nil),       // 30: ox.protobuf.v1.CloseRequest
-	(*CloseResponse)(nil),      // 31: ox.protobuf.v1.CloseResponse
-	(*CompactRequest)(nil),     // 32: ox.protobuf.v1.CompactRequest
-	(*CompactResponse)(nil),    // 33: ox.protobuf.v1.CompactResponse
+	(*CompactionStatus)(nil),   // 9: ox.protobuf.v1.CompactionStatus
+	(*TranscriptResponse)(nil), // 10: ox.protobuf.v1.TranscriptResponse
+	(*UsageCost)(nil),          // 11: ox.protobuf.v1.UsageCost
+	(*Usage)(nil),              // 12: ox.protobuf.v1.Usage
+	(*UsageState)(nil),         // 13: ox.protobuf.v1.UsageState
+	(*TurnStatus)(nil),         // 14: ox.protobuf.v1.TurnStatus
+	(*SkillsRequest)(nil),      // 15: ox.protobuf.v1.SkillsRequest
+	(*Skill)(nil),              // 16: ox.protobuf.v1.Skill
+	(*SkillsResponse)(nil),     // 17: ox.protobuf.v1.SkillsResponse
+	(*MentionsRequest)(nil),    // 18: ox.protobuf.v1.MentionsRequest
+	(*MentionFile)(nil),        // 19: ox.protobuf.v1.MentionFile
+	(*MentionsResponse)(nil),   // 20: ox.protobuf.v1.MentionsResponse
+	(*ReloadRequest)(nil),      // 21: ox.protobuf.v1.ReloadRequest
+	(*ReloadResponse)(nil),     // 22: ox.protobuf.v1.ReloadResponse
+	(*SetModelRequest)(nil),    // 23: ox.protobuf.v1.SetModelRequest
+	(*SetModelResponse)(nil),   // 24: ox.protobuf.v1.SetModelResponse
+	(*ModelsRequest)(nil),      // 25: ox.protobuf.v1.ModelsRequest
+	(*ModelInfo)(nil),          // 26: ox.protobuf.v1.ModelInfo
+	(*ModelsResponse)(nil),     // 27: ox.protobuf.v1.ModelsResponse
+	(*CancelRequest)(nil),      // 28: ox.protobuf.v1.CancelRequest
+	(*CancelResponse)(nil),     // 29: ox.protobuf.v1.CancelResponse
+	(*SpawnRequest)(nil),       // 30: ox.protobuf.v1.SpawnRequest
+	(*CloseRequest)(nil),       // 31: ox.protobuf.v1.CloseRequest
+	(*CloseResponse)(nil),      // 32: ox.protobuf.v1.CloseResponse
+	(*CompactRequest)(nil),     // 33: ox.protobuf.v1.CompactRequest
+	(*CompactResponse)(nil),    // 34: ox.protobuf.v1.CompactResponse
+	(*DrainQueueRequest)(nil),  // 35: ox.protobuf.v1.DrainQueueRequest
+	(*DrainQueueResponse)(nil), // 36: ox.protobuf.v1.DrainQueueResponse
 }
 var file_internal_protobuf_v1_ox_proto_depIdxs = []int32{
 	8,  // 0: ox.protobuf.v1.TranscriptResponse.items:type_name -> ox.protobuf.v1.TranscriptItem
-	13, // 1: ox.protobuf.v1.TranscriptResponse.turn:type_name -> ox.protobuf.v1.TurnStatus
-	12, // 2: ox.protobuf.v1.TranscriptResponse.usage:type_name -> ox.protobuf.v1.UsageState
-	10, // 3: ox.protobuf.v1.Usage.cost:type_name -> ox.protobuf.v1.UsageCost
-	11, // 4: ox.protobuf.v1.UsageState.session:type_name -> ox.protobuf.v1.Usage
-	11, // 5: ox.protobuf.v1.UsageState.turn:type_name -> ox.protobuf.v1.Usage
-	15, // 6: ox.protobuf.v1.SkillsResponse.skills:type_name -> ox.protobuf.v1.Skill
-	18, // 7: ox.protobuf.v1.MentionsResponse.files:type_name -> ox.protobuf.v1.MentionFile
-	25, // 8: ox.protobuf.v1.ModelsResponse.models:type_name -> ox.protobuf.v1.ModelInfo
-	0,  // 9: ox.protobuf.v1.Events.Subscribe:input_type -> ox.protobuf.v1.SubscribeRequest
-	1,  // 10: ox.protobuf.v1.Events.Publish:input_type -> ox.protobuf.v1.Event
-	3,  // 11: ox.protobuf.v1.Actions.SubmitInput:input_type -> ox.protobuf.v1.InputRequest
-	5,  // 12: ox.protobuf.v1.Actions.NewAgent:input_type -> ox.protobuf.v1.NewAgentRequest
-	7,  // 13: ox.protobuf.v1.Actions.Transcript:input_type -> ox.protobuf.v1.TranscriptRequest
-	14, // 14: ox.protobuf.v1.Actions.Skills:input_type -> ox.protobuf.v1.SkillsRequest
-	17, // 15: ox.protobuf.v1.Actions.Mentions:input_type -> ox.protobuf.v1.MentionsRequest
-	20, // 16: ox.protobuf.v1.Actions.Reload:input_type -> ox.protobuf.v1.ReloadRequest
-	22, // 17: ox.protobuf.v1.Actions.SetModel:input_type -> ox.protobuf.v1.SetModelRequest
-	24, // 18: ox.protobuf.v1.Actions.Models:input_type -> ox.protobuf.v1.ModelsRequest
-	27, // 19: ox.protobuf.v1.Actions.Cancel:input_type -> ox.protobuf.v1.CancelRequest
-	29, // 20: ox.protobuf.v1.Actions.Spawn:input_type -> ox.protobuf.v1.SpawnRequest
-	30, // 21: ox.protobuf.v1.Actions.Close:input_type -> ox.protobuf.v1.CloseRequest
-	32, // 22: ox.protobuf.v1.Actions.Compact:input_type -> ox.protobuf.v1.CompactRequest
-	1,  // 23: ox.protobuf.v1.Events.Subscribe:output_type -> ox.protobuf.v1.Event
-	2,  // 24: ox.protobuf.v1.Events.Publish:output_type -> ox.protobuf.v1.PublishResponse
-	4,  // 25: ox.protobuf.v1.Actions.SubmitInput:output_type -> ox.protobuf.v1.InputResponse
-	6,  // 26: ox.protobuf.v1.Actions.NewAgent:output_type -> ox.protobuf.v1.NewAgentResponse
-	9,  // 27: ox.protobuf.v1.Actions.Transcript:output_type -> ox.protobuf.v1.TranscriptResponse
-	16, // 28: ox.protobuf.v1.Actions.Skills:output_type -> ox.protobuf.v1.SkillsResponse
-	19, // 29: ox.protobuf.v1.Actions.Mentions:output_type -> ox.protobuf.v1.MentionsResponse
-	21, // 30: ox.protobuf.v1.Actions.Reload:output_type -> ox.protobuf.v1.ReloadResponse
-	23, // 31: ox.protobuf.v1.Actions.SetModel:output_type -> ox.protobuf.v1.SetModelResponse
-	26, // 32: ox.protobuf.v1.Actions.Models:output_type -> ox.protobuf.v1.ModelsResponse
-	28, // 33: ox.protobuf.v1.Actions.Cancel:output_type -> ox.protobuf.v1.CancelResponse
-	6,  // 34: ox.protobuf.v1.Actions.Spawn:output_type -> ox.protobuf.v1.NewAgentResponse
-	31, // 35: ox.protobuf.v1.Actions.Close:output_type -> ox.protobuf.v1.CloseResponse
-	33, // 36: ox.protobuf.v1.Actions.Compact:output_type -> ox.protobuf.v1.CompactResponse
-	23, // [23:37] is the sub-list for method output_type
-	9,  // [9:23] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	14, // 1: ox.protobuf.v1.TranscriptResponse.turn:type_name -> ox.protobuf.v1.TurnStatus
+	13, // 2: ox.protobuf.v1.TranscriptResponse.usage:type_name -> ox.protobuf.v1.UsageState
+	9,  // 3: ox.protobuf.v1.TranscriptResponse.compaction:type_name -> ox.protobuf.v1.CompactionStatus
+	11, // 4: ox.protobuf.v1.Usage.cost:type_name -> ox.protobuf.v1.UsageCost
+	12, // 5: ox.protobuf.v1.UsageState.session:type_name -> ox.protobuf.v1.Usage
+	12, // 6: ox.protobuf.v1.UsageState.turn:type_name -> ox.protobuf.v1.Usage
+	16, // 7: ox.protobuf.v1.SkillsResponse.skills:type_name -> ox.protobuf.v1.Skill
+	19, // 8: ox.protobuf.v1.MentionsResponse.files:type_name -> ox.protobuf.v1.MentionFile
+	26, // 9: ox.protobuf.v1.ModelsResponse.models:type_name -> ox.protobuf.v1.ModelInfo
+	0,  // 10: ox.protobuf.v1.Events.Subscribe:input_type -> ox.protobuf.v1.SubscribeRequest
+	1,  // 11: ox.protobuf.v1.Events.Publish:input_type -> ox.protobuf.v1.Event
+	3,  // 12: ox.protobuf.v1.Actions.SubmitInput:input_type -> ox.protobuf.v1.InputRequest
+	5,  // 13: ox.protobuf.v1.Actions.NewAgent:input_type -> ox.protobuf.v1.NewAgentRequest
+	7,  // 14: ox.protobuf.v1.Actions.Transcript:input_type -> ox.protobuf.v1.TranscriptRequest
+	15, // 15: ox.protobuf.v1.Actions.Skills:input_type -> ox.protobuf.v1.SkillsRequest
+	18, // 16: ox.protobuf.v1.Actions.Mentions:input_type -> ox.protobuf.v1.MentionsRequest
+	21, // 17: ox.protobuf.v1.Actions.Reload:input_type -> ox.protobuf.v1.ReloadRequest
+	23, // 18: ox.protobuf.v1.Actions.SetModel:input_type -> ox.protobuf.v1.SetModelRequest
+	25, // 19: ox.protobuf.v1.Actions.Models:input_type -> ox.protobuf.v1.ModelsRequest
+	28, // 20: ox.protobuf.v1.Actions.Cancel:input_type -> ox.protobuf.v1.CancelRequest
+	30, // 21: ox.protobuf.v1.Actions.Spawn:input_type -> ox.protobuf.v1.SpawnRequest
+	31, // 22: ox.protobuf.v1.Actions.Close:input_type -> ox.protobuf.v1.CloseRequest
+	33, // 23: ox.protobuf.v1.Actions.Compact:input_type -> ox.protobuf.v1.CompactRequest
+	35, // 24: ox.protobuf.v1.Actions.DrainQueue:input_type -> ox.protobuf.v1.DrainQueueRequest
+	1,  // 25: ox.protobuf.v1.Events.Subscribe:output_type -> ox.protobuf.v1.Event
+	2,  // 26: ox.protobuf.v1.Events.Publish:output_type -> ox.protobuf.v1.PublishResponse
+	4,  // 27: ox.protobuf.v1.Actions.SubmitInput:output_type -> ox.protobuf.v1.InputResponse
+	6,  // 28: ox.protobuf.v1.Actions.NewAgent:output_type -> ox.protobuf.v1.NewAgentResponse
+	10, // 29: ox.protobuf.v1.Actions.Transcript:output_type -> ox.protobuf.v1.TranscriptResponse
+	17, // 30: ox.protobuf.v1.Actions.Skills:output_type -> ox.protobuf.v1.SkillsResponse
+	20, // 31: ox.protobuf.v1.Actions.Mentions:output_type -> ox.protobuf.v1.MentionsResponse
+	22, // 32: ox.protobuf.v1.Actions.Reload:output_type -> ox.protobuf.v1.ReloadResponse
+	24, // 33: ox.protobuf.v1.Actions.SetModel:output_type -> ox.protobuf.v1.SetModelResponse
+	27, // 34: ox.protobuf.v1.Actions.Models:output_type -> ox.protobuf.v1.ModelsResponse
+	29, // 35: ox.protobuf.v1.Actions.Cancel:output_type -> ox.protobuf.v1.CancelResponse
+	6,  // 36: ox.protobuf.v1.Actions.Spawn:output_type -> ox.protobuf.v1.NewAgentResponse
+	32, // 37: ox.protobuf.v1.Actions.Close:output_type -> ox.protobuf.v1.CloseResponse
+	34, // 38: ox.protobuf.v1.Actions.Compact:output_type -> ox.protobuf.v1.CompactResponse
+	36, // 39: ox.protobuf.v1.Actions.DrainQueue:output_type -> ox.protobuf.v1.DrainQueueResponse
+	25, // [25:40] is the sub-list for method output_type
+	10, // [10:25] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_internal_protobuf_v1_ox_proto_init() }
@@ -2244,7 +2421,7 @@ func file_internal_protobuf_v1_ox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_protobuf_v1_ox_proto_rawDesc), len(file_internal_protobuf_v1_ox_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   34,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

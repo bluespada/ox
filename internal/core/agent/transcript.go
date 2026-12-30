@@ -23,6 +23,10 @@ func (s *Service) Transcript() protocol.TranscriptView {
 		view.Turn = &copied
 		view.Usage.Turn = protocol.Usage{Input: copied.Input, Output: copied.Output}
 	}
+	if reason, startedMs, ok := s.CompactionStatus(); ok {
+		view.Compaction = &protocol.CompactionStatus{Reason: reason, StartedMs: startedMs}
+	}
+	view.Queue = s.Pending()
 	return view
 }
 

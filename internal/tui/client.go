@@ -176,6 +176,8 @@ func (a *App) replay(ctx context.Context) error {
 		a.Threads.SetItems(transcriptItems(view.Items))
 	}
 	a.applyTurn(view.Turn)
+	a.applyCompaction(view.Compaction)
+	tuistate.Queue.Set(tuistate.QueueState{Items: view.Queue})
 	if view.Usage != (protocol.UsageState{}) {
 		tuistate.SetUsage(view.Usage)
 		if view.Usage.CWD != "" {
@@ -186,7 +188,8 @@ func (a *App) replay(ctx context.Context) error {
 }
 
 // applyTurn restores the indicator for a turn the session is still running, or
-// hides it when the replayed session is idle.
+// hides it when the replayed session is idle. A running compaction owns the
+// indicator and is restored separately by applyCompaction.
 func (a *App) applyTurn(turn *protocol.TurnStatus) {
 	if turn == nil {
 		indicators.Stop()
@@ -196,6 +199,16 @@ func (a *App) applyTurn(turn *protocol.TurnStatus) {
 	tuistate.Usage.Update(func(s *protocol.UsageState) {
 		s.Turn = protocol.Usage{Input: turn.Input, Output: turn.Output}
 	})
+}
+
+// applyCompaction restores the indicator for a compaction the session is
+// still running. It runs after applyTurn so a running compaction wins the
+// indicator row over the turn that is paused behind it.
+func (a *App) applyCompaction(compaction *protocol.CompactionStatus) {
+	if compaction == nil {
+		return
+	}
+	indicators.RestoreCompaction(compaction.Reason, compaction.StartedMs)
 }
 
 func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
@@ -462,7 +475,11 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 			a.Threads.AppendError("compaction: " + payload.Error)
 		}
 	case protocol.TopicCompactionEnd:
-		indicators.Stop()
+		indicators.StopCompaction()
+	case protocol.TopicQueueState:
+		if tev.Queue != nil {
+			tuistate.Queue.Set(tuistate.QueueState{Items: append([]string(nil), tev.Queue.Items...)})
+		}
 	case protocol.TopicError:
 		a.Threads.AppendError(tev.Error)
 	case protocol.TopicReload:
@@ -647,6 +664,7 @@ func (a *App) startNewAgent(ctx context.Context) error {
 	}
 	indicators.Stop()
 	tuistate.SetUsage(protocol.UsageState{})
+	tuistate.Queue.Set(tuistate.QueueState{})
 	select {
 	case a.restart <- struct{}{}:
 	default:

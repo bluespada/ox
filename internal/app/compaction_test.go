@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -97,8 +96,8 @@ func TestCompactShouldFailWhenSessionHasNoStore(t *testing.T) {
 	}
 }
 
-func TestShouldCompactBeforeATurnWhenTheSessionIsDue(t *testing.T) {
-	pool, hub := newSpawnTestPool(t)
+func TestShouldReportDueWhenTheSessionPassesTheTriggerShare(t *testing.T) {
+	pool, _ := newSpawnTestPool(t)
 	writeCompactionSettings(t, 1)
 	ctx := context.Background()
 	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
@@ -116,31 +115,57 @@ func TestShouldCompactBeforeATurnWhenTheSessionIsDue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pool.summarizeFunc = func(_ context.Context, _, _, _ string) (string, *protocol.Usage, error) {
-		return "## Goal\nsummary", nil, nil
-	}
 	svc.compactor.SetConfig(agent.CompactionConfig{Enabled: true, TriggerPercent: 1, KeepRecentTokens: 1})
-	sub, cancel := hub.Subscribe(protocol.SubscribeRequest{Channel: protocol.ChannelAgent, SessionID: ref.SessionID, FromSeq: hub.Seq(protocol.ChannelAgent)})
-	defer cancel()
 
-	svc.runBeforeTurn(ctx, store)
-
-	deadline := time.After(time.Second)
-	for {
-		select {
-		case env := <-sub:
-			if env.Topic == protocol.TopicCompactionResult {
-				return
-			}
-		case <-deadline:
-			t.Fatal("pre-turn compaction published no result event")
-		}
+	if !svc.compactDue() {
+		t.Fatal("compactDue() = false, want true past the trigger share")
 	}
 }
 
-func writeCompactionSettings(t *testing.T, keep int) {
+func TestShouldNotReportDueWhenAutomaticCompactionIsDisabled(t *testing.T) {
+	pool, _ := newSpawnTestPool(t)
+	writeCompactionSettings(t, 1)
+	writePromptFile(t, filepath.Join(os.Getenv("HOME"), ".ox", "settings.json"), `{"defaultModel":"openai/base","compaction":{"enabled":false,"keepRecentTokens":1,"triggerPercent":1}}`)
+	ctx := context.Background()
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
+	if err != nil {
+		t.Fatalf("NewAgent() error = %v", err)
+	}
+	svc := pool.agents[ref.SessionID]
+	store, err := svc.sessions.Ensure()
+	if err != nil {
+		t.Fatalf("Ensure() error = %v", err)
+	}
+	message := protocol.Message{Role: protocol.RoleUser, Text: string(make([]byte, 4000))}
+	if _, err := store.AppendMessage(&message, &sessions.MessageMeta{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if svc.compactDue() {
+		t.Fatal("compactDue() = true, want false with compaction disabled")
+	}
+}
+
+func TestShouldNotReportDueForHelperAgents(t *testing.T) {
+	pool, _ := newSpawnTestPool(t)
+	writeCompactionSettings(t, 1)
+	ctx := context.Background()
+	ref, err := pool.NewAgent(ctx, "", "", t.TempDir(), false, false)
+	if err != nil {
+		t.Fatalf("NewAgent() error = %v", err)
+	}
+	svc := pool.agents[ref.SessionID]
+	svc.systemOverride = "You are a summarizer."
+	svc.compactor.SetConfig(agent.CompactionConfig{Enabled: true, TriggerPercent: 1, KeepRecentTokens: 1})
+
+	if svc.compactDue() {
+		t.Fatal("compactDue() = true, want false for a helper agent")
+	}
+}
+
+func writeCompactionSettings(t *testing.T, _ int) {
 	t.Helper()
 	home := os.Getenv("HOME")
-	writePromptFile(t, filepath.Join(home, ".ox", "settings.json"), fmt.Sprintf(`{"defaultModel":"openai/base","compaction":{"keepRecentTokens":%d,"triggerPercent":1}}`, keep))
+	writePromptFile(t, filepath.Join(home, ".ox", "settings.json"), `{"defaultModel":"openai/base","compaction":{"keepRecentTokens":1,"triggerPercent":1}}`)
 	writePromptFile(t, filepath.Join(home, ".ox", "models.json"), `{"providers":{"openai":{"models":{"base":{"name":"Base","maxContext":100000,"maxOutput":1000}}}}}`)
 }

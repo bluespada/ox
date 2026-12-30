@@ -117,6 +117,7 @@ type ActionsService interface {
 	Spawn(context.Context, *SpawnRequest) (*NewAgentResponse, error)
 	Close(context.Context, *CloseRequest) (*CloseResponse, error)
 	Compact(context.Context, *CompactRequest) (*CompactResponse, error)
+	DrainQueue(context.Context, *DrainQueueRequest) (*DrainQueueResponse, error)
 }
 
 func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
@@ -205,6 +206,13 @@ func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
 					return nil, err
 				}
 				return svc.Compact(ctx, &req)
+			},
+			"DrainQueue": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req DrainQueueRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.DrainQueue(ctx, &req)
 			},
 		},
 	})
@@ -311,6 +319,14 @@ func (c *actionsClient) Close(ctx context.Context, req *CloseRequest) (*CloseRes
 func (c *actionsClient) Compact(ctx context.Context, req *CompactRequest) (*CompactResponse, error) {
 	var resp CompactResponse
 	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Compact", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) DrainQueue(ctx context.Context, req *DrainQueueRequest) (*DrainQueueResponse, error) {
+	var resp DrainQueueResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "DrainQueue", req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

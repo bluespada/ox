@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
+	"time"
 
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/protocol"
@@ -36,6 +37,8 @@ type CompactionHooks struct {
 	Window func() (maxContext, maxOutput int)
 	// Emit publishes a compaction lifecycle event by name.
 	Emit func(name string, payload *CompactionEvent)
+	// Now is the clock for the running status snapshot; nil uses time.Now.
+	Now func() time.Time
 }
 
 // CompactionEvent carries one compaction lifecycle payload.
@@ -76,8 +79,29 @@ type Compactor struct {
 	hooks CompactionHooks
 
 	compacting   atomic.Bool
+	reason       atomic.Pointer[compactionRun]
 	failedAt     atomic.Int64
 	cycleCounter atomic.Uint64
+}
+
+// compactionRun is the running compaction's start snapshot, cleared when the
+// run returns.
+type compactionRun struct {
+	reason    string
+	startedMs int64
+}
+
+// Status returns the running compaction's reason and start time, or false
+// when no compaction is in flight.
+func (c *Compactor) Status() (reason string, startedMs int64, ok bool) {
+	if !c.compacting.Load() {
+		return "", 0, false
+	}
+	run := c.reason.Load()
+	if run == nil {
+		return "", 0, false
+	}
+	return run.reason, run.startedMs, true
 }
 
 // NewCompactor builds a compaction guard.
@@ -143,6 +167,8 @@ func (c *Compactor) RunWith(ctx context.Context, reason, instructions string) (s
 		return sessions.CompactionResult{}, ErrCompactionRunning
 	}
 	defer c.Release()
+	c.reason.Store(&compactionRun{reason: reason, startedMs: c.now().UnixMilli()})
+	defer c.reason.Store(nil)
 	cycle := c.NewCycle()
 	cycle.emit(CompactionStart, &CompactionEvent{Reason: reason})
 	cfg := c.Config()
@@ -184,6 +210,15 @@ func (c *Compactor) failed(cycle *compactionCycle, reason string, err error) (se
 	cycle.emit(CompactionErr, &CompactionEvent{Reason: reason, Error: err.Error(), Aborted: aborted})
 	cycle.emit(CompactionEnd, &CompactionEvent{Reason: reason, Aborted: aborted})
 	return sessions.CompactionResult{}, err
+}
+
+// now reads the clock for the running status snapshot and the failed-at
+// watermark.
+func (c *Compactor) now() time.Time {
+	if c.hooks.Now != nil {
+		return c.hooks.Now()
+	}
+	return time.Now()
 }
 
 // NewCycle numbers one compaction and its events from sequence 1.

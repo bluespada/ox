@@ -50,6 +50,9 @@ type TurnEvent struct {
 	// UsageState is the unified usage snapshot sent with TopicUsage: the
 	// session totals, the running turn's usage, and the active context size.
 	UsageState *UsageState `json:"usageState,omitempty"`
+	// Queue is the queued prompt snapshot sent with TopicQueueState: every
+	// prompt waiting behind the running turn, oldest first.
+	Queue *QueuePayload `json:"queue,omitempty"`
 }
 
 // TaskSignalPayload is the payload delivered to a task memo.
@@ -84,9 +87,11 @@ type ToolCancelPayload struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// QueuePayload is the payload of queue lifecycle events.
+// QueuePayload is the payload of queue lifecycle events. Items is the whole
+// queued prompt list on a QueueState event, oldest first.
 type QueuePayload struct {
-	Text   string `json:"text,omitempty"`
-	Mode   string `json:"mode,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Items  []string `json:"items,omitempty"`
+	Text   string   `json:"text,omitempty"`
+	Mode   string   `json:"mode,omitempty"`
+	Reason string   `json:"reason,omitempty"`
 }

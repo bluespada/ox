@@ -72,10 +72,36 @@ func StartCompaction(reason string) {
 	})
 }
 
+// RestoreCompaction shows a compaction from a server snapshot: the same
+// warning spinner and status a live CompactionStart event would build.
+func RestoreCompaction(reason string, startedMs int64) {
+	status := tuistate.StatusCompacting
+	if reason == tuistate.CompactionThreshold {
+		status = "auto-compacting"
+	}
+	tuistate.Indicator.Set(tuistate.IndicatorState{
+		Active:    true,
+		Kind:      tuistate.IndicatorCompaction,
+		Status:    status,
+		StartedMs: startedMs,
+	})
+}
+
 // Stop hides the indicator at the end of a turn.
 func Stop() {
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
 	tuistate.Usage.Update(func(s *protocol.UsageState) { s.Turn = protocol.Usage{} })
+}
+
+// StopCompaction clears the indicator only when a compaction owns it, so a
+// compaction event can never take down a running turn's indicator.
+func StopCompaction() {
+	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) {
+		if s.Kind != tuistate.IndicatorCompaction {
+			return
+		}
+		*s = tuistate.IndicatorState{}
+	})
 }
 
 // Tick advances the elapsed field from the turn start and the wall clock. The

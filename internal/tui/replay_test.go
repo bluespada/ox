@@ -17,6 +17,8 @@ type replayActions struct {
 	transcript []protocol.TranscriptItem
 	selection  protocol.ModelPayload
 	turn       *protocol.TurnStatus
+	compaction *protocol.CompactionStatus
+	queue      []string
 	cwd        string
 }
 
@@ -35,7 +37,12 @@ func (a *replayActions) NewAgent(_ context.Context, _ string, _ string, cwd stri
 }
 
 func (a *replayActions) Transcript(context.Context, string) (protocol.TranscriptView, error) {
-	return protocol.TranscriptView{Items: a.transcript, Turn: a.turn}, nil
+	return protocol.TranscriptView{
+		Items:      a.transcript,
+		Turn:       a.turn,
+		Compaction: a.compaction,
+		Queue:      a.queue,
+	}, nil
 }
 
 func (a *replayActions) Reload(context.Context) (int, error) {
@@ -72,6 +79,10 @@ func (a *replayActions) CloseAgent(context.Context, string) error {
 
 func (a *replayActions) Compact(context.Context, string, string) (protocol.CompactionPayload, error) {
 	return protocol.CompactionPayload{}, nil
+}
+
+func (a *replayActions) DrainQueue(context.Context, string) (string, error) {
+	return "", nil
 }
 
 func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
