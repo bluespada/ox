@@ -28,12 +28,24 @@ func (m Models) validate() error {
 // reasoning levels the model offers; empty offers every configured level.
 type Model struct {
 	Name       string     `json:"name"`
+	Input      []string   `json:"input,omitempty"`
 	MaxContext int        `json:"maxContext,omitempty"`
 	MaxOutput  int        `json:"maxOutput,omitempty"`
 	Reasoning  *bool      `json:"reasoning,omitempty"`
 	Efforts    []string   `json:"efforts,omitempty"`
 	FastMode   bool       `json:"fastMode,omitempty"`
 	Cost       *ModelCost `json:"cost,omitempty"`
+}
+
+// ValidInput reports whether kind is in the model's declared input
+// capabilities. An empty Input means capabilities are unspecified.
+func (m *Model) ValidInput(kind string) bool {
+	for _, value := range m.Input {
+		if value == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // ModelCost holds a model's price in USD per million tokens. An absent Cost
@@ -55,6 +67,11 @@ func (c *ModelCost) validate() error {
 func (m *Model) validate() error {
 	if m.MaxContext < 0 || m.MaxOutput < 0 {
 		return fmt.Errorf("%w: negative token limit", ErrInvalidModels)
+	}
+	for _, kind := range m.Input {
+		if kind != "text" && kind != "image" {
+			return fmt.Errorf("%w: input %q is not an accepted capability", ErrInvalidModels, kind)
+		}
 	}
 	for _, level := range m.Efforts {
 		if !ValidEffort(level) {

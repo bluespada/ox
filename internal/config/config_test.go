@@ -7,6 +7,26 @@ import (
 	"testing"
 )
 
+func TestShouldDecodeInputCapabilitiesWhenDecodingModels(t *testing.T) {
+	data := []byte(`{"providers":{"p":{"models":{"m":{"input":["text","image"]}}}}}`)
+	m, err := DecodeModels(data)
+	if err != nil {
+		t.Fatalf("DecodeModels error: %v", err)
+	}
+	model := m.Providers["p"].Models["m"]
+	if !model.ValidInput("text") || !model.ValidInput("image") || model.ValidInput("audio") {
+		t.Errorf("model = %+v, want text and image input only", model)
+	}
+}
+
+func TestShouldRejectUnknownInputCapabilityWhenDecodingModels(t *testing.T) {
+	data := []byte(`{"providers":{"p":{"models":{"m":{"input":["audio"]}}}}}`)
+	_, err := DecodeModels(data)
+	if !errors.Is(err, ErrInvalidModels) {
+		t.Errorf("DecodeModels error = %v, want ErrInvalidModels", err)
+	}
+}
+
 func TestShouldParseJSONCWhenDecodingSettings(t *testing.T) {
 	data := []byte(`{
 		// default model comment
