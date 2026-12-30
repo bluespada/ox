@@ -12,7 +12,7 @@ import (
 
 func TestStorageFaults(t *testing.T) {
 	t.Run("should_reject_consume_of_closed_storage", func(t *testing.T) {
-		storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+		storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -34,7 +34,7 @@ func TestStorageFaults(t *testing.T) {
 		if err := store.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(store.Dir(), mainFileName), []byte("{broken\n"), 0o600); err != nil {
+		if err := os.WriteFile(store.Path(), []byte("{broken\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := OpenStore(root, id, testOptions()); err == nil {
@@ -51,13 +51,13 @@ func TestStorageFaults(t *testing.T) {
 	t.Run("should_poison_and_recover_only_confirmed_state_when_append_fails", func(t *testing.T) {
 		ctx := context.Background()
 		dir := t.TempDir()
-		storage, err := OpenJSONL(dir, JSONLOptions{})
+		storage, err := openTestJSONL(dir, JSONLOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		root := ConversationRecord{ID: RootConversationID}
 		commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
-		mainPath := filepath.Join(dir, mainFileName)
+		mainPath := filepath.Join(dir, testLogName)
 		confirmed, err := os.ReadFile(mainPath)
 		if err != nil {
 			t.Fatal(err)
@@ -85,7 +85,7 @@ func TestStorageFaults(t *testing.T) {
 		if err := os.WriteFile(mainPath, confirmed, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		reopened, err := OpenJSONL(dir, JSONLOptions{})
+		reopened, err := openTestJSONL(dir, JSONLOptions{})
 		if err != nil {
 			t.Fatalf("OpenJSONL() after restore error = %v", err)
 		}

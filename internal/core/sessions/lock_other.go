@@ -6,7 +6,8 @@ import "os"
 
 // fileLock is a no-op on platforms without flock.
 type fileLock struct {
-	f *os.File
+	f    *os.File
+	path string
 }
 
 func lockFile(f *os.File) (*fileLock, error) {

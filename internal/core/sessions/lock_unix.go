@@ -10,7 +10,8 @@ import (
 
 // fileLock is an exclusive advisory lock held on the session lock file.
 type fileLock struct {
-	f *os.File
+	f    *os.File
+	path string
 }
 
 func lockFile(f *os.File) (*fileLock, error) {

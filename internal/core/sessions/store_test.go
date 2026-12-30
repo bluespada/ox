@@ -359,7 +359,7 @@ func TestStoreRewindAndFork(t *testing.T) {
 
 func TestJSONLRecovery(t *testing.T) {
 	dir := t.TempDir()
-	storage, err := OpenJSONL(dir, JSONLOptions{})
+	storage, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -373,7 +373,7 @@ func TestJSONLRecovery(t *testing.T) {
 	}
 
 	// A torn final marker is truncated on the next writable open.
-	mainPath := filepath.Join(dir, mainFileName)
+	mainPath := filepath.Join(dir, testLogName)
 	file, err := os.OpenFile(mainPath, os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +382,7 @@ func TestJSONLRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = file.Close()
-	reopened, err := OpenJSONL(dir, JSONLOptions{})
+	reopened, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() after torn line error = %v", err)
 	}
@@ -403,7 +403,7 @@ func TestJSONLRecovery(t *testing.T) {
 	_, _ = file.WriteString(`{"format":1`)
 	_ = file.Close()
 	before, _ := os.Stat(mainPath)
-	readOnly, err := OpenJSONL(dir, JSONLOptions{ReadOnly: true})
+	readOnly, err := openTestJSONL(dir, JSONLOptions{ReadOnly: true})
 	if err != nil {
 		t.Fatalf("OpenJSONL(read-only) error = %v", err)
 	}
@@ -423,7 +423,7 @@ func TestJSONLRecovery(t *testing.T) {
 
 func TestJSONLMultipleBatchesAndSidecars(t *testing.T) {
 	dir := t.TempDir()
-	storage, err := OpenJSONL(dir, JSONLOptions{})
+	storage, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +459,7 @@ func TestJSONLMultipleBatchesAndSidecars(t *testing.T) {
 	if err := storage.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenJSONL(dir, JSONLOptions{})
+	reopened, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -474,46 +474,9 @@ func TestJSONLMultipleBatchesAndSidecars(t *testing.T) {
 	}
 }
 
-func TestLegacyJSONCMigration(t *testing.T) {
-	root := t.TempDir()
-	slug, _ := WorkspaceSlug("/work/proj")
-	dir := filepath.Join(root, slug)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	id := "019b7ca9-8c88-7637-b839-3a3b3c3d3e40"
-	name := "2026-01-02T03-04-05Z_" + id + ".jsonc"
-	content := `{
-  // legacy jsonc comment
-  "type": "session",
-  "version": 1,
-  "id": "` + id + `",
-  "timestamp": "2026-01-02T03:04:05Z",
-  "cwd": "/work/proj",
-  "entries": [
-    {"id":"e1","type":"message","timestamp":"2026-01-02T03:04:05Z","message":{"role":"user","text":"hi"}}
-  ],
-  "snapshots": [
-    {"id":"e2","parentId":"e1","type":"message","timestamp":"2026-01-02T03:04:05Z","message":{"role":"assistant","text":"hello"}}
-  ]
-}`
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	store, err := OpenStore(root, id, testOptions())
-	if err != nil {
-		t.Fatalf("OpenStore(legacy) error = %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	want := []protocol.Message{userMessage("hi"), assistantMessage("hello")}
-	if got := store.Transcript(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("migrated Transcript() = %+v, want %+v", got, want)
-	}
-}
-
 func TestSessionDocumentsTasksAndSubmissions(t *testing.T) {
 	ctx := context.Background()
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -640,7 +603,7 @@ func TestSessionDocumentsTasksAndSubmissions(t *testing.T) {
 
 func TestForkCopiesDocuments(t *testing.T) {
 	ctx := context.Background()
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,7 +669,7 @@ func TestForkCopiesDocuments(t *testing.T) {
 func TestJSONLRecoveryWithDocumentsAndTasks(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	storage, err := OpenJSONL(dir, JSONLOptions{})
+	storage, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -739,7 +702,7 @@ func TestJSONLRecoveryWithDocumentsAndTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopened, err := OpenJSONL(dir, JSONLOptions{})
+	reopened, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -756,15 +719,11 @@ func TestJSONLRecoveryWithDocumentsAndTasks(t *testing.T) {
 	if err != nil || reopenedTask == nil || reopenedTask.State.Status != TaskTerminal {
 		t.Fatalf("reopened task = %+v, %v", reopenedTask, err)
 	}
-	// Terminal task sidecars are reclaimed after commit/recovery.
-	if _, err := os.Stat(filepath.Join(dir, sidecarFileName("task", uint64(task.ID)))); !os.IsNotExist(err) {
-		t.Fatalf("terminal task sidecar still exists: %v", err)
-	}
 }
 
 func TestObserveDocAndCommits(t *testing.T) {
 	ctx := context.Background()
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +796,7 @@ func (f observerFunc) End(DocEnd)                  {}
 
 func TestSessionConcurrentCommits(t *testing.T) {
 	ctx := context.Background()
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

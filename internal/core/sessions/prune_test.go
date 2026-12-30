@@ -51,7 +51,7 @@ func TestShouldLoadOnlyCompactedWindowAfterReopen(t *testing.T) {
 	if entries[2].Type != EntryType(compactionKind) {
 		t.Fatalf("Entries()[2].Type = %q, want %q", entries[2].Type, compactionKind)
 	}
-	root := filepath.Dir(filepath.Dir(store.Dir()))
+	root := filepath.Dir(store.Dir())
 	id := store.ID()
 	if err := store.Close(); err != nil {
 		t.Fatalf("Close() error = %v", err)
@@ -79,6 +79,7 @@ func TestShouldLoadOnlyCompactedWindowAfterReopen(t *testing.T) {
 
 func TestShouldRemoveSupersededEntryBytesFromMainLog(t *testing.T) {
 	store := storeWithMessages(t,
+		compactionMessage(protocol.RoleUser, "first prompt"),
 		compactionMessage(protocol.RoleUser, "SUPERSEDED_SECRET_MARKER"),
 		compactionMessage(protocol.RoleAssistant, "old answer"),
 		compactionMessage(protocol.RoleUser, "kept question"),
@@ -86,7 +87,7 @@ func TestShouldRemoveSupersededEntryBytesFromMainLog(t *testing.T) {
 	if _, err := store.Compact(context.Background(), 1, &fixedSummarizer{text: "summary"}); err != nil {
 		t.Fatalf("Compact() error = %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(store.Dir(), mainFileName))
+	data, err := os.ReadFile(store.Path())
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
@@ -100,7 +101,7 @@ func TestShouldRemoveSupersededEntryBytesFromMainLog(t *testing.T) {
 
 // Pruning keeps live non-entry state that old commits created.
 func TestShouldPreserveDocumentsAndConversationsAcrossPrune(t *testing.T) {
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -126,7 +127,7 @@ func TestShouldPreserveDocumentsAndConversationsAcrossPrune(t *testing.T) {
 	if err := storage.Close(context.Background()); err != nil {
 		t.Fatalf("Close() error = %v", err)
 	}
-	reopened, err := OpenJSONL(storage.dir, JSONLOptions{})
+	reopened, err := OpenJSONL(storage.path, JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -147,7 +148,7 @@ func TestShouldPreserveDocumentsAndConversationsAcrossPrune(t *testing.T) {
 
 // Prune rejects an unknown marker and leaves the log unchanged.
 func TestShouldReturnErrEntryNotFoundWhenPruneMarkerIsNotCompaction(t *testing.T) {
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -162,21 +163,21 @@ func TestShouldReturnErrEntryNotFoundWhenPruneMarkerIsNotCompaction(t *testing.T
 }
 
 func TestShouldReturnErrEntryNotFoundWhenPruneMarkerMissing(t *testing.T) {
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
 	t.Cleanup(func() { _ = storage.Close(context.Background()) })
 	root := ConversationRecord{ID: RootConversationID}
 	commitWrites(t, storage, StorageWrite{Type: WriteConversation, Conversation: &root})
-	before, err := os.ReadFile(filepath.Join(storage.dir, mainFileName))
+	before, err := os.ReadFile(storage.path)
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
 	if err := storage.PruneCompacted(99); !errors.Is(err, ErrEntryNotFound) {
 		t.Fatalf("PruneCompacted(99) error = %v, want ErrEntryNotFound", err)
 	}
-	after, err := os.ReadFile(filepath.Join(storage.dir, mainFileName))
+	after, err := os.ReadFile(storage.path)
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
@@ -187,7 +188,7 @@ func TestShouldReturnErrEntryNotFoundWhenPruneMarkerMissing(t *testing.T) {
 
 // Pruning preserves entries appended after the compaction marker.
 func TestShouldKeepEntriesAppendedAfterCompactionMarker(t *testing.T) {
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -218,7 +219,7 @@ func TestShouldKeepEntriesAppendedAfterCompactionMarker(t *testing.T) {
 // Prune refuses read-only storage without touching disk.
 func TestShouldReturnErrReadOnlyWhenPruningReadOnlyStorage(t *testing.T) {
 	dir := t.TempDir()
-	writable, err := OpenJSONL(dir, JSONLOptions{})
+	writable, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -229,7 +230,7 @@ func TestShouldReturnErrReadOnlyWhenPruningReadOnlyStorage(t *testing.T) {
 	if err := writable.Close(context.Background()); err != nil {
 		t.Fatalf("Close() error = %v", err)
 	}
-	readOnly, err := OpenJSONL(dir, JSONLOptions{ReadOnly: true})
+	readOnly, err := openTestJSONL(dir, JSONLOptions{ReadOnly: true})
 	if err != nil {
 		t.Fatalf("OpenJSONL(read-only) error = %v", err)
 	}
@@ -251,7 +252,7 @@ func TestShouldReportPruneFailureFromCompact(t *testing.T) {
 			t.Fatalf("AppendMessage() error = %v", err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(store.Dir(), mainFileName+reclaimSuffix), []byte("{"), 0o200); err != nil {
+	if err := os.WriteFile(store.Path()+reclaimSuffix, []byte("{"), 0o200); err != nil {
 		t.Fatalf("WriteFile(reclaim) error = %v", err)
 	}
 	_, err := store.Compact(context.Background(), 1, &fixedSummarizer{text: "summary"})
@@ -263,7 +264,7 @@ func TestShouldReportPruneFailureFromCompact(t *testing.T) {
 // A torn rewrite must not replace the durable log.
 func TestShouldKeepOriginalMainLogWhenPruneRewriteFails(t *testing.T) {
 	dir := t.TempDir()
-	storage, err := OpenJSONL(dir, JSONLOptions{Fsync: true})
+	storage, err := openTestJSONL(dir, JSONLOptions{Fsync: true})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -277,21 +278,21 @@ func TestShouldKeepOriginalMainLogWhenPruneRewriteFails(t *testing.T) {
 		StorageWrite{Type: WriteEntry, Entry: &kept},
 		StorageWrite{Type: WriteEntry, Entry: &marker},
 	)
-	before, err := os.ReadFile(filepath.Join(dir, mainFileName))
+	before, err := os.ReadFile(filepath.Join(dir, testLogName))
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, mainFileName+reclaimSuffix), []byte("{"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, testLogName+reclaimSuffix), []byte("{"), 0o600); err != nil {
 		t.Fatalf("WriteFile(reclaim) error = %v", err)
 	}
-	if err := os.Chmod(filepath.Join(dir, mainFileName+reclaimSuffix), 0o200); err != nil {
+	if err := os.Chmod(filepath.Join(dir, testLogName+reclaimSuffix), 0o200); err != nil {
 		t.Fatalf("Chmod(reclaim) error = %v", err)
 	}
 	err = storage.PruneCompacted(marker.ID)
 	if err == nil || !errors.Is(err, ErrPoisoned) {
 		t.Fatalf("PruneCompacted() error = %v, want ErrPoisoned", err)
 	}
-	after, err := os.ReadFile(filepath.Join(dir, mainFileName))
+	after, err := os.ReadFile(filepath.Join(dir, testLogName))
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
@@ -307,7 +308,7 @@ func TestShouldKeepOriginalMainLogWhenPruneRewriteFails(t *testing.T) {
 	if !errors.Is(poisoned, ErrPoisoned) {
 		t.Fatalf("poisoned = %v, want ErrPoisoned", poisoned)
 	}
-	reopened, err := OpenJSONL(dir, JSONLOptions{})
+	reopened, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -319,7 +320,7 @@ func TestShouldKeepOriginalMainLogWhenPruneRewriteFails(t *testing.T) {
 
 // Pruning folds only the surviving commits into a fresh memory state.
 func TestShouldReplaySurvivingCommitsInOrderAfterPrune(t *testing.T) {
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}
@@ -339,7 +340,7 @@ func TestShouldReplaySurvivingCommitsInOrderAfterPrune(t *testing.T) {
 		t.Fatalf("in-memory Entry(old) = %+v, %v; want nil", entry, err)
 	}
 	// The conversation (1), kept entry (3) and marker (4) keep their original seqs.
-	seqs := readMainSeqs(t, filepath.Join(storage.dir, mainFileName))
+	seqs := readMainSeqs(t, storage.path)
 	if len(seqs) != 3 || seqs[0] != 1 || seqs[1] != 3 || seqs[2] != 4 {
 		t.Fatalf("surviving commit seqs = %v, want [1 3 4]", seqs)
 	}
@@ -352,7 +353,7 @@ func TestShouldReplaySurvivingCommitsInOrderAfterPrune(t *testing.T) {
 
 // A live document sidecar survives a prune because its marker keeps its seq.
 func TestShouldKeepDocumentSidecarAcrossPrune(t *testing.T) {
-	storage, err := OpenJSONL(t.TempDir(), JSONLOptions{})
+	storage, err := openTestJSONL(t.TempDir(), JSONLOptions{})
 	if err != nil {
 		t.Fatalf("OpenJSONL() error = %v", err)
 	}

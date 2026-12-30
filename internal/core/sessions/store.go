@@ -10,16 +10,26 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tailscale/hujson"
-
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/util/resolve"
 )
 
-const (
-	lockFileName    = "session.lock"
-	sessionMetaKind = "ox.session"
-)
+const sessionMetaKind = "ox.session"
+
+// sessionFilePath is the session log: root/<slug>/<id>.jsonl.
+func sessionFilePath(root, slug, sessionID string) string {
+	return filepath.Join(root, slug, sessionID+".jsonl")
+}
+
+// sessionLockPath is the open marker: root/<slug>/<id>.lock.
+func sessionLockPath(root, slug, sessionID string) string {
+	return filepath.Join(root, slug, sessionID+".lock")
+}
+
+// sessionLockPathFor returns the lock path beside a session log file.
+func sessionLockPathFor(sessionPath string) string {
+	return strings.TrimSuffix(sessionPath, ".jsonl") + ".lock"
+}
 
 // DefaultRoot returns ~/.ox/sessions.
 func DefaultRoot() (string, error) {
@@ -147,26 +157,24 @@ func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 		}
 	}
 	createdAt := now.UTC().Format(time.RFC3339Nano)
-	base := filepath.Join(root, slug, sessionDirName(createdAt, id))
-	if err := os.MkdirAll(filepath.Dir(base), 0o700); err != nil {
+	dir := filepath.Join(root, slug)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, newError(msgCreateWorkspaceDir, err)
 	}
-	if err := os.Mkdir(base, 0o700); err != nil {
-		return nil, newError(msgCreateSessionDir, err)
-	}
-	lock, err := acquireLock(filepath.Join(base, lockFileName))
+	path := sessionFilePath(root, slug, id)
+	lock, err := acquireLock(sessionLockPath(root, slug, id))
 	if err != nil {
 		return nil, err
 	}
-	storage, err := OpenJSONL(base, JSONLOptions{Fsync: opts.Fsync})
+	storage, err := OpenJSONL(path, JSONLOptions{Fsync: opts.Fsync})
 	if err != nil {
-		lock.release()
+		removeLock(sessionLockPath(root, slug, id), lock)
 		return nil, err
 	}
 	store := &Store{
 		root:            root,
-		dir:             base,
-		path:            filepath.Join(base, mainFileName),
+		dir:             dir,
+		path:            path,
 		id:              id,
 		cwd:             absCWD,
 		createdAt:       createdAt,
@@ -196,7 +204,7 @@ func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 	})
 	if err != nil {
 		_ = store.session.Close(context.Background())
-		lock.release()
+		removeLock(sessionLockPath(root, slug, id), lock)
 		return nil, err
 	}
 	storeLog.Infof("create session=%s cwd=%s", id, absCWD)
@@ -260,39 +268,30 @@ func OpenStore(root, sessionID string, opts StoreOptions) (*Store, error) {
 	if sessionID == "" {
 		return nil, newError(msgSessionIDRequired)
 	}
-	dir, legacyPath, err := findSessionDir(root, sessionID)
+	path, err := findSessionFile(root, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	if dir == "" && legacyPath != "" {
-		if opts.ReadOnly {
-			return nil, newError(msgLegacyReadOnly, sessionID)
-		}
-		migrated, err := migrateLegacySession(root, legacyPath, opts)
-		if err != nil {
-			return nil, err
-		}
-		dir = migrated
-	}
+	lockPath := sessionLockPathFor(path)
 	var lock *fileLock
 	if !opts.ReadOnly {
-		lock, err = acquireLock(filepath.Join(dir, lockFileName))
+		lock, err = acquireLock(lockPath)
 		if err != nil {
 			return nil, err
 		}
 	}
-	storage, err := OpenJSONL(dir, JSONLOptions{Fsync: opts.Fsync, ReadOnly: opts.ReadOnly})
+	storage, err := OpenJSONL(path, JSONLOptions{Fsync: opts.Fsync, ReadOnly: opts.ReadOnly})
 	if err != nil {
 		if lock != nil {
-			lock.release()
+			removeLock(lockPath, lock)
 		}
 		return nil, err
 	}
 	session := NewSession(storage, SessionOptions{Now: opts.clock})
 	store := &Store{
 		root:           root,
-		dir:            dir,
-		path:           filepath.Join(dir, mainFileName),
+		dir:            filepath.Dir(path),
+		path:           path,
 		id:             sessionID,
 		storage:        storage,
 		session:        session,
@@ -304,14 +303,14 @@ func OpenStore(root, sessionID string, opts StoreOptions) (*Store, error) {
 	if err != nil {
 		_ = session.Close(context.Background())
 		if lock != nil {
-			lock.release()
+			removeLock(lockPath, lock)
 		}
 		return nil, err
 	}
 	if meta["id"] != nil && meta["id"] != sessionID {
 		_ = session.Close(context.Background())
 		if lock != nil {
-			lock.release()
+			removeLock(lockPath, lock)
 		}
 		return nil, newError(msgIDMismatch, ErrCorrupt, meta["id"], sessionID)
 	}
@@ -377,51 +376,35 @@ func (s *Store) readMeta() (JSONObject, error) {
 	return document, nil
 }
 
-func sessionDirName(timestamp, sessionID string) string {
-	fileTimestamp := strings.NewReplacer(":", "-", ".", "-").Replace(timestamp)
-	return "session-" + fileTimestamp + "_" + sessionID
-}
-
-func findSessionDir(root, sessionID string) (dir, legacyPath string, err error) {
-	dirMatches, err := filepath.Glob(filepath.Join(root, "*", "session-*_"+sessionID))
+// findSessionFile resolves root/<slug>/<id>.jsonl under root.
+func findSessionFile(root, sessionID string) (string, error) {
+	matches, err := filepath.Glob(filepath.Join(root, "*", sessionID+".jsonl"))
 	if err != nil {
-		return "", "", newError(msgFindSession, err)
+		return "", newError(msgFindSession, err)
 	}
-	var dirs []string
-	for _, match := range dirMatches {
-		if info, statErr := os.Stat(match); statErr == nil && info.IsDir() {
-			if _, mainErr := os.Stat(filepath.Join(match, mainFileName)); mainErr == nil {
-				dirs = append(dirs, match)
-			}
+	var paths []string
+	for _, match := range matches {
+		if info, statErr := os.Stat(match); statErr == nil && info.Mode().IsRegular() {
+			paths = append(paths, match)
 		}
 	}
-	if len(dirs) > 1 {
-		return "", "", newError(msgSessionMultipleWorkspaces, ErrCorrupt, sessionID)
-	}
-	if len(dirs) == 1 {
-		return dirs[0], "", nil
-	}
-	legacyMatches, err := filepath.Glob(filepath.Join(root, "*", "*_"+sessionID+".jsonc"))
-	if err != nil {
-		return "", "", newError(msgFindSession, err)
-	}
-	switch len(legacyMatches) {
+	switch len(paths) {
 	case 0:
-		return "", "", newError(msgSessionNotFound, ErrSessionNotFound, sessionID)
+		return "", newError(msgSessionNotFound, ErrSessionNotFound, sessionID)
 	case 1:
-		return "", legacyMatches[0], nil
+		return paths[0], nil
 	default:
-		return "", "", newError(msgSessionMultipleWorkspaces, ErrCorrupt, sessionID)
+		return "", newError(msgSessionMultipleWorkspaces, ErrCorrupt, sessionID)
 	}
 }
 
 // ID returns the session's UUIDv7.
 func (s *Store) ID() string { return s.id }
 
-// Path returns the session's main.jsonl path.
+// Path returns the session's .jsonl path.
 func (s *Store) Path() string { return s.path }
 
-// Dir returns the session directory.
+// Dir returns the workspace slug directory holding the session file.
 func (s *Store) Dir() string { return s.dir }
 
 // CWD returns the session working directory.
@@ -446,11 +429,12 @@ func (s *Store) Session() *Session { return s.session }
 // Storage exposes the durable storage backend.
 func (s *Store) Storage() Storage { return s.storage }
 
-// Close closes storage and releases the exclusive lock.
+// Close closes storage and releases the exclusive lock, removing the lock file
+// so the session reads as closed.
 func (s *Store) Close() error {
 	err := s.session.Close(context.Background())
 	if s.lock != nil {
-		s.lock.release()
+		removeLock(sessionLockPathFor(s.path), s.lock)
 		s.lock = nil
 	}
 	storeLog.Infof("close session=%s err=%v", s.id, err)
@@ -861,26 +845,24 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(source.root, slug, sessionDirName(createdAt, id))
-	if err := os.MkdirAll(filepath.Dir(base), 0o700); err != nil {
+	dir := filepath.Join(source.root, slug)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Mkdir(base, 0o700); err != nil {
-		return nil, err
-	}
-	lock, err := acquireLock(filepath.Join(base, lockFileName))
+	filePath := sessionFilePath(source.root, slug, id)
+	lock, err := acquireLock(sessionLockPath(source.root, slug, id))
 	if err != nil {
 		return nil, err
 	}
-	storage, err := OpenJSONL(base, JSONLOptions{Fsync: source.opts.Fsync})
+	storage, err := OpenJSONL(filePath, JSONLOptions{Fsync: source.opts.Fsync})
 	if err != nil {
-		lock.release()
+		removeLock(sessionLockPath(source.root, slug, id), lock)
 		return nil, err
 	}
 	fork := &Store{
 		root:           source.root,
-		dir:            base,
-		path:           filepath.Join(base, mainFileName),
+		dir:            dir,
+		path:           filePath,
 		id:             id,
 		cwd:            source.cwd,
 		createdAt:      createdAt,
@@ -947,7 +929,7 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 	})
 	if err != nil {
 		_ = fork.session.Close(context.Background())
-		lock.release()
+		removeLock(sessionLockPath(source.root, slug, id), lock)
 		return nil, err
 	}
 	return fork, nil
@@ -973,6 +955,8 @@ type Summary struct {
 	// session that predates titles.
 	Title   string
 	Preview string
+	// Open reports whether another store currently holds this session's lock.
+	Open bool
 }
 
 // firstPromptTitle derives a title from the oldest visible user message, for
@@ -1014,16 +998,16 @@ func parseTimestamp(value string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, value)
 }
 
-// OpenStoreReadOnly opens a session directory directly without acquiring a lock.
-func OpenStoreReadOnly(dir, sessionID string) (*Store, error) {
-	storage, err := OpenJSONL(dir, JSONLOptions{ReadOnly: true})
+// OpenStoreReadOnly opens a session file directly without acquiring a lock.
+func OpenStoreReadOnly(path, sessionID string) (*Store, error) {
+	storage, err := OpenJSONL(path, JSONLOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	session := NewSession(storage, SessionOptions{})
 	store := &Store{
-		dir:            dir,
-		path:           filepath.Join(dir, mainFileName),
+		dir:            filepath.Dir(path),
+		path:           path,
 		id:             sessionID,
 		storage:        storage,
 		session:        session,
@@ -1168,151 +1152,4 @@ func validateTransportMessage(message *protocol.Message) error {
 		}
 	}
 	return nil
-}
-
-// legacyImport mirrors the old single-document jsonc format.
-type legacyImport struct {
-	Type          string `json:"type"`
-	Version       int    `json:"version"`
-	ID            string `json:"id"`
-	Timestamp     string `json:"timestamp"`
-	CWD           string `json:"cwd"`
-	ParentSession string `json:"parentSession,omitempty"`
-	Entries       []struct {
-		ID         string              `json:"id"`
-		Type       string              `json:"type"`
-		Message    *protocol.Message   `json:"message"`
-		Model      string              `json:"model"`
-		StopReason protocol.StopReason `json:"stopReason"`
-		Error      string              `json:"error"`
-		Usage      *protocol.Usage     `json:"usage"`
-	} `json:"entries"`
-	Snapshots []struct {
-		ID         string              `json:"id"`
-		Type       string              `json:"type"`
-		Message    *protocol.Message   `json:"message"`
-		Model      string              `json:"model"`
-		StopReason protocol.StopReason `json:"stopReason"`
-		Error      string              `json:"error"`
-		Usage      *protocol.Usage     `json:"usage"`
-	} `json:"snapshots"`
-}
-
-func migrateLegacySession(root, legacyPath string, opts StoreOptions) (string, error) {
-	data, err := os.ReadFile(legacyPath)
-	if err != nil {
-		return "", newError(msgReadLegacy, err)
-	}
-	standard, err := hujson.Standardize(data)
-	if err != nil {
-		return "", newError(msgCorruptCause, ErrCorrupt, err)
-	}
-	var document legacyImport
-	if err := json.Unmarshal(standard, &document); err != nil {
-		return "", newError(msgCorruptCause, ErrCorrupt, err)
-	}
-	if document.Type != "session" || document.Version != 1 || document.ID == "" {
-		return "", newError(msgInvalidLegacy, ErrCorrupt)
-	}
-	slug, err := WorkspaceSlug(document.CWD)
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(root, slug, sessionDirName(document.Timestamp, document.ID))
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return "", err
-	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return "", newError(msgCreateMigratedDir, err)
-	}
-	lock, err := acquireLock(filepath.Join(dir, lockFileName))
-	if err != nil {
-		return "", err
-	}
-	storage, err := OpenJSONL(dir, JSONLOptions{Fsync: opts.Fsync})
-	if err != nil {
-		lock.release()
-		return "", err
-	}
-	session := NewSession(storage, SessionOptions{Now: opts.clock})
-	allEntries := make([]struct {
-		Message    *protocol.Message
-		Model      string
-		StopReason protocol.StopReason
-		Error      string
-		Usage      *protocol.Usage
-	}, 0, len(document.Entries)+len(document.Snapshots))
-	for _, entry := range document.Entries {
-		allEntries = append(allEntries, struct {
-			Message    *protocol.Message
-			Model      string
-			StopReason protocol.StopReason
-			Error      string
-			Usage      *protocol.Usage
-		}{entry.Message, entry.Model, entry.StopReason, entry.Error, entry.Usage})
-	}
-	for _, entry := range document.Snapshots {
-		if entry.Message == nil {
-			break
-		}
-		if err := validateTransportMessage(entry.Message); err != nil {
-			break
-		}
-		allEntries = append(allEntries, struct {
-			Message    *protocol.Message
-			Model      string
-			StopReason protocol.StopReason
-			Error      string
-			Usage      *protocol.Usage
-		}{entry.Message, entry.Model, entry.StopReason, entry.Error, entry.Usage})
-	}
-	err = session.Commit(context.Background(), func(tx *Tx) error {
-		if _, err := tx.CreateRootConversation(); err != nil {
-			return err
-		}
-		for _, entry := range allEntries {
-			if entry.Message == nil {
-				continue
-			}
-			message := *entry.Message
-			if err := validateTransportMessage(&message); err != nil {
-				return err
-			}
-			if _, err := tx.AppendEntry(RootConversationID, &EntryDraft{
-				Kind:  "message",
-				Model: []protocol.Message{message},
-				Data: encodeMessageDataAt(&MessageMeta{
-					Model:      entry.Model,
-					StopReason: entry.StopReason,
-					Error:      entry.Error,
-					Usage:      entry.Usage,
-				}, opts.clock()),
-			}); err != nil {
-				return err
-			}
-		}
-		doc, err := tx.SessionDoc(sessionMetaDefinition, "", nil)
-		if err != nil {
-			return err
-		}
-		doc.Value["id"] = document.ID
-		doc.Value["cwd"] = document.CWD
-		doc.Value["createdAt"] = document.Timestamp
-		if document.ParentSession != "" {
-			doc.Value["parentSession"] = document.ParentSession
-		}
-		doc.Value["conversationId"] = float64(RootConversationID)
-		return nil
-	})
-	if err != nil {
-		_ = session.Close(context.Background())
-		lock.release()
-		return "", err
-	}
-	if err := session.Close(context.Background()); err != nil {
-		lock.release()
-		return "", err
-	}
-	lock.release()
-	return dir, nil
 }

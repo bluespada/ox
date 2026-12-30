@@ -136,31 +136,32 @@ func (c *Catalog) loop() {
 	settle := func() {
 		switch {
 		case entries == nil || rescan:
-			dirs := listDirs(c.root)
-			fresh := readSummaries(dirs)
+			files := listSessionFiles(c.root)
+			fresh := readSummaries(files)
 			entries = fresh
 			dirty = map[string]bool{}
-			for _, dir := range dirs {
-				if _, ok := fresh[dir]; !ok {
-					// A directory without main.jsonl yet stays dirty so a
-					// read retries it once the file appears.
-					dirty[dir] = true
+			for _, path := range files {
+				if _, ok := fresh[path]; !ok {
+					// A session file that cannot be read yet stays dirty so a
+					// read retries it once it becomes readable.
+					dirty[path] = true
 				}
 			}
 			rescan = false
 			c.watchTree()
 		case len(dirty) > 0:
-			dirs := make([]string, 0, len(dirty))
-			for dir := range dirty {
-				dirs = append(dirs, dir)
+			files := make([]string, 0, len(dirty))
+			for path := range dirty {
+				files = append(files, path)
 			}
 			dirty = map[string]bool{}
-			for dir, summary := range readSummaries(dirs) {
-				entries[dir] = summary
+			fresh := readSummaries(files)
+			for path, summary := range fresh {
+				entries[path] = summary
 			}
-			for _, dir := range dirs {
-				if _, ok := entries[dir]; !ok {
-					delete(entries, dir)
+			for _, path := range files {
+				if _, ok := fresh[path]; !ok {
+					delete(entries, path)
 				}
 			}
 		default:
@@ -231,22 +232,26 @@ func (c *Catalog) mark(event fsnotify.Event, dirty map[string]bool) bool {
 		}
 		return true
 	case 2:
-		// A session directory appeared or went away.
-		if isSessionDir(event.Name) && event.Op&(fsnotify.Create|fsnotify.Rename) != 0 {
-			_ = c.fw.Add(event.Name)
+		// A session file appeared, changed or vanished.
+		base := filepath.Base(event.Name)
+		if strings.HasSuffix(base, ".jsonl") {
+			dirty[filepath.Join(c.root, parts[0], base)] = true
+			return false
+		}
+		// A lock file only toggles the open flag on its sibling session.
+		if strings.HasSuffix(base, ".lock") {
+			dirty[filepath.Join(c.root, parts[0], strings.TrimSuffix(base, ".lock")+".jsonl")] = true
+			return false
 		}
 		return true
-	case 3:
-		// A write inside a session marks only that session.
-		dirty[filepath.Join(c.root, parts[0], parts[1])] = true
 	}
 	return false
 }
 
-// watchTree adds watches on the root, every workspace directory, and every
-// session directory so creations and writes anywhere under root are seen. When
-// the root does not exist yet the nearest existing ancestor is watched; its
-// event marks the cache stale and the next read re-arms the watch.
+// watchTree adds watches on the root and every workspace directory so
+// creations and writes anywhere under root are seen. When the root does not
+// exist yet the nearest existing ancestor is watched; its event marks the
+// cache stale and the next read re-arms the watch.
 func (c *Catalog) watchTree() {
 	if err := c.fw.Add(c.root); err != nil {
 		if ancestor := nearestExistingDir(filepath.Dir(c.root)); ancestor != "" {
@@ -256,11 +261,6 @@ func (c *Catalog) watchTree() {
 	}
 	for _, ws := range childDirs(c.root) {
 		_ = c.fw.Add(ws)
-		for _, sessionDir := range childDirs(ws) {
-			if isSessionDir(sessionDir) {
-				_ = c.fw.Add(sessionDir)
-			}
-		}
 	}
 }
 
@@ -278,10 +278,6 @@ func nearestExistingDir(dir string) string {
 	}
 }
 
-func isSessionDir(path string) bool {
-	return strings.HasPrefix(filepath.Base(path), "session-")
-}
-
 // childDirs lists the directory children of dir, empty when dir is unreadable.
 func childDirs(dir string) []string {
 	entries, err := os.ReadDir(dir)
@@ -297,13 +293,13 @@ func childDirs(dir string) []string {
 	return dirs
 }
 
-// readSummaries reads each session directory's summary in parallel.
-func readSummaries(dirs []string) map[string]Summary {
-	out := make(map[string]Summary, len(dirs))
-	if len(dirs) == 0 {
+// readSummaries reads each session file's summary in parallel.
+func readSummaries(files []string) map[string]Summary {
+	out := make(map[string]Summary, len(files))
+	if len(files) == 0 {
 		return out
 	}
-	workers := min(max(runtime.GOMAXPROCS(0), 1), len(dirs), maxListWorkers)
+	workers := min(max(runtime.GOMAXPROCS(0), 1), len(files), maxListWorkers)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	work := make(chan string)
@@ -311,17 +307,17 @@ func readSummaries(dirs []string) map[string]Summary {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for dir := range work {
-				if summary, ok := readSummary(dir); ok {
+			for path := range work {
+				if summary, ok := readSummary(path); ok {
 					mu.Lock()
-					out[dir] = summary
+					out[path] = summary
 					mu.Unlock()
 				}
 			}
 		}()
 	}
-	for _, dir := range dirs {
-		work <- dir
+	for _, path := range files {
+		work <- path
 	}
 	close(work)
 	wg.Wait()

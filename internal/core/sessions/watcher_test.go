@@ -103,9 +103,9 @@ func TestShouldDropADeletedSessionFromTheCatalog(t *testing.T) {
 	if len(summariesOf(catalog)) != 1 {
 		t.Fatalf("Summaries() = %+v, want the session initially", summariesOf(catalog))
 	}
-	matches := listDirs(root)
+	matches := listSessionFiles(root)
 	if len(matches) != 1 {
-		t.Fatalf("listDirs() = %v, want one session directory", matches)
+		t.Fatalf("listSessionFiles() = %v, want one session file", matches)
 	}
 	if err := os.RemoveAll(matches[0]); err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestShouldDropADeletedSessionFromTheCatalog(t *testing.T) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("Summaries() still has %q after its directory was removed", id)
+			t.Fatalf("Summaries() still has %q after its file was removed", id)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

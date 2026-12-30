@@ -13,7 +13,7 @@ import (
 
 func TestShouldLeaveContextUntouchedWhenCheckpointCommitFails(t *testing.T) {
 	dir := t.TempDir()
-	storage, err := OpenJSONL(dir, JSONLOptions{})
+	storage, err := openTestJSONL(dir, JSONLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestShouldLeaveContextUntouchedWhenCheckpointCommitFails(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mainPath := filepath.Join(store.Dir(), mainFileName)
+	mainPath := store.Path()
 	confirmed, err := os.ReadFile(mainPath)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestShouldLeaveContextUntouchedWhenCheckpointCommitFails(t *testing.T) {
 	if err := os.WriteFile(mainPath, confirmed, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sessionsRoot := filepath.Dir(filepath.Dir(store.Dir()))
+	sessionsRoot := filepath.Dir(store.Dir())
 	id := store.ID()
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
