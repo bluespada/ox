@@ -19,42 +19,18 @@ func resetSessions(t *testing.T) {
 	tuistate.Sessions.Set(tuistate.SessionsState{})
 }
 
-func TestShouldOpenResumePickerWithRowsFromTheServer(t *testing.T) {
+func TestShouldFetchEverySessionOnceAndFilterByScopeOnTheClient(t *testing.T) {
 	resetSessions(t)
 	mem, hub, server := startTestServer(t)
 	fake := newPoolFake()
 	fake.useHub(hub)
 	fake.sessionSummaries = []protocol.SessionSummary{
-		{ID: "s-old", Title: "fix the parser", Model: "anthropic/claude", Effort: "high", Age: "2h"},
-		{ID: "s-new", Title: "write docs", Model: "openai/gpt", Effort: "low", Age: "3d"},
+		{ID: "s-here", CWD: "/work/here", Title: "fix the parser", Model: "anthropic/claude", Effort: "high", Age: "2h"},
+		{ID: "s-away", CWD: "/work/away", Title: "write docs", Model: "openai/gpt", Effort: "low", Age: "3d"},
 	}
 	server.RegisterActions(fake)
 	app := NewTUI(&Options{Dial: testDialer(mem)})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	app.subscribe(ctx)
-	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
-
-	app.execCommand(protocol.TopicSessionsPicker, "")
-	waitFor(t, "sessions rows", func() bool { return len(tuistate.Sessions.Get().Items) == 2 })
-
-	state := tuistate.Sessions.Get()
-	if !state.Open || state.Tab != 0 {
-		t.Fatalf("state = %+v, want the picker open on the this-folder tab", state)
-	}
-	if fake.sessionsTab != 0 || fake.sessionsLimit != sessionsLimit {
-		t.Fatalf("Sessions() called with tab=%d limit=%d, want tab 0 limit %d", fake.sessionsTab, fake.sessionsLimit, sessionsLimit)
-	}
-}
-
-func TestShouldSwitchResumeScopeTabAndRefetch(t *testing.T) {
-	resetSessions(t)
-	mem, hub, server := startTestServer(t)
-	fake := newPoolFake()
-	fake.useHub(hub)
-	fake.sessionSummaries = []protocol.SessionSummary{{ID: "s-old", Title: "fix the parser", Age: "2h"}}
-	server.RegisterActions(fake)
-	app := NewTUI(&Options{Dial: testDialer(mem)})
+	tuistate.UI.Update(func(s *tuistate.UIState) { s.CWD = "/work/here" })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)
@@ -62,9 +38,48 @@ func TestShouldSwitchResumeScopeTabAndRefetch(t *testing.T) {
 
 	app.execCommand(protocol.TopicSessionsPicker, "")
 	waitFor(t, "sessions rows", func() bool { return len(tuistate.Sessions.Get().Items) == 1 })
+
+	state := tuistate.Sessions.Get()
+	if !state.Open || state.Tab != 0 {
+		t.Fatalf("state = %+v, want the picker open on the this-folder tab", state)
+	}
+	if len(state.All) != 2 || state.Items[0].ID != "s-here" {
+		t.Fatalf("state = %+v, want every row cached and only the current folder visible", state)
+	}
+	calls := fake.sessionsCalls
 	app.handleKey(ranch.Key{Code: ranch.KeyTab})
-	waitFor(t, "scope tab", func() bool { return tuistate.Sessions.Get().Tab == 1 })
-	waitFor(t, "refetch", func() bool { return fake.sessionsTab == 1 })
+	if got := tuistate.Sessions.Get(); got.Tab != 1 || len(got.Items) != 2 {
+		t.Fatalf("state after Tab = %+v, want all workspaces with both rows", got)
+	}
+	if fake.sessionsCalls != calls {
+		t.Fatalf("Sessions() called %d times, want no refetch on a tab switch", fake.sessionsCalls-calls)
+	}
+}
+
+func TestShouldFilterCachedSessionsByPassedQuery(t *testing.T) {
+	resetSessions(t)
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	fake.sessionSummaries = []protocol.SessionSummary{
+		{ID: "s-here", CWD: "/work/here", Title: "fix the parser", Age: "2h"},
+		{ID: "s-away", CWD: "/work/away", Title: "write docs", Age: "3d"},
+	}
+	server.RegisterActions(fake)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	tuistate.UI.Update(func(s *tuistate.UIState) { s.CWD = "/work/here" })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
+
+	app.execCommand(protocol.TopicSessionsPicker, "DOCS")
+	waitFor(t, "sessions rows", func() bool { return len(tuistate.Sessions.Get().All) == 2 })
+	app.handleKey(ranch.Key{Code: ranch.KeyTab})
+	items := tuistate.Sessions.Get().Items
+	if len(items) != 1 || items[0].ID != "s-away" {
+		t.Fatalf("Items = %+v, want the away session matching DOCS across all workspaces", items)
+	}
 }
 
 func TestShouldResumeTheSelectedSessionOnEnter(t *testing.T) {
@@ -73,11 +88,12 @@ func TestShouldResumeTheSelectedSessionOnEnter(t *testing.T) {
 	fake := newPoolFake()
 	fake.useHub(hub)
 	fake.sessionSummaries = []protocol.SessionSummary{
-		{ID: "s-old", Title: "fix the parser", Age: "2h"},
-		{ID: "s-new", Title: "write docs", Age: "3d"},
+		{ID: "s-old", CWD: "/work/here", Title: "fix the parser", Age: "2h"},
+		{ID: "s-new", CWD: "/work/here", Title: "write docs", Age: "3d"},
 	}
 	server.RegisterActions(fake)
 	app := NewTUI(&Options{Dial: testDialer(mem)})
+	tuistate.UI.Update(func(s *tuistate.UIState) { s.CWD = "/work/here" })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.subscribe(ctx)

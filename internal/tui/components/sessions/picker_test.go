@@ -26,7 +26,7 @@ func TestShouldRenderSessionsWithTitleModelEffortAndAge(t *testing.T) {
 	h := rentest.Render(t, picker, rentest.Size{Width: 70, Height: 10})
 	defer h.Close()
 
-	if !h.WaitText("This folder") || !h.WaitText("All sessions") {
+	if !h.WaitText("This folder") || !h.WaitText("All workspaces") {
 		t.Fatalf("screen = %q, want the scope tabs", h.Text())
 	}
 	if strings.Contains(h.Text(), "Sessions") {

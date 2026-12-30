@@ -1,5 +1,5 @@
 // Package sessions renders the /resume picker: a tab bar choosing the scope
-// and the stored sessions as single rows of title, model, effort, and age.
+// and the stored sessions as single rows of title and metadata.
 package sessions
 
 import (
@@ -22,10 +22,10 @@ const (
 	TabAll        = 1
 )
 
-var tabLabels = []string{"This folder", "All sessions"}
+var tabLabels = []string{"This folder", "All workspaces"}
 
 // Picker renders the session picker from the shared state store. OnTab is
-// called when a tab button is clicked; the app refetches the rows.
+// called when a tab button is clicked; the app refilters the cached rows.
 type Picker struct {
 	OnTab  func(int)
 	cursor *ranch.Store[int]
@@ -92,13 +92,13 @@ func (p *Picker) Render() ranch.Element {
 		Children: []ranch.Element{
 			ranch.Box{
 				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Width: inset, Gap: 1},
-				Children: []ranch.Element{tabs, p.body(state, &colors)},
+				Children: []ranch.Element{tabs, p.body(state, &colors, inset)},
 			},
 		},
 	}
 }
 
-func (p *Picker) body(state tuistate.SessionsState, colors *uikit.Colors) ranch.Element {
+func (p *Picker) body(state tuistate.SessionsState, colors *uikit.Colors, inner int) ranch.Element {
 	if len(state.Items) == 0 {
 		return ranch.Text{
 			Style: ranch.TextStyle{Color: colors.Muted},
@@ -106,6 +106,10 @@ func (p *Picker) body(state tuistate.SessionsState, colors *uikit.Colors) ranch.
 		}
 	}
 	cursor := ranch.Use(p.cursor, func(v *int) int { return *v })
+	// cwd only tells rows apart across workspaces; inside one workspace every
+	// row shares it.
+	showCWD := state.Tab == TabAll
+	budget := max(inner-markerWidth-gapWidth-minTitle, 0)
 	return ranch.ListView{
 		Style:        ranch.ScrollStyle{Height: min(len(state.Items), maxRows)},
 		RowHeight:    1,
@@ -117,7 +121,7 @@ func (p *Picker) body(state tuistate.SessionsState, colors *uikit.Colors) ranch.
 			if i < 0 || i >= len(state.Items) {
 				return nil
 			}
-			return row(state.Items[i], i == cursor, colors)
+			return row(state.Items[i], i == cursor, colors, showCWD, budget)
 		},
 	}
 }
@@ -166,10 +170,146 @@ func display(value string) string {
 	return value
 }
 
+const (
+	// markerWidth leaves room for the selection marker and its gap before the
+	// title.
+	markerWidth = 2
+	// gapWidth is the gap between the title and the metadata cluster.
+	gapWidth = 1
+	// minTitle is the narrowest title column worth showing; below it the
+	// metadata drops instead.
+	minTitle = 16
+
+	maxCWDWidth    = 24
+	maxModelWidth  = 28
+	maxEffortWidth = 8
+	sepWidth       = 3 // " · "
+)
+
+// metaColumns is the metadata shown on a row after dropping what no longer
+// fits the available width. The drop order is effort first, then model, then
+// cwd shrunk to its basename and finally dropped; age stays longest because
+// it is the smallest column and the tiebreaker between equal titles.
+type metaColumns struct {
+	cwd    string
+	model  string
+	effort string
+	age    string
+}
+
+func pickColumns(item protocol.SessionSummary, showCWD bool, budget int) []string {
+	age := item.Age
+	effort := display(item.Effort)
+	model := display(item.Model)
+	cwd := ""
+	if showCWD && item.CWD != "" {
+		cwd = clipLeft(shortPath(item.CWD), maxCWDWidth)
+	}
+	effort = clip(effort, maxEffortWidth)
+	model = clip(model, maxModelWidth)
+	age = clip(age, 8)
+	candidates := [][]string{
+		joinColumns(cwd, model, effort, age),
+		joinColumns(cwd, model, "", age),
+		joinColumns(cwd, "", "", age),
+		joinColumns("", "", "", age),
+		joinColumns("", "", "", ""),
+	}
+	for _, parts := range candidates {
+		if metaWidth(parts) <= budget {
+			return parts
+		}
+	}
+	return nil
+}
+
+func joinColumns(cwd, model, effort, age string) []string {
+	parts := make([]string, 0, 4)
+	for _, part := range []string{cwd, model, effort, age} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return parts
+}
+
+func metaWidth(parts []string) int {
+	if len(parts) == 0 {
+		return 0
+	}
+	width := sepWidth * (len(parts) - 1)
+	for _, part := range parts {
+		width += ranch.StringWidth(part)
+	}
+	return width
+}
+
+// clip cuts value to width columns, ending with an ellipsis when it had to.
+func clip(value string, width int) string {
+	if ranch.StringWidth(value) <= width {
+		return value
+	}
+	if width <= 1 {
+		return "…"
+	}
+	runes := []rune(value)
+	out := make([]rune, 0, len(runes))
+	used := 0
+	for _, r := range runes {
+		w := ranch.StringWidth(string(r))
+		if used+w > width-1 {
+			break
+		}
+		out = append(out, r)
+		used += w
+	}
+	return string(out) + "…"
+}
+
+// clipLeft cuts a path from the head so the identifying tail survives:
+// /home/me/projects/ox becomes …/projects/ox.
+func clipLeft(path string, width int) string {
+	if ranch.StringWidth(path) <= width {
+		return path
+	}
+	if width <= 1 {
+		return "…"
+	}
+	runes := []rune(path)
+	used := 1 // the ellipsis
+	start := len(runes)
+	for start > 0 {
+		w := ranch.StringWidth(string(runes[start-1]))
+		if used+w > width {
+			break
+		}
+		used += w
+		start--
+	}
+	return "…" + string(runes[start:])
+}
+
+// shortPath cuts a path to a few trailing segments with a leading ellipsis:
+// /home/me/Workspaces/ox becomes `…/Workspaces/ox`.
+const shortPathSegments = 2
+
+func shortPath(path string) string {
+	parts := strings.Split(strings.TrimSuffix(path, "/"), "/")
+	// A leading empty segment is the root slash and does not count.
+	drop := len(parts) - shortPathSegments
+	if parts[0] == "" {
+		drop--
+	}
+	if drop <= 0 {
+		return path
+	}
+	return "…/" + strings.Join(parts[len(parts)-shortPathSegments:], "/")
+}
+
 // row lays one session out as a flexible row: the marker and title on the
 // left, the metadata cluster on the right. The title shrinks with an ellipsis
 // when the row is narrow; the metadata keeps its natural width.
-func row(item protocol.SessionSummary, selected bool, colors *uikit.Colors) ranch.Element {
+func row(item protocol.SessionSummary, selected bool, colors *uikit.Colors, showCWD bool, budget int) ranch.Element {
 	marker := ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Width: 1}}
 	titleStyle := ranch.TextStyle{
 		Color: colors.Foreground,
@@ -185,24 +325,28 @@ func row(item protocol.SessionSummary, selected bool, colors *uikit.Colors) ranc
 	if selected {
 		metaStyle.Color = colors.Secondary
 	}
-	meta := ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1, Shrink: 0},
-		Children: []ranch.Element{
-			ranch.Text{Style: metaStyle, Child: display(item.Model)},
-			ranch.Text{Style: metaStyle, Child: "·"},
-			ranch.Text{Style: metaStyle, Child: display(item.Effort)},
-			ranch.Text{Style: metaStyle, Child: "·"},
-			ranch.Text{Style: metaStyle, Child: item.Age},
+	children := []ranch.Element{
+		marker,
+		ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Grow: 1, Shrink: 1, MinWidth: minTitle},
+			Children: []ranch.Element{ranch.Text{Style: titleStyle, Child: Title(item)}},
 		},
 	}
+	if parts := pickColumns(item, showCWD, budget); len(parts) > 0 {
+		nodes := make([]ranch.Element, 0, len(parts)*2-1)
+		for i, part := range parts {
+			if i > 0 {
+				nodes = append(nodes, ranch.Text{Style: metaStyle, Child: "·"})
+			}
+			nodes = append(nodes, ranch.Text{Style: metaStyle, Child: part})
+		}
+		children = append(children, ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1, Shrink: 0},
+			Children: nodes,
+		})
+	}
 	return ranch.Box{
-		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Justify: ranch.JustifySpaceBetween, Gap: 1},
-		Children: []ranch.Element{
-			ranch.Box{
-				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1, Grow: 1, Shrink: 1, MinWidth: 8},
-				Children: []ranch.Element{marker, ranch.Text{Style: titleStyle, Child: Title(item)}},
-			},
-			meta,
-		},
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Justify: ranch.JustifySpaceBetween, Gap: 1},
+		Children: children,
 	}
 }

@@ -2,42 +2,40 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/bluespada/ranch"
 
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tui/commands"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
-const (
-	sessionsTimeout = 5 * time.Second
-	// sessionsLimit caps the rows one fetch returns; the picker windows the
-	// list so a long history stays readable.
-	sessionsLimit = 100
-)
+const sessionsTimeout = 5 * time.Second
 
-// openResume shows the picker on the selected tab and fetches its rows,
-// filtered by query. The footer shows the picker hints while it is open.
+// openResume shows the picker and fetches every stored session once. The
+// scope tab and the query filter the cached list on the client, so switching
+// tabs never hits the server again.
 func (a *App) openResume(query string) {
-	tab := tuistate.Sessions.Get().Tab
 	a.closeCompletions()
 	tuistate.Sessions.Update(func(s *tuistate.SessionsState) {
 		s.Open = true
 		s.Query = query
-		s.Items = nil
 		s.Loading = true
 		s.Error = ""
+		s.Items = filterSessions(s.All, s.Tab, tuistate.UI.Get().CWD, query)
 	})
 	a.shell.Sessions.Select(0)
 	statusline.SetOverlay(commands.ResumeHints())
-	a.fetchSessions(tab, query)
+	a.fetchSessions()
 }
 
-// fetchSessions asks the server for the picker rows of tab and fills the
-// state. A newer fetch supersedes a pending one, so only the last reply wins.
-func (a *App) fetchSessions(tab int, query string) {
+// fetchSessions asks the server for every stored session and refills the
+// filtered rows from the cache. A newer fetch supersedes a pending one, so
+// only the last reply wins.
+func (a *App) fetchSessions() {
 	client := a.currentClient()
 	sessionID := a.sessionID()
 	if client == nil || sessionID == "" {
@@ -48,26 +46,27 @@ func (a *App) fetchSessions(tab int, query string) {
 	ranch.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sessionsTimeout)
 		defer cancel()
-		items, err := client.Sessions(ctx, sessionID, tab, query, sessionsLimit)
+		all, err := client.Sessions(ctx, sessionID)
 		if a.sessionsSeq.Load() != seq {
 			return
 		}
 		tuistate.Sessions.Update(func(s *tuistate.SessionsState) {
 			s.Loading = false
 			if err != nil {
-				s.Items = nil
 				s.Error = err.Error()
+				s.Items = filterSessions(s.All, s.Tab, tuistate.UI.Get().CWD, s.Query)
 				return
 			}
 			s.Error = ""
-			s.Items = items
+			s.All = all
+			s.Items = filterSessions(s.All, s.Tab, tuistate.UI.Get().CWD, s.Query)
 		})
 		a.shell.Sessions.Select(0)
 	})
 }
 
-// switchResumeTab moves the picker to tab and refetches its rows with the
-// same query, so a /resume filter survives a scope change.
+// switchResumeTab moves the picker to tab and filters the cached rows with
+// the same query, so a /resume filter survives a scope change.
 func (a *App) switchResumeTab(tab int) {
 	state := tuistate.Sessions.Get()
 	if !state.Open || state.Tab == tab {
@@ -75,12 +74,37 @@ func (a *App) switchResumeTab(tab int) {
 	}
 	tuistate.Sessions.Update(func(s *tuistate.SessionsState) {
 		s.Tab = tab
-		s.Items = nil
-		s.Loading = true
-		s.Error = ""
+		s.Items = filterSessions(s.All, tab, tuistate.UI.Get().CWD, s.Query)
 	})
 	a.shell.Sessions.Select(0)
-	a.fetchSessions(tab, state.Query)
+}
+
+// filterSessions narrows the cached rows to one scope tab and query. Tab 0
+// keeps the sessions of cwd; TabAll keeps every workspace. The query matches
+// ID, cwd, title, or preview case-insensitively, the same fields the server
+// search matched.
+func filterSessions(all []protocol.SessionSummary, tab int, cwd, query string) []protocol.SessionSummary {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	out := make([]protocol.SessionSummary, 0, len(all))
+	for _, item := range all {
+		if tab != 1 && cwd != "" && item.CWD != cwd {
+			continue
+		}
+		if needle != "" && !sessionMatches(item, needle) {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func sessionMatches(item protocol.SessionSummary, needle string) bool {
+	for _, field := range []string{item.ID, item.CWD, item.Title, item.Preview} {
+		if strings.Contains(strings.ToLower(field), needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // moveResume shifts the picker cursor by delta, clamped to the rows.
