@@ -95,3 +95,16 @@ func TestShouldReturnNoCandidatesForMissingOrStubSources(t *testing.T) {
 		t.Fatalf("stub Complete(#) = %+v, want none", got)
 	}
 }
+func TestShouldSkipTheListWhenOnlyTheQueryOrSelectionChanges(t *testing.T) {
+	items := []Item{{Value: "/help"}}
+	prev := State{Query: Query{Text: "he"}, Items: items, Selected: 0}
+	next := State{Query: Query{Text: "hel"}, Items: items, Selected: 0}
+	if !sameItems(prev.Items, next.Items) {
+		t.Fatal("sameItems = false, want true when the Items array is unchanged")
+	}
+
+	changed := State{Query: Query{Text: "he"}, Items: []Item{{Value: "/model"}}}
+	if sameItems(next.Items, changed.Items) {
+		t.Fatal("sameItems = true, want false when the Items array was replaced")
+	}
+}

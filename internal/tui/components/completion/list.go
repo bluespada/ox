@@ -19,6 +19,17 @@ type List struct {
 	offset *ranch.Store[int]
 }
 
+// sameItems compares two candidate slices by backing array. The menu replaces
+// the slice on every write (Open, Set, Close), so an unchanged list keeps the
+// same array and the picker scope stays clean while the query or selection
+// changes.
+func sameItems(a, b []Item) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return len(a) == 0 || &a[0] == &b[0]
+}
+
 // NewList returns a list over the shared picker state.
 func NewList(state *ranch.Store[State]) *List {
 	if state == nil {
@@ -38,13 +49,12 @@ func (l *List) Select(row int) {
 
 // Render implements ranch.Component.
 func (l *List) Render() ranch.Element {
-	state := l.state.Use()
-	if len(state.Items) == 0 {
+	items := ranch.UseEqual(l.state, func(s *State) []Item { return s.Items }, sameItems)
+	if len(items) == 0 {
 		return nil
 	}
 	colors := uikit.UseColors()
-	items := state.Items
-	cursor := l.cursor.Get()
+	cursor := ranch.Use(l.cursor, func(v *int) int { return *v })
 	column := nameColumn(items, max(ranch.TerminalSize().Width, 1))
 	list := ranch.ListView{
 		Style:        ranch.ScrollStyle{Height: min(len(items), maxRows)},
