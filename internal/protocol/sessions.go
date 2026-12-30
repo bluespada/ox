@@ -4,6 +4,7 @@ package protocol
 type SessionSummary struct {
 	ID      string `json:"id"`
 	CWD     string `json:"cwd,omitempty"`
+	Title   string `json:"title,omitempty"`
 	Preview string `json:"preview,omitempty"`
 	Age     string `json:"age,omitempty"`
 	Entries int    `json:"entries,omitempty"`

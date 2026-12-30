@@ -277,6 +277,36 @@ func (p *agentPool) Mentions(_ context.Context, sessionID, query string, limit i
 	return out, nil
 }
 
+// Sessions implements transport.Actions: it lists the stored sessions for the
+// resume picker, filtered to the session's workspace when tab is 0 and across
+// every workspace otherwise, matching query and capped at limit rows. Age is
+// rendered relative to now.
+func (p *agentPool) Sessions(_ context.Context, sessionID string, tab int, query string, limit int) ([]protocol.SessionSummary, error) {
+	p.mu.RLock()
+	svc := p.agents[sessionID]
+	p.mu.RUnlock()
+	if svc == nil {
+		return nil, errors.New("app: unknown session " + sessionID)
+	}
+	rows := svc.sessions.Search(tab, query, limit)
+	now := time.Now()
+	out := make([]protocol.SessionSummary, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, protocol.SessionSummary{
+			ID:      row.ID,
+			CWD:     row.CWD,
+			Title:   row.Title,
+			Preview: row.Preview,
+			Age:     sessions.Age(row.UpdatedAt, now),
+			Entries: row.Entries,
+			Turns:   row.Turns,
+			Model:   row.Model,
+			Effort:  row.Effort,
+		})
+	}
+	return out, nil
+}
+
 // SetModel implements transport.Actions: it validates the session's model ref
 // and effort level, saves the resolved pair on the session, publishes it on
 // the session channel, and returns it. An empty model or effort falls back to

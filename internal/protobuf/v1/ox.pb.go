@@ -2036,6 +2036,226 @@ func (x *CompactResponse) GetDropRows() int64 {
 	return 0
 }
 
+type SessionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Tab           int32                  `protobuf:"varint,2,opt,name=tab,proto3" json:"tab,omitempty"`
+	Query         string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
+	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionsRequest) Reset() {
+	*x = SessionsRequest{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionsRequest) ProtoMessage() {}
+
+func (x *SessionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionsRequest.ProtoReflect.Descriptor instead.
+func (*SessionsRequest) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *SessionsRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionsRequest) GetTab() int32 {
+	if x != nil {
+		return x.Tab
+	}
+	return 0
+}
+
+func (x *SessionsRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *SessionsRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type SessionSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Cwd           string                 `protobuf:"bytes,2,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Preview       string                 `protobuf:"bytes,4,opt,name=preview,proto3" json:"preview,omitempty"`
+	Age           string                 `protobuf:"bytes,5,opt,name=age,proto3" json:"age,omitempty"`
+	Entries       int32                  `protobuf:"varint,6,opt,name=entries,proto3" json:"entries,omitempty"`
+	Turns         int32                  `protobuf:"varint,7,opt,name=turns,proto3" json:"turns,omitempty"`
+	Model         string                 `protobuf:"bytes,8,opt,name=model,proto3" json:"model,omitempty"`
+	Effort        string                 `protobuf:"bytes,9,opt,name=effort,proto3" json:"effort,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionSummary) Reset() {
+	*x = SessionSummary{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionSummary) ProtoMessage() {}
+
+func (x *SessionSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionSummary.ProtoReflect.Descriptor instead.
+func (*SessionSummary) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *SessionSummary) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetPreview() string {
+	if x != nil {
+		return x.Preview
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetAge() string {
+	if x != nil {
+		return x.Age
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetEntries() int32 {
+	if x != nil {
+		return x.Entries
+	}
+	return 0
+}
+
+func (x *SessionSummary) GetTurns() int32 {
+	if x != nil {
+		return x.Turns
+	}
+	return 0
+}
+
+func (x *SessionSummary) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetEffort() string {
+	if x != nil {
+		return x.Effort
+	}
+	return ""
+}
+
+type SessionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sessions      []*SessionSummary      `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionsResponse) Reset() {
+	*x = SessionsResponse{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionsResponse) ProtoMessage() {}
+
+func (x *SessionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionsResponse.ProtoReflect.Descriptor instead.
+func (*SessionsResponse) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *SessionsResponse) GetSessions() []*SessionSummary {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
 type DrainQueueRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -2045,7 +2265,7 @@ type DrainQueueRequest struct {
 
 func (x *DrainQueueRequest) Reset() {
 	*x = DrainQueueRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[35]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2057,7 +2277,7 @@ func (x *DrainQueueRequest) String() string {
 func (*DrainQueueRequest) ProtoMessage() {}
 
 func (x *DrainQueueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[35]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2070,7 +2290,7 @@ func (x *DrainQueueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainQueueRequest.ProtoReflect.Descriptor instead.
 func (*DrainQueueRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{35}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *DrainQueueRequest) GetSessionId() string {
@@ -2089,7 +2309,7 @@ type DrainQueueResponse struct {
 
 func (x *DrainQueueResponse) Reset() {
 	*x = DrainQueueResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[36]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2101,7 +2321,7 @@ func (x *DrainQueueResponse) String() string {
 func (*DrainQueueResponse) ProtoMessage() {}
 
 func (x *DrainQueueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[36]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2114,7 +2334,7 @@ func (x *DrainQueueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainQueueResponse.ProtoReflect.Descriptor instead.
 func (*DrainQueueResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{36}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *DrainQueueResponse) GetText() string {
@@ -2284,7 +2504,25 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\rtokens_before\x18\x01 \x01(\x03R\ftokensBefore\x12!\n" +
 	"\ftokens_after\x18\x02 \x01(\x03R\vtokensAfter\x12\x18\n" +
 	"\asummary\x18\x03 \x01(\tR\asummary\x12\x1b\n" +
-	"\tdrop_rows\x18\x04 \x01(\x03R\bdropRows\"2\n" +
+	"\tdrop_rows\x18\x04 \x01(\x03R\bdropRows\"n\n" +
+	"\x0fSessionsRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x10\n" +
+	"\x03tab\x18\x02 \x01(\x05R\x03tab\x12\x14\n" +
+	"\x05query\x18\x03 \x01(\tR\x05query\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\"\xd2\x01\n" +
+	"\x0eSessionSummary\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x10\n" +
+	"\x03cwd\x18\x02 \x01(\tR\x03cwd\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x18\n" +
+	"\apreview\x18\x04 \x01(\tR\apreview\x12\x10\n" +
+	"\x03age\x18\x05 \x01(\tR\x03age\x12\x18\n" +
+	"\aentries\x18\x06 \x01(\x05R\aentries\x12\x14\n" +
+	"\x05turns\x18\a \x01(\x05R\x05turns\x12\x14\n" +
+	"\x05model\x18\b \x01(\tR\x05model\x12\x16\n" +
+	"\x06effort\x18\t \x01(\tR\x06effort\"N\n" +
+	"\x10SessionsResponse\x12:\n" +
+	"\bsessions\x18\x01 \x03(\v2\x1e.ox.protobuf.v1.SessionSummaryR\bsessions\"2\n" +
 	"\x11DrainQueueRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\"(\n" +
@@ -2292,7 +2530,7 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text2\x93\x01\n" +
 	"\x06Events\x12F\n" +
 	"\tSubscribe\x12 .ox.protobuf.v1.SubscribeRequest\x1a\x15.ox.protobuf.v1.Event0\x01\x12A\n" +
-	"\aPublish\x12\x15.ox.protobuf.v1.Event\x1a\x1f.ox.protobuf.v1.PublishResponse2\xeb\a\n" +
+	"\aPublish\x12\x15.ox.protobuf.v1.Event\x1a\x1f.ox.protobuf.v1.PublishResponse2\xba\b\n" +
 	"\aActions\x12J\n" +
 	"\vSubmitInput\x12\x1c.ox.protobuf.v1.InputRequest\x1a\x1d.ox.protobuf.v1.InputResponse\x12M\n" +
 	"\bNewAgent\x12\x1f.ox.protobuf.v1.NewAgentRequest\x1a .ox.protobuf.v1.NewAgentResponse\x12S\n" +
@@ -2308,7 +2546,8 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\x05Close\x12\x1c.ox.protobuf.v1.CloseRequest\x1a\x1d.ox.protobuf.v1.CloseResponse\x12J\n" +
 	"\aCompact\x12\x1e.ox.protobuf.v1.CompactRequest\x1a\x1f.ox.protobuf.v1.CompactResponse\x12S\n" +
 	"\n" +
-	"DrainQueue\x12!.ox.protobuf.v1.DrainQueueRequest\x1a\".ox.protobuf.v1.DrainQueueResponseB7Z5github.com/bluespada/ox/internal/protobuf/v1;protobufb\x06proto3"
+	"DrainQueue\x12!.ox.protobuf.v1.DrainQueueRequest\x1a\".ox.protobuf.v1.DrainQueueResponse\x12M\n" +
+	"\bSessions\x12\x1f.ox.protobuf.v1.SessionsRequest\x1a .ox.protobuf.v1.SessionsResponseB7Z5github.com/bluespada/ox/internal/protobuf/v1;protobufb\x06proto3"
 
 var (
 	file_internal_protobuf_v1_ox_proto_rawDescOnce sync.Once
@@ -2322,7 +2561,7 @@ func file_internal_protobuf_v1_ox_proto_rawDescGZIP() []byte {
 	return file_internal_protobuf_v1_ox_proto_rawDescData
 }
 
-var file_internal_protobuf_v1_ox_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_internal_protobuf_v1_ox_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_internal_protobuf_v1_ox_proto_goTypes = []any{
 	(*SubscribeRequest)(nil),   // 0: ox.protobuf.v1.SubscribeRequest
 	(*Event)(nil),              // 1: ox.protobuf.v1.Event
@@ -2359,8 +2598,11 @@ var file_internal_protobuf_v1_ox_proto_goTypes = []any{
 	(*CloseResponse)(nil),      // 32: ox.protobuf.v1.CloseResponse
 	(*CompactRequest)(nil),     // 33: ox.protobuf.v1.CompactRequest
 	(*CompactResponse)(nil),    // 34: ox.protobuf.v1.CompactResponse
-	(*DrainQueueRequest)(nil),  // 35: ox.protobuf.v1.DrainQueueRequest
-	(*DrainQueueResponse)(nil), // 36: ox.protobuf.v1.DrainQueueResponse
+	(*SessionsRequest)(nil),    // 35: ox.protobuf.v1.SessionsRequest
+	(*SessionSummary)(nil),     // 36: ox.protobuf.v1.SessionSummary
+	(*SessionsResponse)(nil),   // 37: ox.protobuf.v1.SessionsResponse
+	(*DrainQueueRequest)(nil),  // 38: ox.protobuf.v1.DrainQueueRequest
+	(*DrainQueueResponse)(nil), // 39: ox.protobuf.v1.DrainQueueResponse
 }
 var file_internal_protobuf_v1_ox_proto_depIdxs = []int32{
 	8,  // 0: ox.protobuf.v1.TranscriptResponse.items:type_name -> ox.protobuf.v1.TranscriptItem
@@ -2373,41 +2615,44 @@ var file_internal_protobuf_v1_ox_proto_depIdxs = []int32{
 	16, // 7: ox.protobuf.v1.SkillsResponse.skills:type_name -> ox.protobuf.v1.Skill
 	19, // 8: ox.protobuf.v1.MentionsResponse.files:type_name -> ox.protobuf.v1.MentionFile
 	26, // 9: ox.protobuf.v1.ModelsResponse.models:type_name -> ox.protobuf.v1.ModelInfo
-	0,  // 10: ox.protobuf.v1.Events.Subscribe:input_type -> ox.protobuf.v1.SubscribeRequest
-	1,  // 11: ox.protobuf.v1.Events.Publish:input_type -> ox.protobuf.v1.Event
-	3,  // 12: ox.protobuf.v1.Actions.SubmitInput:input_type -> ox.protobuf.v1.InputRequest
-	5,  // 13: ox.protobuf.v1.Actions.NewAgent:input_type -> ox.protobuf.v1.NewAgentRequest
-	7,  // 14: ox.protobuf.v1.Actions.Transcript:input_type -> ox.protobuf.v1.TranscriptRequest
-	15, // 15: ox.protobuf.v1.Actions.Skills:input_type -> ox.protobuf.v1.SkillsRequest
-	18, // 16: ox.protobuf.v1.Actions.Mentions:input_type -> ox.protobuf.v1.MentionsRequest
-	21, // 17: ox.protobuf.v1.Actions.Reload:input_type -> ox.protobuf.v1.ReloadRequest
-	23, // 18: ox.protobuf.v1.Actions.SetModel:input_type -> ox.protobuf.v1.SetModelRequest
-	25, // 19: ox.protobuf.v1.Actions.Models:input_type -> ox.protobuf.v1.ModelsRequest
-	28, // 20: ox.protobuf.v1.Actions.Cancel:input_type -> ox.protobuf.v1.CancelRequest
-	30, // 21: ox.protobuf.v1.Actions.Spawn:input_type -> ox.protobuf.v1.SpawnRequest
-	31, // 22: ox.protobuf.v1.Actions.Close:input_type -> ox.protobuf.v1.CloseRequest
-	33, // 23: ox.protobuf.v1.Actions.Compact:input_type -> ox.protobuf.v1.CompactRequest
-	35, // 24: ox.protobuf.v1.Actions.DrainQueue:input_type -> ox.protobuf.v1.DrainQueueRequest
-	1,  // 25: ox.protobuf.v1.Events.Subscribe:output_type -> ox.protobuf.v1.Event
-	2,  // 26: ox.protobuf.v1.Events.Publish:output_type -> ox.protobuf.v1.PublishResponse
-	4,  // 27: ox.protobuf.v1.Actions.SubmitInput:output_type -> ox.protobuf.v1.InputResponse
-	6,  // 28: ox.protobuf.v1.Actions.NewAgent:output_type -> ox.protobuf.v1.NewAgentResponse
-	10, // 29: ox.protobuf.v1.Actions.Transcript:output_type -> ox.protobuf.v1.TranscriptResponse
-	17, // 30: ox.protobuf.v1.Actions.Skills:output_type -> ox.protobuf.v1.SkillsResponse
-	20, // 31: ox.protobuf.v1.Actions.Mentions:output_type -> ox.protobuf.v1.MentionsResponse
-	22, // 32: ox.protobuf.v1.Actions.Reload:output_type -> ox.protobuf.v1.ReloadResponse
-	24, // 33: ox.protobuf.v1.Actions.SetModel:output_type -> ox.protobuf.v1.SetModelResponse
-	27, // 34: ox.protobuf.v1.Actions.Models:output_type -> ox.protobuf.v1.ModelsResponse
-	29, // 35: ox.protobuf.v1.Actions.Cancel:output_type -> ox.protobuf.v1.CancelResponse
-	6,  // 36: ox.protobuf.v1.Actions.Spawn:output_type -> ox.protobuf.v1.NewAgentResponse
-	32, // 37: ox.protobuf.v1.Actions.Close:output_type -> ox.protobuf.v1.CloseResponse
-	34, // 38: ox.protobuf.v1.Actions.Compact:output_type -> ox.protobuf.v1.CompactResponse
-	36, // 39: ox.protobuf.v1.Actions.DrainQueue:output_type -> ox.protobuf.v1.DrainQueueResponse
-	25, // [25:40] is the sub-list for method output_type
-	10, // [10:25] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	36, // 10: ox.protobuf.v1.SessionsResponse.sessions:type_name -> ox.protobuf.v1.SessionSummary
+	0,  // 11: ox.protobuf.v1.Events.Subscribe:input_type -> ox.protobuf.v1.SubscribeRequest
+	1,  // 12: ox.protobuf.v1.Events.Publish:input_type -> ox.protobuf.v1.Event
+	3,  // 13: ox.protobuf.v1.Actions.SubmitInput:input_type -> ox.protobuf.v1.InputRequest
+	5,  // 14: ox.protobuf.v1.Actions.NewAgent:input_type -> ox.protobuf.v1.NewAgentRequest
+	7,  // 15: ox.protobuf.v1.Actions.Transcript:input_type -> ox.protobuf.v1.TranscriptRequest
+	15, // 16: ox.protobuf.v1.Actions.Skills:input_type -> ox.protobuf.v1.SkillsRequest
+	18, // 17: ox.protobuf.v1.Actions.Mentions:input_type -> ox.protobuf.v1.MentionsRequest
+	21, // 18: ox.protobuf.v1.Actions.Reload:input_type -> ox.protobuf.v1.ReloadRequest
+	23, // 19: ox.protobuf.v1.Actions.SetModel:input_type -> ox.protobuf.v1.SetModelRequest
+	25, // 20: ox.protobuf.v1.Actions.Models:input_type -> ox.protobuf.v1.ModelsRequest
+	28, // 21: ox.protobuf.v1.Actions.Cancel:input_type -> ox.protobuf.v1.CancelRequest
+	30, // 22: ox.protobuf.v1.Actions.Spawn:input_type -> ox.protobuf.v1.SpawnRequest
+	31, // 23: ox.protobuf.v1.Actions.Close:input_type -> ox.protobuf.v1.CloseRequest
+	33, // 24: ox.protobuf.v1.Actions.Compact:input_type -> ox.protobuf.v1.CompactRequest
+	38, // 25: ox.protobuf.v1.Actions.DrainQueue:input_type -> ox.protobuf.v1.DrainQueueRequest
+	35, // 26: ox.protobuf.v1.Actions.Sessions:input_type -> ox.protobuf.v1.SessionsRequest
+	1,  // 27: ox.protobuf.v1.Events.Subscribe:output_type -> ox.protobuf.v1.Event
+	2,  // 28: ox.protobuf.v1.Events.Publish:output_type -> ox.protobuf.v1.PublishResponse
+	4,  // 29: ox.protobuf.v1.Actions.SubmitInput:output_type -> ox.protobuf.v1.InputResponse
+	6,  // 30: ox.protobuf.v1.Actions.NewAgent:output_type -> ox.protobuf.v1.NewAgentResponse
+	10, // 31: ox.protobuf.v1.Actions.Transcript:output_type -> ox.protobuf.v1.TranscriptResponse
+	17, // 32: ox.protobuf.v1.Actions.Skills:output_type -> ox.protobuf.v1.SkillsResponse
+	20, // 33: ox.protobuf.v1.Actions.Mentions:output_type -> ox.protobuf.v1.MentionsResponse
+	22, // 34: ox.protobuf.v1.Actions.Reload:output_type -> ox.protobuf.v1.ReloadResponse
+	24, // 35: ox.protobuf.v1.Actions.SetModel:output_type -> ox.protobuf.v1.SetModelResponse
+	27, // 36: ox.protobuf.v1.Actions.Models:output_type -> ox.protobuf.v1.ModelsResponse
+	29, // 37: ox.protobuf.v1.Actions.Cancel:output_type -> ox.protobuf.v1.CancelResponse
+	6,  // 38: ox.protobuf.v1.Actions.Spawn:output_type -> ox.protobuf.v1.NewAgentResponse
+	32, // 39: ox.protobuf.v1.Actions.Close:output_type -> ox.protobuf.v1.CloseResponse
+	34, // 40: ox.protobuf.v1.Actions.Compact:output_type -> ox.protobuf.v1.CompactResponse
+	39, // 41: ox.protobuf.v1.Actions.DrainQueue:output_type -> ox.protobuf.v1.DrainQueueResponse
+	37, // 42: ox.protobuf.v1.Actions.Sessions:output_type -> ox.protobuf.v1.SessionsResponse
+	27, // [27:43] is the sub-list for method output_type
+	11, // [11:27] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_internal_protobuf_v1_ox_proto_init() }
@@ -2421,7 +2666,7 @@ func file_internal_protobuf_v1_ox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_protobuf_v1_ox_proto_rawDesc), len(file_internal_protobuf_v1_ox_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   37,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

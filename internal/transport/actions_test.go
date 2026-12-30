@@ -41,6 +41,10 @@ type fakeActions struct {
 	queue               []string
 	models              []protocol.ModelInfo
 	modelQuery          string
+	sessions            []protocol.SessionSummary
+	sessionsTab         int
+	sessionsQuery       string
+	sessionsLimit       int
 	cwd                 string
 }
 
@@ -143,6 +147,15 @@ func (f *fakeActions) DrainQueue(_ context.Context, sessionID string) (string, e
 	f.sessionID = sessionID
 	f.drainedQueue = "first\nsecond"
 	return f.drainedQueue, f.err
+}
+
+func (f *fakeActions) Sessions(_ context.Context, sessionID string, tab int, query string, limit int) ([]protocol.SessionSummary, error) {
+	f.sessionID = sessionID
+	f.sessionsTab, f.sessionsQuery, f.sessionsLimit = tab, query, limit
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.sessions, nil
 }
 
 func TestShouldSubmitInputThroughActionsRPC(t *testing.T) {

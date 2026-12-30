@@ -34,6 +34,7 @@ type Actions interface {
 	CloseAgent(ctx context.Context, sessionID string) error
 	Compact(ctx context.Context, sessionID, instructions string) (protocol.CompactionPayload, error)
 	DrainQueue(ctx context.Context, sessionID string) (string, error)
+	Sessions(ctx context.Context, sessionID string, tab int, query string, limit int) ([]protocol.SessionSummary, error)
 }
 
 type actionsService struct {
@@ -201,6 +202,29 @@ func (s *actionsService) DrainQueue(ctx context.Context, req *pb.DrainQueueReque
 		return nil, err
 	}
 	return &pb.DrainQueueResponse{Text: text}, nil
+}
+
+// Sessions implements pb.ActionsService.
+func (s *actionsService) Sessions(ctx context.Context, req *pb.SessionsRequest) (*pb.SessionsResponse, error) {
+	list, err := s.actions.Sessions(ctx, req.GetSessionId(), int(req.GetTab()), req.GetQuery(), int(req.GetLimit()))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*pb.SessionSummary, 0, len(list))
+	for _, summary := range list {
+		out = append(out, &pb.SessionSummary{
+			Id:      summary.ID,
+			Cwd:     summary.CWD,
+			Title:   summary.Title,
+			Preview: summary.Preview,
+			Age:     summary.Age,
+			Entries: int32(summary.Entries),
+			Turns:   int32(summary.Turns),
+			Model:   summary.Model,
+			Effort:  summary.Effort,
+		})
+	}
+	return &pb.SessionsResponse{Sessions: out}, nil
 }
 
 // RegisterActions attaches the unary Actions service to the server's ttrpc
@@ -411,6 +435,34 @@ func (c *Client) Compact(ctx context.Context, sessionID, instructions string) (p
 		Summary:      resp.GetSummary(),
 		DropRows:     int(resp.GetDropRows()),
 	}, nil
+}
+
+// Sessions lists the stored sessions for the resume picker as seen from
+// sessionID's workspace. tab 0 limits the rows to that workspace, any other
+// value lists every workspace. query filters the rows and limit caps them,
+// zero for every match.
+func (c *Client) Sessions(ctx context.Context, sessionID string, tab int, query string, limit int) ([]protocol.SessionSummary, error) {
+	rpcLog.Infof("sessions session=%s tab=%d query=%q limit=%d", sessionID, tab, query, limit)
+	resp, err := c.actions.Sessions(ctx, &pb.SessionsRequest{SessionId: sessionID, Tab: int32(tab), Query: query, Limit: int32(limit)})
+	if err != nil {
+		rpcLog.Warnf("sessions: %v", err)
+		return nil, err
+	}
+	out := make([]protocol.SessionSummary, 0, len(resp.GetSessions()))
+	for _, summary := range resp.GetSessions() {
+		out = append(out, protocol.SessionSummary{
+			ID:      summary.GetId(),
+			CWD:     summary.GetCwd(),
+			Title:   summary.GetTitle(),
+			Preview: summary.GetPreview(),
+			Age:     summary.GetAge(),
+			Entries: int(summary.GetEntries()),
+			Turns:   int(summary.GetTurns()),
+			Model:   summary.GetModel(),
+			Effort:  summary.GetEffort(),
+		})
+	}
+	return out, nil
 }
 
 // DrainQueue removes every queued prompt behind the running turn and returns

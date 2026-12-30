@@ -208,6 +208,29 @@ message CompactResponse {
   int64 drop_rows = 4;
 }
 
+message SessionsRequest {
+  string session_id = 1;
+  int32 tab = 2;
+  string query = 3;
+  int32 limit = 4;
+}
+
+message SessionSummary {
+  string id = 1;
+  string cwd = 2;
+  string title = 3;
+  string preview = 4;
+  string age = 5;
+  int32 entries = 6;
+  int32 turns = 7;
+  string model = 8;
+  string effort = 9;
+}
+
+message SessionsResponse {
+  repeated SessionSummary sessions = 1;
+}
+
 message DrainQueueRequest {
   string session_id = 1;
 }
@@ -230,4 +253,5 @@ service Actions {
   rpc Close(CloseRequest) returns (CloseResponse);
   rpc Compact(CompactRequest) returns (CompactResponse);
   rpc DrainQueue(DrainQueueRequest) returns (DrainQueueResponse);
+  rpc Sessions(SessionsRequest) returns (SessionsResponse);
 }
