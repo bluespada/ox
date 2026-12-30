@@ -66,6 +66,7 @@ type Service struct {
 	wg            sync.WaitGroup
 	history       []protocol.Message
 	turnStop      atomic.Pointer[context.CancelFunc]
+	compactStop   atomic.Pointer[context.CancelFunc]
 	activeTurn    atomic.Pointer[protocol.TurnStatus]
 	contextWindow atomic.Int64
 	compacting    atomic.Bool
@@ -197,7 +198,13 @@ func (s *Service) runAutoCompact() {
 	if store == nil {
 		return
 	}
-	_, _ = s.opts.CompactRun(s.ctx, store, ReasonThreshold, "")
+	runCtx, stop := context.WithCancel(s.ctx)
+	s.compactStop.Store(&stop)
+	defer func() {
+		s.compactStop.Store(nil)
+		stop()
+	}()
+	_, _ = s.opts.CompactRun(runCtx, store, ReasonThreshold, "")
 }
 
 // CompactTurn cancels any running turn and queues one manual compaction on
@@ -217,8 +224,14 @@ func (s *Service) CompactTurn(ctx context.Context, instructions string) (session
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	job := &compactJob{ctx: ctx, instructions: instructions, done: make(chan compactOutcome, 1)}
-	s.Cancel()
+	runCtx, stop := context.WithCancel(ctx)
+	s.compactStop.Store(&stop)
+	defer func() {
+		s.compactStop.Store(nil)
+		stop()
+	}()
+	job := &compactJob{ctx: runCtx, instructions: instructions, done: make(chan compactOutcome, 1)}
+	s.stopTurn()
 	select {
 	case s.compacts <- job:
 	case <-s.ctx.Done():
@@ -298,9 +311,20 @@ func (s *Service) signal() {
 	}
 }
 
-// Cancel stops the running turn. The worker stays alive and the next queued
-// prompt runs as a new turn; an idle service ignores it.
+// Cancel stops the running turn or the running compaction. The worker stays
+// alive and the next queued prompt runs as a new turn; an idle service ignores
+// it.
 func (s *Service) Cancel() {
+	s.stopTurn()
+	if stop := s.compactStop.Load(); stop != nil {
+		(*stop)()
+	}
+}
+
+// stopTurn cancels only the running turn, so CompactTurn can clear the way for
+// a queued compaction without cancelling a compaction that already holds the
+// in-flight flag.
+func (s *Service) stopTurn() {
 	if stop := s.turnStop.Load(); stop != nil {
 		(*stop)()
 	}

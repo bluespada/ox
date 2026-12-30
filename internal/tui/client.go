@@ -486,7 +486,11 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 	case protocol.TopicCompactionError:
 		var payload protocol.CompactionPayload
 		if err := ev.Decode(&payload); err == nil && payload.Error != "" {
-			a.Threads.AppendError("compaction: " + payload.Error)
+			if payload.Aborted {
+				a.Threads.Notify(threads.NoticeWarn, "aborted")
+			} else {
+				a.Threads.AppendError("compaction: " + payload.Error)
+			}
 		}
 	case protocol.TopicCompactionEnd:
 		indicators.StopCompaction()
@@ -563,7 +567,11 @@ func (a *App) compact(instructions string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		if _, err := client.Compact(ctx, sessionID, strings.TrimSpace(instructions)); err != nil {
-			a.Threads.AppendError(err.Error())
+			// A canceled compaction is reported by the compaction error event
+			// as an aborted notice, so only real failures belong here.
+			if !strings.Contains(err.Error(), "context canceled") {
+				a.Threads.AppendError(err.Error())
+			}
 		}
 	}()
 }

@@ -119,3 +119,38 @@ func TestShouldReportErrCompactionRunningWhenASecondCompactionIsQueued(t *testin
 		t.Fatalf("first CompactTurn() error = %v", err)
 	}
 }
+
+func TestShouldAbortARunningCompactionWhenCancelIsCalled(t *testing.T) {
+	started := make(chan struct{})
+	aborted := make(chan error, 1)
+	svc := NewService(context.Background(), ServiceOptions{
+		ID: "session-1",
+		CompactRun: func(ctx context.Context, _ *sessions.Store, _, _ string) (sessions.CompactionResult, error) {
+			close(started)
+			<-ctx.Done()
+			aborted <- ctx.Err()
+			return sessions.CompactionResult{}, ctx.Err()
+		},
+	})
+	defer svc.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.CompactTurn(context.Background(), "")
+		done <- err
+	}()
+	<-started
+
+	svc.Cancel()
+
+	select {
+	case err := <-aborted:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("compaction ctx error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("compaction was not canceled")
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("CompactTurn() error = %v, want context.Canceled", err)
+	}
+}
