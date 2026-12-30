@@ -12,10 +12,14 @@ import (
 // override its parents.
 var ignoreNames = []string{".gitignore", ".ignore", ".aiignore", ".rgignore"}
 
-// ignoreRule is one pattern read from an ignore file based at base.
+// ignoreRule is one pattern read from an ignore file based at base. segs
+// holds an anchored pattern split on "/" so matching does not re-split it on
+// every path.
 type ignoreRule struct {
 	base     string
 	pattern  string
+	segs     []string
+	glob     bool
 	negated  bool
 	dirOnly  bool
 	anchored bool
@@ -61,13 +65,18 @@ func parseIgnore(base, text string) []ignoreRule {
 		if line == "" {
 			continue
 		}
-		rules = append(rules, ignoreRule{
+		rule := ignoreRule{
 			base:     base,
 			pattern:  line,
+			glob:     strings.ContainsAny(line, "*?["),
 			negated:  negated,
 			dirOnly:  dirOnly,
 			anchored: anchored,
-		})
+		}
+		if anchored {
+			rule.segs = strings.Split(line, "/")
+		}
+		rules = append(rules, rule)
 	}
 	return rules
 }
@@ -75,29 +84,66 @@ func parseIgnore(base, text string) []ignoreRule {
 // ignored reports whether full is ignored by the ordered rules, where the last
 // matching rule wins. Paths outside a rule's base never match it.
 func ignored(full string, isDir bool, rules []ignoreRule) bool {
-	ignored := false
+	if len(rules) == 0 {
+		return false
+	}
+	name := path.Base(filepath.ToSlash(full))
+	result := false
 	for _, rule := range rules {
 		if rule.dirOnly && !isDir {
 			continue
 		}
-		if rule.matches(full) {
-			ignored = !rule.negated
+		if rule.matches(full, name) {
+			result = !rule.negated
 		}
 	}
-	return ignored
+	return result
 }
 
-func (r ignoreRule) matches(full string) bool {
-	rel, err := filepath.Rel(r.base, full)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+// relUnder returns full relative to base as a slash path, and false when full
+// is not strictly under base. It compares string prefixes instead of calling
+// filepath.Rel, which dominated the walk profile.
+func relUnder(base, full string) (string, bool) {
+	if base == "/" {
+		if len(full) > 1 && full[0] == '/' {
+			return full[1:], true
+		}
+		return "", false
+	}
+	if len(full) <= len(base)+1 || !strings.HasPrefix(full, base) || full[len(base)] != '/' {
+		return "", false
+	}
+	return full[len(base)+1:], true
+}
+
+func (r ignoreRule) matches(full, name string) bool {
+	if !r.anchored {
+		if !r.glob {
+			return name == r.pattern
+		}
+		return globMatch(r.pattern, name)
+	}
+	rel, ok := relUnder(r.base, full)
+	if !ok {
 		return false
 	}
-	rel = filepath.ToSlash(rel)
-	if !r.anchored {
-		ok, _ := path.Match(r.pattern, path.Base(rel))
-		return ok
+	if !r.glob {
+		return rel == r.pattern
 	}
-	return matchSegments(strings.Split(r.pattern, "/"), strings.Split(rel, "/"))
+	return matchSegments(r.segs, strings.Split(rel, "/"))
+}
+
+// globMatch is path.Match with a fast path for the common single-star pattern
+// such as *.log or build-*, which needs no pattern compiler.
+func globMatch(pattern, name string) bool {
+	if i := strings.IndexByte(pattern, '*'); i >= 0 && strings.Count(pattern, "*") == 1 &&
+		!strings.ContainsAny(pattern, "?[\\") {
+		prefix, suffix := pattern[:i], pattern[i+1:]
+		return len(name) >= len(prefix)+len(suffix) &&
+			strings.HasPrefix(name, prefix) && strings.HasSuffix(name, suffix)
+	}
+	ok, err := path.Match(pattern, name)
+	return err == nil && ok
 }
 
 // matchSegments matches a slash-separated glob where ** spans any number of
@@ -115,8 +161,7 @@ func matchSegments(pattern, name []string) bool {
 	if len(name) == 0 {
 		return false
 	}
-	ok, err := path.Match(pattern[0], name[0])
-	if err != nil || !ok {
+	if !globMatch(pattern[0], name[0]) {
 		return false
 	}
 	return matchSegments(pattern[1:], name[1:])

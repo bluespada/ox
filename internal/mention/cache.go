@@ -12,7 +12,9 @@ import (
 const cacheTTL = 2 * time.Second
 
 type treeSnapshot struct {
-	at      time.Time
+	at time.Time
+	// depth is the walk depth the entries cover, counted like butil MaxDepth.
+	depth   int
 	entries []treeEntry
 }
 
@@ -22,18 +24,18 @@ type cachedTree struct {
 
 var treeCache sync.Map // map[string]*cachedTree
 
-// cachedTreeEntries returns the walked files and folders of dir, reusing the
-// last walk while it is fresh. The slice is immutable after publishing, so
-// readers share it.
-func cachedTreeEntries(dir string, load func() []treeEntry) []treeEntry {
+// cachedTreeEntries returns the walked files and folders of dir covering at
+// least depth, reusing a fresh walk that already reaches it and otherwise
+// walking again. The slice is immutable after publishing, so readers share it.
+func cachedTreeEntries(dir string, depth int, load func(int) []treeEntry) ([]treeEntry, int) {
 	entry, _ := treeCache.LoadOrStore(dir, &cachedTree{})
 	tree := entry.(*cachedTree)
-	if snap := tree.snap.Load(); snap != nil && time.Since(snap.at) < cacheTTL {
-		return snap.entries
+	if snap := tree.snap.Load(); snap != nil && time.Since(snap.at) < cacheTTL && snap.depth >= depth {
+		return snap.entries, snap.depth
 	}
-	entries := load()
-	tree.snap.Store(&treeSnapshot{at: time.Now(), entries: entries})
-	return entries
+	entries := load(depth)
+	tree.snap.Store(&treeSnapshot{at: time.Now(), depth: depth, entries: entries})
+	return entries, depth
 }
 
 // resetTreeCache drops every cached walk; tests call it between trees.

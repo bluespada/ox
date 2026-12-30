@@ -23,11 +23,19 @@ const (
 	// traversed.
 	MaxFolders = 120
 	// MaxFiles bounds how many files one walk collects, keeping a huge tree
-	// from being enumerated on every query.
-	MaxFiles = 50_000
+	// from being enumerated on every query. A typical query stops at a shallow
+	// depth band long before reaching it.
+	MaxFiles = 5_000
 	// walkerDepth is butil's MaxDepth, which counts the root as depth 1.
 	walkerDepth = MaxFolders + 1
 )
+
+// depthBands are the walk depths a fuzzy search tries in order, in butil
+// MaxDepth units (the searched directory is depth 1). A band that fills the
+// result limit ends the search, so a typical query never walks past the first
+// few folders; the full depth is only reached when the shallow bands find
+// almost nothing.
+var depthBands = []int{4, 5, 6, walkerDepth}
 
 // File is one matched file path relative to the searched cwd (or absolute for
 // an absolute query) with its fuzzy score. Higher scores rank first.
@@ -45,7 +53,8 @@ type File struct {
 // separator ("", "src/", "../") has no fuzzy term: it lists folders first,
 // then files at each level up to dirListDepth levels below the resolved
 // directory, so browsing a path never walks the whole tree. A query with a
-// term fuzzy-matches files and folders under the resolved directory.
+// term fuzzy-matches files and folders under the resolved directory, walking
+// depthBands one band at a time and stopping as soon as a band fills limit.
 
 const (
 	// folderBonus ranks a folder ahead of a file with the same fuzzy score.
@@ -79,26 +88,37 @@ func Search(root, query string, limit int) ([]File, error) {
 		return listDirs(root, searchDir, absolute, limit), nil
 	}
 
-	entries := cachedTreeEntries(searchDir, func() []treeEntry {
-		return collect(searchDir, inheritedIgnoreRules(searchDir))
-	})
 	q, err := butil.CompileFuzzy(term, true)
 	if err != nil {
 		return nil, err
 	}
 	prefix := searchDirPrefix(query)
+	foldedTerm := strings.ToLower(term)
+	inherited := inheritedIgnoreRules(searchDir)
+	// Try a shallow walk first and descend one band at a time. A query that
+	// fills the limit at a shallow depth returns without ever walking the
+	// whole tree; only a query with few matches pays for the deep bands.
 	var matches []File
-	for _, entry := range entries {
-		p := displayPath(root, entry.path, absolute)
-		score, ok := q.ScoreMatch([]byte(p))
-		if !ok {
-			continue
+	for i, depth := range depthBands {
+		entries, _ := cachedTreeEntries(searchDir, depth, func(depth int) []treeEntry {
+			return collectAt(searchDir, inherited, depth)
+		})
+		matches = matches[:0]
+		for _, entry := range entries {
+			p := displayPath(root, entry.path, absolute)
+			score, ok := q.ScoreMatch([]byte(p))
+			if !ok {
+				continue
+			}
+			score = rankScore(score, p, foldedTerm, prefix, entry.dir)
+			if entry.dir {
+				p += "/"
+			}
+			matches = append(matches, File{Path: p, Score: score})
 		}
-		score = rankScore(score, p, term, prefix, entry.dir)
-		if entry.dir {
-			p += "/"
+		if len(matches) >= limit || i == len(depthBands)-1 {
+			break
 		}
-		matches = append(matches, File{Path: p, Score: score})
 	}
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].Score != matches[j].Score {
@@ -120,23 +140,68 @@ func Search(root, query string, limit int) ([]File, error) {
 // rankScore refines butil's greedy fuzzy score with path locality signals so
 // shallow paths matching the typed directory prefix outrank deep incidental
 // subsequence hits.
-func rankScore(score int, p, term, prefix string, dir bool) int {
+func rankScore(score int, p, foldedTerm, prefix string, dir bool) int {
 	if dir {
 		score += folderBonus
 	}
 	if prefix != "" && strings.HasPrefix(p, prefix) {
 		score += prefixBonus
 	}
-	folded := strings.ToLower(term)
-	for _, seg := range strings.Split(strings.TrimSuffix(p, "/"), "/") {
-		if strings.Contains(strings.ToLower(seg), folded) {
-			score += segmentBonus
-			break
-		}
+	if hasSegment(p, foldedTerm) {
+		score += segmentBonus
 	}
 	score -= depthPenalty * strings.Count(p, "/")
 	score -= len(p) / 8
 	return score
+}
+
+// hasSegment reports whether any slash-separated segment of p contains term,
+// ignoring ASCII case. It scans p in place, so scoring allocates nothing.
+func hasSegment(p, term string) bool {
+	for len(p) > 0 {
+		seg := p
+		if i := strings.IndexByte(p, '/'); i >= 0 {
+			seg, p = p[:i], p[i+1:]
+		} else {
+			p = ""
+		}
+		if seg == "" {
+			continue
+		}
+		if containsFold(seg, term) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFold(s, lowerTerm string) bool {
+	if len(lowerTerm) == 0 {
+		return true
+	}
+	for i := 0; i+len(lowerTerm) <= len(s); i++ {
+		if lowerASCII(s[i]) != lowerTerm[0] {
+			continue
+		}
+		match := true
+		for j := 1; j < len(lowerTerm); j++ {
+			if lowerASCII(s[i+j]) != lowerTerm[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+func lowerASCII(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + 32
+	}
+	return c
 }
 
 // searchDirPrefix returns the leading "../" chain in query.
@@ -154,6 +219,9 @@ func searchDirPrefix(query string) string {
 func displayPath(root, full string, absolute bool) string {
 	if absolute {
 		return filepath.ToSlash(full)
+	}
+	if rel, ok := relUnder(root, full); ok {
+		return strings.TrimSuffix(rel, string(filepath.Separator))
 	}
 	rel, err := filepath.Rel(root, full)
 	if err != nil {
@@ -298,6 +366,10 @@ type treeEntry struct {
 // ignore-file reads in a sync.Map. Empty folders appear in directory listings
 // but not in fuzzy results.
 func collect(searchDir string, inherited []ignoreRule) []treeEntry {
+	return collectAt(searchDir, inherited, walkerDepth)
+}
+
+func collectAt(searchDir string, inherited []ignoreRule, maxDepth int) []treeEntry {
 	var ruleCache sync.Map
 	loadRules := func(dir string) []ignoreRule {
 		if cached, ok := ruleCache.Load(dir); ok {
@@ -309,6 +381,29 @@ func collect(searchDir string, inherited []ignoreRule) []treeEntry {
 	}
 	base := append(append([]ignoreRule(nil), inherited...), loadRules(searchDir)...)
 	excludes := staticExcludes(base)
+	// prune is the per-directory ignore state of the walk: the rules that
+	// apply inside the directory and whether the directory itself is ignored.
+	// Resolving it once per directory keeps a file test to one lookup instead
+	// of rebuilding the rule slice for every ancestor of every file.
+	var prune sync.Map // map[string]dirState
+	var pruneFor func(dir string) dirState
+	pruneFor = func(dir string) dirState {
+		if cached, ok := prune.Load(dir); ok {
+			return cached.(dirState)
+		}
+		state := dirState{rules: base}
+		if dir != searchDir {
+			parent := pruneFor(filepath.Dir(dir))
+			state.ignored = parent.ignored || ignored(dir, true, parent.rules)
+			if rules := loadRules(dir); len(rules) > 0 {
+				state.rules = append(append([]ignoreRule(nil), parent.rules...), rules...)
+			} else {
+				state.rules = parent.rules
+			}
+		}
+		prune.Store(dir, state)
+		return state
+	}
 	entries := make(chan treeEntry)
 	var out []treeEntry
 	done := make(chan struct{})
@@ -327,14 +422,20 @@ func collect(searchDir string, inherited []ignoreRule) []treeEntry {
 		close(done)
 	}()
 	var count atomic.Int64
-	_ = butil.Walk([]string{searchDir}, butil.WalkOptions{MaxDepth: walkerDepth, ExcludeDir: excludes}, func(entry butil.WalkEntry) {
-		if count.Load() >= MaxFiles {
+	stop := new(atomic.Bool)
+	_ = butil.Walk([]string{searchDir}, butil.WalkOptions{MaxDepth: maxDepth, ExcludeDir: excludes}, func(entry butil.WalkEntry) {
+		if stop.Load() {
 			return
 		}
-		if ignoredPath(searchDir, entry.Path, entry.IsDir, base, loadRules) {
+		if count.Load() >= MaxFiles {
+			stop.Store(true)
+			return
+		}
+		if ignoredPath(searchDir, entry.Path, entry.IsDir, base, pruneFor) {
 			return
 		}
 		if count.Add(1) > MaxFiles {
+			stop.Store(true)
 			return
 		}
 		entries <- treeEntry{path: entry.Path}
@@ -344,23 +445,24 @@ func collect(searchDir string, inherited []ignoreRule) []treeEntry {
 	return out
 }
 
-// ignoredPath applies the inherited rules and the ignore files found in each
-// directory between searchDir and full, in order. It also checks each ancestor
-// directory so a directory-only rule prunes every file under it.
-func ignoredPath(searchDir, full string, isDir bool, base []ignoreRule, rulesFor func(string) []ignoreRule) bool {
-	active := base
-	dir := searchDir
-	if rel, err := filepath.Rel(searchDir, full); err == nil {
-		parts := strings.Split(rel, string(filepath.Separator))
-		for _, part := range parts[:max(len(parts)-1, 0)] {
-			dir = filepath.Join(dir, part)
-			if ignored(dir, true, active) {
-				return true
-			}
-			active = append(append([]ignoreRule(nil), active...), rulesFor(dir)...)
+// dirState is the ignore state inside one directory: the rules that apply
+// there and whether it or one of its ancestors is ignored.
+type dirState struct {
+	rules   []ignoreRule
+	ignored bool
+}
+
+// ignoredPath applies the rules of the directory holding full and reports
+// whether an ancestor directory is already ignored.
+func ignoredPath(searchDir, full string, isDir bool, base []ignoreRule, pruneFor func(string) dirState) bool {
+	if dir, ok := relUnder(searchDir, full); ok {
+		parent := pruneFor(searchDir + "/" + strings.TrimSuffix(dir, "/"))
+		if parent.ignored {
+			return true
 		}
+		return ignored(full, isDir, parent.rules)
 	}
-	return ignored(full, isDir, active)
+	return ignored(full, isDir, base)
 }
 
 // staticExcludes reports literal directory names from the rules that butil's

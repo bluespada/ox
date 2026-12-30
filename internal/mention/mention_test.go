@@ -234,6 +234,37 @@ func TestShouldFuzzyMatchFoldersAheadOfFiles(t *testing.T) {
 	}
 }
 
+func TestShouldNotWalkDeeperOnceShallowBandFillsLimit(t *testing.T) {
+	root := t.TempDir()
+	for i := range 5 {
+		writeFile(t, filepath.Join(root, "deep", "a", "b", "c", "d", "e", "f", "match-"+strconv.Itoa(i)+".go"), "x")
+	}
+	writeFile(t, filepath.Join(root, "top-match.go"), "x")
+	resetTreeCache()
+
+	got, err := Search(root, "match", 1)
+	if err != nil {
+		t.Fatalf("Search(match) error = %v", err)
+	}
+	if len(got) != 1 || got[0].Path != "top-match.go" {
+		t.Fatalf("Search(match, 1) = %+v, want the shallow match", got)
+	}
+}
+
+func TestShouldFindAMatchOnlyInADeeperBand(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a", "b", "c", "d", "e", "deep-only.go"), "x")
+	resetTreeCache()
+
+	got, err := Search(root, "deeponly", 10)
+	if err != nil {
+		t.Fatalf("Search(deeponly) error = %v", err)
+	}
+	if len(got) != 1 || got[0].Path != "a/b/c/d/e/deep-only.go" {
+		t.Fatalf("Search(deeponly) = %+v, want the deep match", got)
+	}
+}
+
 func TestShouldRankSiblingPathAboveDeepSubsequenceMatches(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "project")
