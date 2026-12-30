@@ -90,6 +90,18 @@ func (a *App) applyRefSelection(ref protocol.AgentRef) {
 	a.setSelection(protocol.ModelPayload{Model: ref.Model, Effort: ref.Effort})
 }
 
+// resetSelection clears the displayed model and effort to the configured
+// defaults. A resumed session without a saved selection showed the previous
+// session's choice otherwise.
+func (a *App) resetSelection() {
+	model, effort := "", ""
+	if a.Config != nil && a.Config.Settings != nil {
+		model = a.Config.Settings.DefaultModel
+		effort = a.Config.Settings.DefaultEffort
+	}
+	a.setSelection(protocol.ModelPayload{Model: model, Effort: effort})
+}
+
 // applyInitialSelection sends the CLI --model and --effort selection once
 // through the SetModel action, the same path /model and /effort use.
 func (a *App) applyInitialSelection(ctx context.Context, client *transport.Client, sessionID string) {
@@ -531,6 +543,8 @@ func (a *App) execCommand(topic protocol.Topic, args string) {
 		a.changeSelection("", args, "usage: /effort <level>")
 	case protocol.TopicCompact:
 		a.compact(args)
+	case protocol.TopicSessionsPicker:
+		a.openResume(args)
 	}
 }
 
@@ -637,6 +651,14 @@ func (a *App) newAgent() {
 }
 
 func (a *App) startNewAgent(ctx context.Context) error {
+	return a.startAgent(ctx, "", false)
+}
+
+// startAgent switches the screen to session sessionID: a fresh agent when
+// sessionID is empty, otherwise the stored session reopened when resume is
+// set or when the screen is reattaching. A resumed session replays its stored
+// transcript; a fresh one clears the screen.
+func (a *App) startAgent(ctx context.Context, sessionID string, resume bool) error {
 	unlock := a.lockAttach()
 	defer unlock()
 	client := a.currentClient()
@@ -647,7 +669,7 @@ func (a *App) startNewAgent(ctx context.Context) error {
 		}
 		return errors.New("not connected to daemon")
 	}
-	ref, err := client.NewAgent(ctx, "", "", tuistate.UI.Get().CWD, false, a.noSession)
+	ref, err := client.NewAgent(ctx, "", sessionID, tuistate.UI.Get().CWD, resume, a.noSession)
 	if err != nil {
 		return err
 	}
@@ -661,12 +683,23 @@ func (a *App) startNewAgent(ctx context.Context) error {
 	a.refreshSkills(ref.SessionID)
 	a.refreshModels(ref.SessionID)
 	a.Threads.SetItems(nil)
-	if err := a.applyNewSessionSelection(ctx, client, ref); err != nil {
-		a.Threads.AppendError(err.Error())
+	if resume && ref.Model == "" && ref.Effort == "" {
+		a.resetSelection()
+	} else {
+		a.applyRefSelection(ref)
 	}
+	// The old session's indicator, usage, and queue belong to it; clear them
+	// before a resumed transcript replays its own state on top.
 	indicators.Stop()
 	tuistate.SetUsage(protocol.UsageState{})
 	tuistate.Queue.Set(tuistate.QueueState{})
+	if resume {
+		if err := a.replay(ctx); err != nil {
+			a.Threads.AppendError("transcript: " + err.Error())
+		}
+	} else if err := a.applyNewSessionSelection(ctx, client, ref); err != nil {
+		a.Threads.AppendError(err.Error())
+	}
 	select {
 	case a.restart <- struct{}{}:
 	default:

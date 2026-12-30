@@ -9,6 +9,7 @@ import (
 	"github.com/bluespada/ox/internal/tui/commands"
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
+	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
 // newCompletionRegistry builds the sigil sources. /command is local, $skill
@@ -27,6 +28,11 @@ func newCompletionRegistry(skills *ranch.Store[[]completion.Item], mentions *ran
 
 // queryCompletions refreshes the menu for the draft token under the caret.
 func (a *App) queryCompletions(draft string, cursor ranch.InputCursor) {
+	// The resume picker owns the footer overlay and the list area while it is
+	// open; a sigil typed in the draft must not steal them.
+	if tuistate.Sessions.Get().Open {
+		return
+	}
 	query, ok := completion.Detect(draft, cursor)
 	if !ok {
 		a.clearMentions()

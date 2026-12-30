@@ -49,6 +49,17 @@ func ArgHints() ranch.Element {
 	)
 }
 
+// ResumeHints returns the footer hint row for the /resume picker: the arrows
+// move the selection, Tab switches the scope tab, and Enter resumes the
+// selected session.
+func ResumeHints() ranch.Element {
+	return HintRow(
+		Hint{Icon: "↕", Label: "move", Width: 1},
+		Hint{Icon: "⇥", Label: "scope", Width: 2},
+		Hint{Icon: "↵", Label: "resume", Width: 1},
+	)
+}
+
 func hint(icon, label string, width int, colors *uikit.Colors) ranch.Element {
 	return ranch.Box{
 		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},

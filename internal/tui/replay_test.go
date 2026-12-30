@@ -85,6 +85,10 @@ func (a *replayActions) DrainQueue(context.Context, string) (string, error) {
 	return "", nil
 }
 
+func (a *replayActions) Sessions(context.Context, string, int, string, int) ([]protocol.SessionSummary, error) {
+	return nil, nil
+}
+
 func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	mem, hub, server := startTestServer(t)
 	server.RegisterActions(&replayActions{hub: hub, transcript: []protocol.TranscriptItem{

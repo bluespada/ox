@@ -37,8 +37,15 @@ type keybind struct {
 }
 
 func completionOpen(a *App) bool {
+	if sessionPicker(a) {
+		return false
+	}
 	_, ok := a.shell.Completions.Selected()
 	return ok
+}
+
+func sessionPicker(a *App) bool {
+	return tuistate.Sessions.Get().Open
 }
 
 func queueDrainable(a *App) bool {
@@ -53,6 +60,36 @@ func turnActive(a *App) bool {
 // first so an open picker keeps Up, Down, Tab, Enter and Esc; the Esc that
 // stops a turn only fires once the menu is closed.
 var keybinds = []keybind{
+	{
+		name:  "resume-up",
+		chord: keyChord{code: ranch.KeyUp},
+		when:  sessionPicker,
+		run:   func(a *App) { a.moveResume(-1) },
+	},
+	{
+		name:  "resume-down",
+		chord: keyChord{code: ranch.KeyDown},
+		when:  sessionPicker,
+		run:   func(a *App) { a.moveResume(1) },
+	},
+	{
+		name:  "resume-scope",
+		chord: keyChord{code: ranch.KeyTab},
+		when:  sessionPicker,
+		run:   func(a *App) { a.switchResumeTab(1 - tuistate.Sessions.Get().Tab) },
+	},
+	{
+		name:  "resume-accept",
+		chord: keyChord{code: ranch.KeyEnter},
+		when:  sessionPicker,
+		run:   func(a *App) { a.resumeSelected() },
+	},
+	{
+		name:  "resume-close",
+		chord: keyChord{code: ranch.KeyEsc},
+		when:  sessionPicker,
+		run:   func(a *App) { a.closeResume() },
+	},
 	{
 		name:  "completion-up",
 		chord: keyChord{code: ranch.KeyUp},

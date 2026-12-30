@@ -8,6 +8,7 @@ import (
 	"github.com/bluespada/ox/internal/tui/components/composer"
 	"github.com/bluespada/ox/internal/tui/components/indicators"
 	"github.com/bluespada/ox/internal/tui/components/queue"
+	"github.com/bluespada/ox/internal/tui/components/sessions"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
 	"github.com/bluespada/ox/internal/tui/components/threads"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
@@ -19,6 +20,7 @@ type Shell struct {
 	Threads     *threads.Threads
 	Composer    *composer.Component
 	Completions *completion.Menu
+	Sessions    *sessions.Picker
 	Queue       *queue.Component
 	Indicator   *indicators.Component
 	Status      *statusline.Component
@@ -31,6 +33,7 @@ func New(threadsPane *threads.Threads, composerPane *composer.Component) *Shell 
 		Threads:     threadsPane,
 		Composer:    composerPane,
 		Completions: completion.NewMenu(tuistate.Completions),
+		Sessions:    sessions.New(),
 		Queue:       queue.New(),
 		Indicator:   indicators.New(),
 		Status:      statusline.New(),
@@ -59,6 +62,7 @@ func (s *Shell) Render() ranch.Element {
 	indicatorEl := ranch.Mount(s.Indicator)
 	statusEl := ranch.Mount(s.Status)
 	menuEl := s.Completions.Render()
+	sessionsEl := s.Sessions.Render()
 	viewport := 0
 	if s.Fullscreen {
 		chrome := composerEl.Measure(constraints).Height
@@ -73,6 +77,10 @@ func (s *Shell) Render() ranch.Element {
 		}
 		if menuEl != nil {
 			chrome += menuEl.Measure(constraints).Height
+			gaps++
+		}
+		if sessionsEl != nil {
+			chrome += sessionsEl.Measure(constraints).Height
 			gaps++
 		}
 		chrome += statusEl.Measure(constraints).Height
@@ -92,6 +100,9 @@ func (s *Shell) Render() ranch.Element {
 	children = append(children, composerEl)
 	if menuEl != nil {
 		children = append(children, menuEl)
+	}
+	if sessionsEl != nil {
+		children = append(children, sessionsEl)
 	}
 	children = append(children, statusEl)
 	return ranch.Box{

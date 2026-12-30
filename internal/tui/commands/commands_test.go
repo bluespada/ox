@@ -24,6 +24,8 @@ func TestShouldLookupSlashCommandsByFirstWord(t *testing.T) {
 		{"/effort high", protocol.TopicEffortSet, "high", true},
 		{"/compact", protocol.TopicCompact, "", true},
 		{"/compact focus on api", protocol.TopicCompact, "focus on api", true},
+		{"/resume", protocol.TopicSessionsPicker, "", true},
+		{"/resume parser", protocol.TopicSessionsPicker, "parser", true},
 		{"/unknown", "", "", false},
 		{"hello /quit", "", "", false},
 		{"", "", "", false},
@@ -43,7 +45,7 @@ func TestShouldCompleteSlashCommands(t *testing.T) {
 		t.Fatalf("Complete(/n) = %+v, want /new", items)
 	}
 	all := registry.Complete(completion.Query{Sigil: completion.SigilCommand, Text: ""})
-	if len(all) != 6 {
-		t.Fatalf("Complete(/) = %+v, want 6 commands", all)
+	if len(all) != 7 {
+		t.Fatalf("Complete(/) = %+v, want 7 commands", all)
 	}
 }

@@ -50,6 +50,7 @@ type App struct {
 	models        *ranch.Store[[]protocol.ModelInfo]
 	efforts       *ranch.Store[effortState]
 	effortSeq     atomic.Uint64
+	sessionsSeq   atomic.Uint64
 
 	indicatorCancel context.CancelFunc
 }
@@ -124,6 +125,7 @@ func NewTUI(opts *Options) *App {
 		efforts:       efforts,
 	}
 	app.attachToken <- struct{}{}
+	shellPane.Sessions.OnTab = app.switchResumeTab
 	composerPane.OnSubmit = app.submit
 	composerPane.OnKey = app.handleKey
 	composerPane.OnQuery = app.queryCompletions

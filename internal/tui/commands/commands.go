@@ -30,6 +30,7 @@ type Invocation struct {
 var All = []Command{
 	{Name: "/quit", Detail: "exit ox", Topic: protocol.TopicClientExit},
 	{Name: "/new", Detail: "start a new agent", Topic: protocol.TopicSessionNew},
+	{Name: "/resume", Detail: "resume a saved session", Topic: protocol.TopicSessionsPicker},
 	{Name: "/reload", Detail: "reload prompts and skills", Topic: protocol.TopicReload},
 	{Name: "/model", Detail: "set the session model: <provider>/<model>", Topic: protocol.TopicModelSet},
 	{Name: "/effort", Detail: "set the reasoning effort level", Topic: protocol.TopicEffortSet},
