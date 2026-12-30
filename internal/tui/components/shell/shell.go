@@ -62,17 +62,22 @@ func (s *Shell) Render() ranch.Element {
 	viewport := 0
 	if s.Fullscreen {
 		chrome := composerEl.Measure(constraints).Height
+		gaps := 1 // the gap between the transcript and the composer
 		if queued {
 			chrome += queueEl.Measure(constraints).Height
+			gaps++
 		}
 		if active {
 			chrome += indicatorEl.Measure(constraints).Height
+			gaps++
 		}
 		if menuEl != nil {
 			chrome += menuEl.Measure(constraints).Height
+			gaps++
 		}
 		chrome += statusEl.Measure(constraints).Height
-		viewport = max(ranch.TerminalSize().Height-chrome, 0)
+		gaps++
+		viewport = max(ranch.TerminalSize().Height-chrome-gaps, 0)
 	}
 	s.Threads.SetViewport(viewport)
 	children := []ranch.Element{
