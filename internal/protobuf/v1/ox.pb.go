@@ -2039,9 +2039,6 @@ func (x *CompactResponse) GetDropRows() int64 {
 type SessionsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Tab           int32                  `protobuf:"varint,2,opt,name=tab,proto3" json:"tab,omitempty"`
-	Query         string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
-	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2081,27 +2078,6 @@ func (x *SessionsRequest) GetSessionId() string {
 		return x.SessionId
 	}
 	return ""
-}
-
-func (x *SessionsRequest) GetTab() int32 {
-	if x != nil {
-		return x.Tab
-	}
-	return 0
-}
-
-func (x *SessionsRequest) GetQuery() string {
-	if x != nil {
-		return x.Query
-	}
-	return ""
-}
-
-func (x *SessionsRequest) GetLimit() int32 {
-	if x != nil {
-		return x.Limit
-	}
-	return 0
 }
 
 type SessionSummary struct {
@@ -2504,13 +2480,10 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\rtokens_before\x18\x01 \x01(\x03R\ftokensBefore\x12!\n" +
 	"\ftokens_after\x18\x02 \x01(\x03R\vtokensAfter\x12\x18\n" +
 	"\asummary\x18\x03 \x01(\tR\asummary\x12\x1b\n" +
-	"\tdrop_rows\x18\x04 \x01(\x03R\bdropRows\"n\n" +
+	"\tdrop_rows\x18\x04 \x01(\x03R\bdropRows\"0\n" +
 	"\x0fSessionsRequest\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x10\n" +
-	"\x03tab\x18\x02 \x01(\x05R\x03tab\x12\x14\n" +
-	"\x05query\x18\x03 \x01(\tR\x05query\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\x05R\x05limit\"\xd2\x01\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\"\xd2\x01\n" +
 	"\x0eSessionSummary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x10\n" +
 	"\x03cwd\x18\x02 \x01(\tR\x03cwd\x12\x14\n" +

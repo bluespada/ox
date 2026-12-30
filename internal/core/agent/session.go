@@ -40,6 +40,9 @@ type SessionConfig struct {
 	// ParentSessionID names the session that spawned this one; empty marks a
 	// root session.
 	ParentSessionID string
+	// Catalog is the shared, watcher-backed session catalog. When nil the
+	// manager reads the sessions root directly on every lookup.
+	Catalog *sessions.Catalog
 }
 
 // sessionSlot is the active store plus the ownership flag that says whether
@@ -199,7 +202,12 @@ func (m *SessionManager) rows(tab int, query string, limit int) []SessionRow {
 	if tab == 0 {
 		q.CWD = m.cfg.CWD
 	}
-	summaries, err := sessions.Search(q)
+	var summaries []sessions.Summary
+	if m.cfg.Catalog != nil {
+		summaries, err = m.cfg.Catalog.Search(q)
+	} else {
+		summaries, err = sessions.Search(q)
+	}
 	if err != nil {
 		return nil
 	}
@@ -219,12 +227,6 @@ func (m *SessionManager) rows(tab int, query string, limit int) []SessionRow {
 		})
 	}
 	return rows
-}
-
-// Search lists the sessions matching query for the picker, capped at limit
-// rows. It needs no live session: it reads the sessions root directly.
-func (m *SessionManager) Search(tab int, query string, limit int) []SessionRow {
-	return m.rows(tab, query, limit)
 }
 
 // Resolve turns a resume query into one session ID. An exact ID wins;

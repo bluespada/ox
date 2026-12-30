@@ -9,6 +9,7 @@ import (
 
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/agent"
+	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/providers"
@@ -41,7 +42,7 @@ type agentService struct {
 // session's cwd when reopening one. reopen opens the session store already on
 // disk; a fresh session gets its store on the first turn, seeded with
 // sessionID.
-func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeService, parentID agent.ID, sessionID, cwd string, reopen, noSession bool, systemOverride string) (*agentService, error) {
+func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeService, parentID agent.ID, sessionID, cwd string, reopen, noSession bool, systemOverride string, catalog *sessions.Catalog) (*agentService, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -51,6 +52,7 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 		NoSession:       noSession,
 		ID:              sessionID,
 		ParentSessionID: string(parentID),
+		Catalog:         catalog,
 	})
 	if reopen {
 		if err := sessionsMgr.Resume(sessionID); err != nil {

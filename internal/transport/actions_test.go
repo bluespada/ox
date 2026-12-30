@@ -42,9 +42,6 @@ type fakeActions struct {
 	models              []protocol.ModelInfo
 	modelQuery          string
 	sessions            []protocol.SessionSummary
-	sessionsTab         int
-	sessionsQuery       string
-	sessionsLimit       int
 	cwd                 string
 }
 
@@ -149,9 +146,8 @@ func (f *fakeActions) DrainQueue(_ context.Context, sessionID string) (string, e
 	return f.drainedQueue, f.err
 }
 
-func (f *fakeActions) Sessions(_ context.Context, sessionID string, tab int, query string, limit int) ([]protocol.SessionSummary, error) {
+func (f *fakeActions) Sessions(_ context.Context, sessionID string) ([]protocol.SessionSummary, error) {
 	f.sessionID = sessionID
-	f.sessionsTab, f.sessionsQuery, f.sessionsLimit = tab, query, limit
 	if f.err != nil {
 		return nil, f.err
 	}

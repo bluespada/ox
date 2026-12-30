@@ -210,9 +210,6 @@ message CompactResponse {
 
 message SessionsRequest {
   string session_id = 1;
-  int32 tab = 2;
-  string query = 3;
-  int32 limit = 4;
 }
 
 message SessionSummary {

@@ -34,7 +34,7 @@ type Actions interface {
 	CloseAgent(ctx context.Context, sessionID string) error
 	Compact(ctx context.Context, sessionID, instructions string) (protocol.CompactionPayload, error)
 	DrainQueue(ctx context.Context, sessionID string) (string, error)
-	Sessions(ctx context.Context, sessionID string, tab int, query string, limit int) ([]protocol.SessionSummary, error)
+	Sessions(ctx context.Context, sessionID string) ([]protocol.SessionSummary, error)
 }
 
 type actionsService struct {
@@ -206,7 +206,7 @@ func (s *actionsService) DrainQueue(ctx context.Context, req *pb.DrainQueueReque
 
 // Sessions implements pb.ActionsService.
 func (s *actionsService) Sessions(ctx context.Context, req *pb.SessionsRequest) (*pb.SessionsResponse, error) {
-	list, err := s.actions.Sessions(ctx, req.GetSessionId(), int(req.GetTab()), req.GetQuery(), int(req.GetLimit()))
+	list, err := s.actions.Sessions(ctx, req.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
@@ -437,13 +437,12 @@ func (c *Client) Compact(ctx context.Context, sessionID, instructions string) (p
 	}, nil
 }
 
-// Sessions lists the stored sessions for the resume picker as seen from
-// sessionID's workspace. tab 0 limits the rows to that workspace, any other
-// value lists every workspace. query filters the rows and limit caps them,
-// zero for every match.
-func (c *Client) Sessions(ctx context.Context, sessionID string, tab int, query string, limit int) ([]protocol.SessionSummary, error) {
-	rpcLog.Infof("sessions session=%s tab=%d query=%q limit=%d", sessionID, tab, query, limit)
-	resp, err := c.actions.Sessions(ctx, &pb.SessionsRequest{SessionId: sessionID, Tab: int32(tab), Query: query, Limit: int32(limit)})
+// Sessions lists every stored session for the resume picker, newest first.
+// The picker caches the list and filters by workspace and query on the
+// client, so one request serves both scope tabs.
+func (c *Client) Sessions(ctx context.Context, sessionID string) ([]protocol.SessionSummary, error) {
+	rpcLog.Infof("sessions session=%s", sessionID)
+	resp, err := c.actions.Sessions(ctx, &pb.SessionsRequest{SessionId: sessionID})
 	if err != nil {
 		rpcLog.Warnf("sessions: %v", err)
 		return nil, err

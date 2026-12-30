@@ -68,6 +68,11 @@ type agentPool struct {
 	// summarizeFunc is the summarizer seam tests replace; nil uses the real
 	// spawned child summarizer.
 	summarizeFunc func(ctx context.Context, parentID, system, prompt string) (string, *protocol.Usage, error)
+	// catalog caches the stored sessions for the resume picker and watches
+	// the sessions root, opened on first use.
+	catalogOnce sync.Once
+	catalog     *sessions.Catalog
+	catalogErr  error
 }
 
 func newAgentPool(ctx context.Context, hub *transport.Hub, rt *runtimeService, opts *Options) *agentPool {
@@ -108,7 +113,11 @@ func (p *agentPool) NewAgent(_ context.Context, parentSessionID, sessionID, cwd 
 		if noSession || sessionID == "" {
 			return protocol.AgentRef{}, errors.New("app: resume needs a session ID")
 		}
-		resolved, err := agent.NewSessionManager(agent.SessionConfig{}).Resolve(sessionID)
+		catalog, err := p.sessionCatalog()
+		if err != nil {
+			return protocol.AgentRef{}, err
+		}
+		resolved, err := agent.NewSessionManager(agent.SessionConfig{Catalog: catalog}).Resolve(sessionID)
 		if err != nil {
 			return protocol.AgentRef{}, err
 		}
@@ -127,7 +136,16 @@ func (p *agentPool) NewAgent(_ context.Context, parentSessionID, sessionID, cwd 
 	} else if existing := p.agents[sessionID]; existing != nil {
 		return p.acquireRef(existing), nil
 	}
-	svc, err := startAgentService(p.ctx, p.hub, p.rt, agent.ID(parentSessionID), sessionID, cwd, !fresh, noSession, "")
+	// The catalog is only needed for resolving a resume query; a fresh
+	// session never reads it, so skip opening it on that path.
+	var catalog *sessions.Catalog
+	if !fresh {
+		var catalogErr error
+		if catalog, catalogErr = p.sessionCatalog(); catalogErr != nil {
+			return protocol.AgentRef{}, catalogErr
+		}
+	}
+	svc, err := startAgentService(p.ctx, p.hub, p.rt, agent.ID(parentSessionID), sessionID, cwd, !fresh, noSession, "", catalog)
 	if err != nil {
 		return protocol.AgentRef{}, err
 	}
@@ -156,7 +174,11 @@ func (p *agentPool) Spawn(_ context.Context, parentSessionID string, ephemeral b
 	if err != nil {
 		return protocol.AgentRef{}, err
 	}
-	svc, err := startAgentService(p.ctx, p.hub, p.rt, agent.ID(parentSessionID), sessionID, parent.cwd, false, ephemeral, system)
+	catalog, err := p.sessionCatalog()
+	if err != nil {
+		return protocol.AgentRef{}, err
+	}
+	svc, err := startAgentService(p.ctx, p.hub, p.rt, agent.ID(parentSessionID), sessionID, parent.cwd, false, ephemeral, system, catalog)
 	if err != nil {
 		return protocol.AgentRef{}, err
 	}
@@ -277,31 +299,51 @@ func (p *agentPool) Mentions(_ context.Context, sessionID, query string, limit i
 	return out, nil
 }
 
-// Sessions implements transport.Actions: it lists the stored sessions for the
-// resume picker, filtered to the session's workspace when tab is 0 and across
-// every workspace otherwise, matching query and capped at limit rows. Age is
-// rendered relative to now.
-func (p *agentPool) Sessions(_ context.Context, sessionID string, tab int, query string, limit int) ([]protocol.SessionSummary, error) {
+// sessionCatalog returns the pool's shared session catalog, opening it on
+// first use.
+func (p *agentPool) sessionCatalog() (*sessions.Catalog, error) {
+	p.catalogOnce.Do(func() {
+		root, err := sessions.DefaultRoot()
+		if err != nil {
+			p.catalogErr = err
+			return
+		}
+		p.catalog, p.catalogErr = sessions.OpenCatalog(root)
+	})
+	return p.catalog, p.catalogErr
+}
+
+// Sessions implements transport.Actions: it lists every stored session for
+// the resume picker, newest first, with Age rendered relative to now. The
+// picker filters by workspace and query itself.
+func (p *agentPool) Sessions(_ context.Context, sessionID string) ([]protocol.SessionSummary, error) {
 	p.mu.RLock()
 	svc := p.agents[sessionID]
 	p.mu.RUnlock()
 	if svc == nil {
 		return nil, errors.New("app: unknown session " + sessionID)
 	}
-	rows := svc.sessions.Search(tab, query, limit)
+	catalog, err := p.sessionCatalog()
+	if err != nil {
+		return nil, err
+	}
+	summaries, err := catalog.Search(sessions.SessionQuery{})
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now()
-	out := make([]protocol.SessionSummary, 0, len(rows))
-	for _, row := range rows {
+	out := make([]protocol.SessionSummary, 0, len(summaries))
+	for _, summary := range summaries {
 		out = append(out, protocol.SessionSummary{
-			ID:      row.ID,
-			CWD:     row.CWD,
-			Title:   row.Title,
-			Preview: row.Preview,
-			Age:     sessions.Age(row.UpdatedAt, now),
-			Entries: row.Entries,
-			Turns:   row.Turns,
-			Model:   row.Model,
-			Effort:  row.Effort,
+			ID:      summary.ID,
+			CWD:     summary.CWD,
+			Title:   summary.Title,
+			Preview: summary.Preview,
+			Age:     sessions.Age(summary.UpdatedAt, now),
+			Entries: summary.Entries,
+			Turns:   summary.Turns,
+			Model:   summary.Model,
+			Effort:  summary.Effort,
 		})
 	}
 	return out, nil
@@ -592,6 +634,9 @@ func (p *agentPool) Close() {
 	for _, svc := range services {
 		p.publishLifecycle(svc.session, protocol.TopicSessionEnd)
 		svc.Close()
+	}
+	if p.catalog != nil {
+		p.catalog.Close()
 	}
 	<-p.sweepDone
 }

@@ -85,7 +85,7 @@ func (a *replayActions) DrainQueue(context.Context, string) (string, error) {
 	return "", nil
 }
 
-func (a *replayActions) Sessions(context.Context, string, int, string, int) ([]protocol.SessionSummary, error) {
+func (a *replayActions) Sessions(context.Context, string) ([]protocol.SessionSummary, error) {
 	return nil, nil
 }
 

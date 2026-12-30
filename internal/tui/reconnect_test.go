@@ -81,9 +81,7 @@ type poolFake struct {
 	mentionQuery string
 
 	sessionSummaries []protocol.SessionSummary
-	sessionsTab      int
-	sessionsQuery    string
-	sessionsLimit    int
+	sessionsCalls    int
 
 	usage protocol.UsageState
 }
@@ -247,10 +245,10 @@ func (f *poolFake) DrainQueue(_ context.Context, _ string) (string, error) {
 	return "", nil
 }
 
-func (f *poolFake) Sessions(_ context.Context, _ string, tab int, query string, limit int) ([]protocol.SessionSummary, error) {
+func (f *poolFake) Sessions(_ context.Context, _ string) ([]protocol.SessionSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sessionsTab, f.sessionsQuery, f.sessionsLimit = tab, query, limit
+	f.sessionsCalls++
 	return append([]protocol.SessionSummary(nil), f.sessionSummaries...), nil
 }
 
