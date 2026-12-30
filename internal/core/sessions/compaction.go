@@ -401,7 +401,7 @@ func firstCutAtOrAfter(cuts []int, index int) int {
 	return cuts[len(cuts)-1]
 }
 
-// estimateChars is pi's chars/4 heuristic, rounded up: conservative and cheap.
+// estimateChars estimates tokens as a quarter of the characters, rounded up.
 func estimateChars(chars int) int { return (chars + 3) / 4 }
 
 func estimateSummary(summary string) int { return estimateChars(len(summary)) }

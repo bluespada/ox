@@ -13,8 +13,8 @@ import (
 
 var errNotCursorKey = errors.New("composer: not a cursor key")
 
-// maxLines bounds the composer rows from the terminal height the way pi's
-// editor does: at least 5 rows, otherwise 30% of the screen.
+// maxLines bounds the composer rows from the terminal height: at least 5 rows,
+// otherwise 30% of the screen.
 func maxLines(rows int) int {
 	if rows <= 0 {
 		return 6

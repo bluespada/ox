@@ -24,7 +24,7 @@ type Compaction struct {
 }
 
 // DefaultCompaction returns the compaction defaults: automatic compaction on,
-// the threshold derived from the model window, and pi's recent-token keep.
+// the threshold derived from the model window, and a recent-token keep budget.
 func DefaultCompaction() Compaction {
 	enabled := true
 	return Compaction{Enabled: &enabled, KeepRecentTokens: DefaultCompactionKeepRecentTokens}

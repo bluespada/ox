@@ -109,7 +109,7 @@ func (a *Agent) Cancel() {
 // transcript including the user input; Run replaces Tools and appends each
 // assistant and tool message.
 //
-// The loop follows pi's delivery boundaries. Steering messages drain before
+// Steering messages drain before
 // every provider request, so a steer queued while a reply streams or a tool
 // runs enters the transcript after that step's assistant message and tool
 // results, before the next request. A reply is never cut short by steering.

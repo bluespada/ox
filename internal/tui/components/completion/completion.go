@@ -70,6 +70,12 @@ func NewArgFunc(sigil Sigil, complete func(Query) []Item) *ArgFunc {
 	return &ArgFunc{sigil: sigil, complete: complete}
 }
 
+// NewRankedArgFunc returns an ArgSource whose candidates are already ordered,
+// such as a fuzzy ranking; the registry keeps that order.
+func NewRankedArgFunc(sigil Sigil, complete func(Query) []Item) *ArgFunc {
+	return &ArgFunc{sigil: sigil, complete: complete, ranked: true}
+}
+
 // Sigil implements Source.
 func (f *ArgFunc) Sigil() Sigil { return f.sigil }
 

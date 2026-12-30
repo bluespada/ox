@@ -149,6 +149,36 @@ func TestShouldSetTheContextWindowWhenTheSelectedModelIsKnown(t *testing.T) {
 	}
 }
 
+func TestShouldFuzzyMatchModelsAndRankTheValueHigher(t *testing.T) {
+	app, _ := startModelsApp(t,
+		protocol.ModelInfo{Ref: "openai/gpt", Name: "Claude helper"},
+		protocol.ModelInfo{Ref: "anthropic/claude", Name: "Claude"},
+	)
+	app.Composer.Replace(0, 0, "/model claude")
+	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 20})
+	defer h.Close()
+	if !h.WaitText("anthropic/claude") {
+		t.Fatalf("screen = %q, want the fuzzy match for claude", h.Text())
+	}
+	item, ok := app.shell.Completions.Selected()
+	if !ok || item.Value != "anthropic/claude" {
+		t.Fatalf("Selected() = %+v, %v; want the value match ranked first", item, ok)
+	}
+}
+
+func TestShouldCompleteModelsFromScatteredLetters(t *testing.T) {
+	app, _ := startModelsApp(t,
+		protocol.ModelInfo{Ref: "anthropic/claude-opus-5-5", Name: "Opus"},
+		protocol.ModelInfo{Ref: "openai/gpt", Name: "GPT"},
+	)
+	app.Composer.Replace(0, 0, "/model aop")
+	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 20})
+	defer h.Close()
+	if !h.WaitText("anthropic/claude-opus-5-5") || strings.Contains(h.Text(), "openai/gpt") {
+		t.Fatalf("screen = %q, want only the fuzzy match", h.Text())
+	}
+}
+
 func TestShouldLeaveContextWindowAloneWhenTheSelectedModelIsUnknown(t *testing.T) {
 	previousUI := tuistate.UI.Get()
 	previousUsage := tuistate.Usage.Get()

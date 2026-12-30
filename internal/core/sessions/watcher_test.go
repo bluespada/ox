@@ -6,17 +6,22 @@ import (
 	"time"
 )
 
+func summariesOf(c *Catalog) []Summary {
+	list, _ := c.Summaries()
+	return list
+}
+
 func waitCatalog(t *testing.T, c *Catalog, want string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		for _, summary := range c.Summaries() {
+		for _, summary := range summariesOf(c) {
 			if summary.ID == want {
 				return
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("Summaries() missed session %q: %+v", want, c.Summaries())
+			t.Fatalf("Summaries() missed session %q: %+v", want, summariesOf(c))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -54,7 +59,7 @@ func TestShouldReportAnEditToTheCachedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer catalog.Close()
-	before := catalog.Summaries()
+	before := summariesOf(catalog)
 	if len(before) != 1 || before[0].Turns != 0 {
 		t.Fatalf("Summaries() = %+v, want one session with no turns", before)
 	}
@@ -67,13 +72,13 @@ func TestShouldReportAnEditToTheCachedSession(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		for _, summary := range catalog.Summaries() {
+		for _, summary := range summariesOf(catalog) {
 			if summary.Turns == 1 && summary.Title == "fix the parser" {
 				return
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("Summaries() = %+v, want the appended turn and title", catalog.Summaries())
+			t.Fatalf("Summaries() = %+v, want the appended turn and title", summariesOf(catalog))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -95,8 +100,8 @@ func TestShouldDropADeletedSessionFromTheCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer catalog.Close()
-	if len(catalog.Summaries()) != 1 {
-		t.Fatalf("Summaries() = %+v, want the session initially", catalog.Summaries())
+	if len(summariesOf(catalog)) != 1 {
+		t.Fatalf("Summaries() = %+v, want the session initially", summariesOf(catalog))
 	}
 	matches := listDirs(root)
 	if len(matches) != 1 {
@@ -108,7 +113,7 @@ func TestShouldDropADeletedSessionFromTheCatalog(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		found := false
-		for _, summary := range catalog.Summaries() {
+		for _, summary := range summariesOf(catalog) {
 			if summary.ID == id {
 				found = true
 			}

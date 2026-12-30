@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/bluespada/ranch"
@@ -23,9 +22,10 @@ type effortState struct {
 // modelArgSource adapts the model and effort caches to the argument slot
 // after /model and /effort. The screen never reads configuration itself: both
 // lists come from the Models action, so the daemon and the embedded run answer
-// the same way.
+// the same way. The typed text fuzzy-matches the value and its detail, with
+// the value weighted higher and the score order kept.
 func modelArgSource(models *ranch.Store[[]protocol.ModelInfo], efforts *ranch.Store[effortState]) completion.Source {
-	return completion.NewArgFunc(completion.SigilArg, func(query completion.Query) []completion.Item {
+	return completion.NewRankedArgFunc(completion.SigilArg, func(query completion.Query) []completion.Item {
 		var items []completion.Item
 		switch query.Command {
 		case "/model":
@@ -39,14 +39,9 @@ func modelArgSource(models *ranch.Store[[]protocol.ModelInfo], efforts *ranch.St
 		default:
 			return nil
 		}
-		prefix := strings.ToLower(query.Text)
-		out := items[:0]
-		for _, item := range items {
-			if strings.HasPrefix(strings.ToLower(item.Value), prefix) {
-				out = append(out, item)
-			}
-		}
-		return out
+		return rankFuzzy(items, query.Text, func(item completion.Item) []fuzzyField {
+			return []fuzzyField{{text: item.Value, weight: 2}, {text: item.Detail, weight: 1}}
+		})
 	})
 }
 

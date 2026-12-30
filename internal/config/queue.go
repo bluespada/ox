@@ -13,7 +13,7 @@ const (
 	QueueAll QueueMode = "all"
 )
 
-// Default queue bounds, matching pi's modes and fx's limits.
+// Default queue bounds.
 const (
 	DefaultMaxQueueItems    = 64
 	DefaultMaxQueueItemSize = 64 * 1024

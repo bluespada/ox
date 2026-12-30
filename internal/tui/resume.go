@@ -80,31 +80,34 @@ func (a *App) switchResumeTab(tab int) {
 }
 
 // filterSessions narrows the cached rows to one scope tab and query. Tab 0
-// keeps the sessions of cwd; TabAll keeps every workspace. The query matches
-// ID, cwd, title, or preview case-insensitively, the same fields the server
-// search matched.
+// keeps the sessions of cwd; TabAll keeps every workspace. A non-empty query
+// fuzzy-matches title, cwd, ID, and preview, with title ranked first and the
+// preview flattened to one line.
 func filterSessions(all []protocol.SessionSummary, tab int, cwd, query string) []protocol.SessionSummary {
-	needle := strings.ToLower(strings.TrimSpace(query))
-	out := make([]protocol.SessionSummary, 0, len(all))
+	scoped := make([]protocol.SessionSummary, 0, len(all))
 	for _, item := range all {
 		if tab != 1 && cwd != "" && item.CWD != cwd {
 			continue
 		}
-		if needle != "" && !sessionMatches(item, needle) {
-			continue
-		}
-		out = append(out, item)
+		scoped = append(scoped, item)
 	}
-	return out
+	return rankFuzzy(scoped, query, func(item protocol.SessionSummary) []fuzzyField {
+		return []fuzzyField{
+			{text: item.Title, weight: 3},
+			{text: item.CWD, weight: 2},
+			{text: item.ID, weight: 1},
+			{text: oneLine(item.Preview), weight: 1},
+		}
+	})
 }
 
-func sessionMatches(item protocol.SessionSummary, needle string) bool {
-	for _, field := range []string{item.ID, item.CWD, item.Title, item.Preview} {
-		if strings.Contains(strings.ToLower(field), needle) {
-			return true
-		}
+// oneLine flattens a multiline preview so a fuzzy match cannot run across its
+// newlines.
+func oneLine(text string) string {
+	if i := strings.IndexByte(text, '\n'); i >= 0 {
+		text = text[:i]
 	}
-	return false
+	return text
 }
 
 // moveResume shifts the picker cursor by delta, clamped to the rows.
