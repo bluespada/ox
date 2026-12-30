@@ -1,0 +1,143 @@
+package tui
+
+import (
+	"github.com/bluespada/ranch"
+
+	tuistate "github.com/bluespada/ox/internal/tui/state"
+)
+
+// keyChord is one key press: the key code plus the exact modifier set, so
+// Ctrl+Down and plain Down stay distinct bindings.
+type keyChord struct {
+	code ranch.KeyCode
+	mods ranch.Mods
+}
+
+// matches reports whether key is this chord. A lone Esc reaches the decoder as
+// ESC ESC and picks up ModAlt, so Esc ignores that modifier; every other chord
+// matches its modifier set exactly.
+func (c keyChord) matches(key ranch.Key) bool {
+	if c.code != key.Code {
+		return false
+	}
+	if c.code == ranch.KeyEsc {
+		return key.Mods&^ranch.ModAlt == c.mods
+	}
+	return key.Mods == c.mods
+}
+
+// keybind maps a chord to a named action. when gates the binding on the
+// current screen state; the first matching binding wins, so a narrower scope
+// such as an open completion menu sits above the global toggle bindings.
+type keybind struct {
+	name  string
+	chord keyChord
+	when  func(a *App) bool
+	run   func(a *App)
+}
+
+func completionOpen(a *App) bool {
+	_, ok := a.shell.Completions.Selected()
+	return ok
+}
+
+func queueDrainable(a *App) bool {
+	return len(tuistate.Queue.Get().Items) > 0
+}
+
+func turnActive(a *App) bool {
+	return !completionOpen(a) && tuistate.Indicator.Get().Active
+}
+
+// keybinds is the whole keymap, checked top to bottom. The menu bindings come
+// first so an open picker keeps Up, Down, Tab, Enter and Esc; the Esc that
+// stops a turn only fires once the menu is closed.
+var keybinds = []keybind{
+	{
+		name:  "completion-up",
+		chord: keyChord{code: ranch.KeyUp},
+		when:  completionOpen,
+		run:   func(a *App) { a.shell.Completions.Move(-1) },
+	},
+	{
+		name:  "completion-down",
+		chord: keyChord{code: ranch.KeyDown},
+		when:  completionOpen,
+		run:   func(a *App) { a.shell.Completions.Move(1) },
+	},
+	{
+		name:  "completion-accept",
+		chord: keyChord{code: ranch.KeyTab},
+		when:  completionOpen,
+		run:   func(a *App) { a.acceptCompletion() },
+	},
+	{
+		name:  "completion-run",
+		chord: keyChord{code: ranch.KeyEnter},
+		when:  completionOpen,
+		run:   func(a *App) { a.runCompletion() },
+	},
+	{
+		name:  "completion-close",
+		chord: keyChord{code: ranch.KeyEsc},
+		when:  completionOpen,
+		run:   func(a *App) { a.closeCompletions() },
+	},
+	{
+		name:  "turn-cancel",
+		chord: keyChord{code: ranch.KeyEsc},
+		when:  turnActive,
+		run:   func(a *App) { a.cancelTurn() },
+	},
+	{
+		name:  "queue-drain",
+		chord: keyChord{code: ranch.KeyDown, mods: ranch.ModCtrl},
+		when:  queueDrainable,
+		run:   func(a *App) { a.drainQueue() },
+	},
+	{
+		name:  "toggle-tools",
+		chord: keyChord{code: ranch.KeyO, mods: ranch.ModCtrl},
+		run: func(a *App) {
+			tuistate.View.Update(func(s *tuistate.ViewState) { s.ToolsExpanded = !s.ToolsExpanded })
+			a.revalidateIfOverflowing()
+		},
+	},
+	{
+		name:  "toggle-reasoning",
+		chord: keyChord{code: ranch.KeyT, mods: ranch.ModCtrl},
+		run: func(a *App) {
+			tuistate.View.Update(func(s *tuistate.ViewState) { s.ShowReasoning = !s.ShowReasoning })
+			a.revalidateIfOverflowing()
+		},
+	},
+}
+
+// revalidateIfOverflowing rebuilds the scope tree only when the transcript is
+// scrolled, because toggling tools or reasoning changes row heights and only
+// then can the scroll offset go stale. When the content fits, the store update
+// alone redraws the rows.
+func (a *App) revalidateIfOverflowing() {
+	if a.Threads.Overflows() {
+		ranch.Revalidate()
+	}
+}
+
+// handleKey is the app's key dispatch, installed as the composer's OnKey. Keys
+// no binding claims fall through to the composer's own editing.
+func (a *App) handleKey(key ranch.Key) bool {
+	if key.Kind == ranch.KeyRelease {
+		return false
+	}
+	for _, b := range keybinds {
+		if !b.chord.matches(key) {
+			continue
+		}
+		if b.when != nil && !b.when(a) {
+			continue
+		}
+		b.run(a)
+		return true
+	}
+	return false
+}

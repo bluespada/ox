@@ -125,7 +125,7 @@ func NewTUI(opts *Options) *App {
 	}
 	app.attachToken <- struct{}{}
 	composerPane.OnSubmit = app.submit
-	composerPane.OnKey = app.handleCompletionKey
+	composerPane.OnKey = app.handleKey
 	composerPane.OnQuery = app.queryCompletions
 	skills.Subscribe(func() {
 		app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())

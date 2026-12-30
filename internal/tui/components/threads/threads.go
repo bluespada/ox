@@ -218,6 +218,14 @@ func (t *Threads) SetViewport(rows int) {
 	t.clip.Store(int64(rows))
 }
 
+// Overflows reports whether the transcript is taller than the viewport it is
+// clipped to, so its rows are scrolled. Unclipped, or content that fits, has
+// nothing to re-measure when row heights change.
+func (t *Threads) Overflows() bool {
+	clip := int(t.clip.Load())
+	return clip > 0 && int(t.extent.Load()) > clip
+}
+
 // SetItems replaces the transcript rows and drops any in-flight fade. The
 // renderer cache is reset on the next frame, because a replay can replace the
 // rows with the same count but different content.

@@ -63,7 +63,7 @@ func TestShouldInsertTheSkillWithEnterInsteadOfRunningIt(t *testing.T) {
 	if _, ok := app.shell.Completions.Selected(); !ok {
 		t.Fatal("Selected() = closed, want the skill menu open")
 	}
-	app.handleCompletionKey(ranch.Key{Code: ranch.KeyEnter})
+	app.handleKey(ranch.Key{Code: ranch.KeyEnter})
 	if got := app.Composer.Draft(); got != "see $teach-me " {
 		t.Fatalf("draft = %q, want the skill inserted into the prompt", got)
 	}

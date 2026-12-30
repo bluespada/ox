@@ -15,13 +15,13 @@ func TestShouldToggleToolAndReasoningViewOnCtrlOAndCtrlT(t *testing.T) {
 	previous := state.View.Get()
 	t.Cleanup(func() { state.View.Set(previous) })
 	app := NewTUI(&Options{})
-	if !app.handleCompletionKey(ranch.Key{Code: ranch.KeyO, Mods: ranch.ModCtrl}) {
+	if !app.handleKey(ranch.Key{Code: ranch.KeyO, Mods: ranch.ModCtrl}) {
 		t.Fatal("Ctrl+O = unhandled, want the tool view toggled")
 	}
 	if !state.View.Get().ToolsExpanded {
 		t.Fatal("ToolsExpanded = false, want true after Ctrl+O")
 	}
-	if !app.handleCompletionKey(ranch.Key{Code: ranch.KeyT, Mods: ranch.ModCtrl}) {
+	if !app.handleKey(ranch.Key{Code: ranch.KeyT, Mods: ranch.ModCtrl}) {
 		t.Fatal("Ctrl+T = unhandled, want the reasoning view toggled")
 	}
 	if !state.View.Get().ShowReasoning {

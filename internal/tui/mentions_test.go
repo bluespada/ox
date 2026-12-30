@@ -75,7 +75,7 @@ func TestShouldDrillIntoAFolderWhenAcceptingAMentionDirectory(t *testing.T) {
 		item, ok := app.shell.Completions.Selected()
 		return ok && item.Value == "@shared/"
 	})
-	app.handleCompletionKey(ranch.Key{Code: ranch.KeyTab})
+	app.handleKey(ranch.Key{Code: ranch.KeyTab})
 	if got := app.Composer.Draft(); got != "@shared/" {
 		t.Fatalf("Draft = %q, want @shared/ without a trailing space", got)
 	}

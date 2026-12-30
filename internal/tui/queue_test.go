@@ -179,7 +179,7 @@ func TestShouldDrainTheQueueIntoTheComposerOnCtrlDown(t *testing.T) {
 	app.conn.Update(func(s *tuistate.ClientState) { s.Session = "session-1" })
 	app.Composer.Replace(0, len(app.Composer.Draft()), "existing")
 
-	if !app.handleCompletionKey(ranch.Key{Code: ranch.KeyDown, Mods: ranch.ModCtrl}) {
+	if !app.handleKey(ranch.Key{Code: ranch.KeyDown, Mods: ranch.ModCtrl}) {
 		t.Fatal("Ctrl+Down = unhandled, want the queue drained")
 	}
 	waitFor(t, "drained draft", func() bool { return app.Composer.Draft() == "second\nthird" })

@@ -103,7 +103,7 @@ func TestShouldInsertTheEffortWithTab(t *testing.T) {
 	if _, ok := app.shell.Completions.Selected(); !ok {
 		t.Fatal("Selected() = closed, want the effort menu open")
 	}
-	app.handleCompletionKey(ranch.Key{Code: ranch.KeyTab})
+	app.handleKey(ranch.Key{Code: ranch.KeyTab})
 	if got := app.Composer.Draft(); got != "/effort low " {
 		t.Fatalf("draft = %q, want %q", got, "/effort low ")
 	}
