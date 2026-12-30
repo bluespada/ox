@@ -52,11 +52,11 @@ func (s *Shell) Render() ranch.Element {
 	// is zero while the queue is empty, so an empty queue still costs no row.
 	queued := ranch.Use(tuistate.Queue, func(state *tuistate.QueueState) bool { return len(state.Items) > 0 })
 	queueEl := ranch.Mount(s.Queue)
+	// Like the queue, the indicator scope stays mounted so its dependency on
+	// the indicator store survives while it renders nothing. The shell only
+	// decides whether its row takes space.
 	active := ranch.Use(tuistate.Indicator, func(state *tuistate.IndicatorState) bool { return state.Active })
-	var indicatorEl ranch.Element
-	if active {
-		indicatorEl = ranch.Mount(s.Indicator)
-	}
+	indicatorEl := ranch.Mount(s.Indicator)
 	statusEl := ranch.Mount(s.Status)
 	menuEl := s.Completions.Render()
 	viewport := 0
@@ -65,7 +65,7 @@ func (s *Shell) Render() ranch.Element {
 		if queued {
 			chrome += queueEl.Measure(constraints).Height
 		}
-		if indicatorEl != nil {
+		if active {
 			chrome += indicatorEl.Measure(constraints).Height
 		}
 		if menuEl != nil {
@@ -81,7 +81,7 @@ func (s *Shell) Render() ranch.Element {
 	if queued {
 		children = append(children, queueEl)
 	}
-	if indicatorEl != nil {
+	if active {
 		children = append(children, indicatorEl)
 	}
 	children = append(children, composerEl)

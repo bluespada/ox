@@ -8,6 +8,7 @@ import (
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tui/components/threads"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
@@ -133,6 +134,21 @@ func TestShouldKeepTheTurnIndicatorWhenAnAutoCompactionEndsInsideTheTurn(t *test
 
 	if got := tuistate.Indicator.Get(); !got.Active || got.Status != protocol.StatusWorking {
 		t.Fatalf("indicator = %+v, want the turn indicator untouched", got)
+	}
+}
+
+func TestShouldAppendAUserRowWhenASteeredPromptIsDelivered(t *testing.T) {
+	app := NewTUI(&Options{})
+
+	envelope := (&protocol.Envelope{Channel: protocol.ChannelAgent, Topic: protocol.TopicUserMessage}).Marshal(protocol.TurnEvent{
+		Topic: protocol.TopicUserMessage,
+		Text:  "change course",
+	})
+	app.handleEnvelope(&envelope)
+
+	rows := app.Threads.Snapshot()
+	if len(rows) != 1 || rows[0].Kind != threads.KindUser || rows[0].Text != "change course" {
+		t.Fatalf("rows = %+v, want one user row with the steered prompt", rows)
 	}
 }
 

@@ -424,6 +424,8 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 	case protocol.TopicTurnStart:
 		a.Threads.StartTurn(tev.Text)
 		indicators.Start()
+	case protocol.TopicUserMessage:
+		a.Threads.Append(threads.Item{Kind: threads.KindUser, Text: tev.Text})
 	case protocol.TopicReasoningDelta:
 		a.Threads.AppendReasoning(tev.Text)
 		indicators.SetStatus(tuistate.StatusReasoning)
