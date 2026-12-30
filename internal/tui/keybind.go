@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"time"
+
 	"github.com/bluespada/ranch"
 
 	tuistate "github.com/bluespada/ox/internal/tui/state"
@@ -41,11 +43,7 @@ type keybind struct {
 }
 
 func completionOpen(a *App) bool {
-	if sessionPicker(a) {
-		return false
-	}
-	_, ok := a.shell.Completions.Selected()
-	return ok
+	return !sessionPicker(a) && tuistate.Completions.Get().Open
 }
 
 func sessionPicker(a *App) bool {
@@ -56,6 +54,16 @@ func queueDrainable(a *App) bool {
 	return len(tuistate.Queue.Get().Items) > 0
 }
 
+// escGracePeriod bounds how long after a pane closes a further Esc is still
+// treated as part of the Esc that closed the pane. A terminal without the
+// Kitty protocol reports a held Esc as repeated presses, not KeyRepeat, so
+// the second press would otherwise cancel the turn the first Esc only
+// closed a pane for.
+const escGracePeriod = 400 * time.Millisecond
+
+// turnActive gates the Esc binding: an open pane (the resume picker or the
+// completion menu) owns Escape, so the Esc that closes it never reaches the
+// turn-cancel binding.
 func turnActive(a *App) bool {
 	return !sessionPicker(a) && !completionOpen(a) && tuistate.Indicator.Get().Active
 }
@@ -185,6 +193,17 @@ func (a *App) revalidateIfOverflowing() {
 func (a *App) handleKey(key ranch.Key) bool {
 	if key.Kind == ranch.KeyRelease {
 		return false
+	}
+	// An Esc repeat must never reach any Esc binding: the press already ran
+	// the binding for the scope open at press time, and re-checking `when`
+	// after that binding closed a pane would fall through to turn-cancel.
+	if key.Kind == ranch.KeyRepeat && key.Code == ranch.KeyEsc {
+		return true
+	}
+	if key.Code == ranch.KeyEsc {
+		if v := tuistate.View.Get(); v.PaneClosedMs != 0 && time.Now().UnixMilli()-v.PaneClosedMs < escGracePeriod.Milliseconds() {
+			return true
+		}
 	}
 	for _, b := range keybinds {
 		if !b.chord.matches(key) {

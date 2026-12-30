@@ -27,6 +27,9 @@ func TestShouldShowSlashCommandsAndAcceptThemWithTab(t *testing.T) {
 }
 
 func TestShouldCloseTheMenuOnEscape(t *testing.T) {
+	previousView := tuistate.View.Get()
+	t.Cleanup(func() { tuistate.View.Set(previousView) })
+	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = 0 })
 	app := NewTUI(&Options{})
 	h := rentest.Render(t, app, rentest.Size{Width: 80, Height: 20})
 	defer h.Close()
@@ -81,7 +84,9 @@ func TestShouldCoverTheStatusLineWhileTheCompletionMenuIsOpen(t *testing.T) {
 	previousUI := tuistate.UI.Get()
 	previousOverlay := tuistate.StatusOverlay.Get()
 	previousCompletions := tuistate.Completions.Get()
+	previousView := tuistate.View.Get()
 	t.Cleanup(func() {
+		tuistate.View.Set(previousView)
 		tuistate.UI.Set(previousUI)
 		tuistate.StatusOverlay.Set(previousOverlay)
 		tuistate.Completions.Set(previousCompletions)
@@ -106,6 +111,7 @@ func TestShouldCoverTheStatusLineWhileTheCompletionMenuIsOpen(t *testing.T) {
 		t.Fatalf("screen = %q, want the picker hints in place of the status line", h.Text())
 	}
 
+	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = 0 })
 	h.Key(ranch.KeyEsc)
 	if !h.WaitText("openai/gpt") {
 		t.Fatalf("screen = %q, want the status line back after closing the menu", h.Text())

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"time"
 
 	"github.com/bluespada/ranch"
 
@@ -59,6 +60,7 @@ func (a *App) queryCompletions(draft string, cursor ranch.InputCursor) {
 // hint row in place of the status line.
 func (a *App) openCompletions(query completion.Query, items []completion.Item) {
 	a.shell.Completions.Open(query, items)
+	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneOpen = true })
 	statusline.SetOverlay(completionHints(query))
 }
 
@@ -82,6 +84,12 @@ func completionHints(query completion.Query) ranch.Element {
 // line.
 func (a *App) closeCompletions() {
 	a.shell.Completions.Close()
+	tuistate.View.Update(func(s *tuistate.ViewState) {
+		if s.PaneOpen {
+			s.PaneClosedMs = time.Now().UnixMilli()
+		}
+		s.PaneOpen = false
+	})
 	statusline.ClearOverlay()
 }
 

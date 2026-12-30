@@ -20,13 +20,13 @@ func NewMenu(store *ranch.Store[State]) *Menu {
 
 // Open shows the candidates for query and selects the first one.
 func (m *Menu) Open(query Query, items []Item) {
-	m.store.Set(State{Query: query, Items: append([]Item(nil), items...)})
+	m.store.Set(State{Open: true, Query: query, Items: append([]Item(nil), items...)})
 	m.list.Select(0)
 }
 
 // Set replaces the candidates and selects the first one.
 func (m *Menu) Set(items []Item) {
-	m.store.Set(State{Items: append([]Item(nil), items...)})
+	m.store.Set(State{Open: len(items) > 0, Items: append([]Item(nil), items...)})
 	m.list.Select(0)
 }
 
@@ -64,9 +64,9 @@ func (m *Menu) Query() Query {
 	return m.store.Get().Query
 }
 
-// Active reports whether the menu is showing candidates.
+// Active reports whether the menu is open.
 func (m *Menu) Active() bool {
-	return len(m.store.Get().Items) > 0
+	return m.store.Get().Open
 }
 
 // Render implements ranch.Component.

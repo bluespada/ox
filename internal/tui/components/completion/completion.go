@@ -159,9 +159,12 @@ func (f *Func) Complete(text string) []Item {
 	return f.complete(text)
 }
 
-// State is the shared completion picker state. The composer drives the query
-// through its draft and caret, the menu reads the candidates and selection.
+// State is the shared completion picker state. Open tracks whether the menu
+// is showing, so key handling can bind Escape to the menu without guessing
+// from the candidate list. The composer drives the query through its draft and
+// caret, the menu reads the candidates and selection.
 type State struct {
+	Open     bool
 	Query    Query
 	Items    []Item
 	Selected int

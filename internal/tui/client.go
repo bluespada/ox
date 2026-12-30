@@ -630,8 +630,13 @@ func (a *App) reload() {
 
 // cancelTurn asks the server to stop the bound session's running turn. The
 // server ends the turn with TopicTurnCanceled, which stops the indicator on
-// every attached screen.
+// every attached screen. While a pane is open it owns Escape, so the Esc
+// that closes the pane must never cancel the turn: refuse here, at the send
+// site, whatever path reached cancelTurn.
 func (a *App) cancelTurn() {
+	if v := tuistate.View.Get(); v.PaneOpen || (v.PaneClosedMs != 0 && time.Now().UnixMilli()-v.PaneClosedMs < escGracePeriod.Milliseconds()) {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
