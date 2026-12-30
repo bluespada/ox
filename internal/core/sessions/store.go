@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -952,62 +951,6 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 		return nil, err
 	}
 	return fork, nil
-}
-
-// List returns session summaries under root ordered oldest first.
-func List(root string) ([]Summary, error) {
-	matches, err := filepath.Glob(filepath.Join(root, "*", "session-*"))
-	if err != nil {
-		return nil, err
-	}
-	summaries := make([]Summary, 0, len(matches))
-	for _, dir := range matches {
-		info, err := os.Stat(dir)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		base := filepath.Base(dir)
-		underscore := strings.LastIndexByte(base, '_')
-		if underscore < 0 {
-			continue
-		}
-		id := base[underscore+1:]
-		store, err := OpenStoreReadOnly(dir, id)
-		if err != nil {
-			continue
-		}
-		summary := Summary{
-			ID:        store.id,
-			Path:      store.path,
-			CWD:       store.cwd,
-			CreatedAt: store.createdAt,
-			Parent:    store.parent,
-			Model:     store.model,
-			Effort:    store.effort,
-		}
-		entries, _ := store.visibleEntries()
-		summary.Entries = len(entries)
-		summary.Title = store.title
-		if !store.titled {
-			summary.Title = firstPromptTitle(entries)
-		}
-		for i := len(entries) - 1; i >= 0; i-- {
-			if len(entries[i].Model) > 0 && entries[i].Model[0].Role == protocol.RoleUser {
-				summary.Preview = entries[i].Model[0].Text
-				break
-			}
-		}
-		for _, record := range entries {
-			if len(record.Model) > 0 && record.Model[0].Role == protocol.RoleUser {
-				summary.Turns++
-			}
-		}
-		summary.UpdatedAt = store.lastActivity(entries)
-		_ = store.Close()
-		summaries = append(summaries, summary)
-	}
-	sort.Slice(summaries, func(i, j int) bool { return summaries[i].CreatedAt < summaries[j].CreatedAt })
-	return summaries, nil
 }
 
 // Summary describes one session for listing.
