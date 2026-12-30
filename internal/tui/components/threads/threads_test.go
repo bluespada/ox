@@ -139,6 +139,61 @@ func TestShouldHideStreamingReasoningUntilExpanded(t *testing.T) {
 	}
 }
 
+func TestShouldPublishAFreshRowsArrayFromEveryWriter(t *testing.T) {
+	pane := New(Item{Kind: KindUser, Text: "one"})
+	prev := pane.store.Get().Rows
+	if prev == nil {
+		t.Fatal("initial Rows = nil, want the starting rows")
+	}
+
+	pane.Append(Item{Kind: KindUser, Text: "two"})
+	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
+		t.Fatal("Append reused the previous rows array")
+	}
+	prev = pane.store.Get().Rows
+
+	pane.StartTool("read", "a")
+	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
+		t.Fatal("StartTool reused the previous rows array")
+	}
+	prev = pane.store.Get().Rows
+
+	pane.FinishTool("read", "result", "")
+	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
+		t.Fatal("FinishTool reused the previous rows array")
+	}
+	prev = pane.store.Get().Rows
+
+	pane.AppendReasoning("think")
+	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
+		t.Fatal("AppendReasoning reused the previous rows array")
+	}
+	prev = pane.store.Get().Rows
+
+	pane.FinishReasoning()
+	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
+		t.Fatal("FinishReasoning reused the previous rows array")
+	}
+	prev = pane.store.Get().Rows
+
+	pane.AppendText("answer")
+	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
+		t.Fatal("AppendText reused the previous rows array")
+	}
+	prev = pane.store.Get().Rows
+
+	pane.Compact(1, 100, 50, "summary")
+	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
+		t.Fatal("Compact reused the previous rows array")
+	}
+	prev = pane.store.Get().Rows
+
+	pane.SetItems([]Item{{Kind: KindNotice, Text: "replayed"}})
+	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
+		t.Fatal("SetItems reused the previous rows array")
+	}
+}
+
 func TestShouldKeepStreamedRowsInOrderBeforeAndAfterCommit(t *testing.T) {
 	pane := New(Item{Kind: KindUser, Text: "stored"})
 	pane.StartTurn("prompt")

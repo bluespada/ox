@@ -13,9 +13,14 @@ import (
 	tuistate "github.com/bluespada/ox/internal/tui/state"
 )
 
-// docRetain is how many trailing rows keep their markdown renderer. Older docs
-// are dropped so a long transcript does not hold renderers for rows the list
-// clipped away.
+// docRetain bounds the trailing rows that keep a built markdown renderer and
+// row element. Rows older than the window are rendered as lazy rows carrying
+// only their memoized height, so memory tracks the transcript length through
+// one int per row, never through rendered documents.
+
+// docRetain bounds the trailing rows that keep a built markdown renderer and
+// row element. Older rows render from their memoized height, so memory tracks
+// the transcript length through one int per row, never through rendered docs.
 const docRetain = 256
 
 // Kind and Item are the row model of the messages package; the aliases keep
@@ -71,14 +76,12 @@ func sameItems(a, b []Item) bool {
 
 // Threads is the transcript pane. Its rows render through a ListView builder
 // in the enclosing scope, so only rows in the viewport are built and painted.
-// docs holds one markdown renderer per row, owned by the render goroutine so a
-// row's document and prefix cache survive across frames; because a row never
-// moves between regions, it keeps its renderer across commit and commit never
-// changes the transcript's height.
+// A row's markdown renderer and built element live in a frame-scoped cache:
+// a row that no longer renders drops them, and the transcript keeps only a
+// memoized height per row.
 type Threads struct {
 	store  *ranch.Store[state]
 	inline *inlinePane
-	docs   []*components.Markdown
 	offset *ranch.Store[int]
 	follow *components.Follower
 	clip   atomic.Int64
@@ -92,8 +95,10 @@ type Threads struct {
 	// reasoningStart is the unix millisecond the trailing reasoning row began
 	// streaming, or zero when no reasoning row is open.
 	reasoningStart atomic.Int64
-	// docsLen is the row count the doc slice was last trimmed for.
-	docsLen int
+	// docs holds one markdown renderer per row index, created on demand and
+	// dropped once the row falls outside the retained window or stops drawing
+	// markdown.
+	docs []*components.Markdown
 	// editSeen is the structural cache edit the row caches were last aligned
 	// to. Only the render goroutine writes it.
 	editSeen uint64
@@ -106,42 +111,7 @@ type inlinePane struct {
 
 // Render implements ranch.Component.
 func (p *inlinePane) Render() ranch.Element {
-	t := p.threads
-	t.applyEdit(t.store.Get().Edit)
-	rows := ranch.UseEqual(t.store, func(s *state) []Item { return s.Rows }, sameItems)
-	expanded := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ToolsExpanded })
-	showReasoning := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ShowReasoning })
-	colors := uikit.UseColors()
-	width := max(ranch.TerminalSize().Width, 1)
-	now := ranch.Use(t.clock, func(v *int64) int64 { return *v })
-	live := t.liveTimes()
-	row := func(i int) ranch.Element {
-		if i < 0 || i >= len(rows) {
-			return nil
-		}
-		sinceMs, streaming := int64(0), false
-		if at, ok := live[i]; ok {
-			sinceMs, streaming = now-at, true
-		}
-		return t.rows.Render(i, markdownAt(&t.docs, i), rows[i], &colors, width, messages.Options{
-			Expanded:      expanded,
-			ShowReasoning: showReasoning,
-			SinceMs:       sinceMs,
-			Streaming:     streaming,
-		}, i == len(rows)-1)
-	}
-	// Inline draws every row, so build the memoized rows once per change to
-	// register each markdown renderer's document store as a dependency of
-	// this scope; the list itself paints them.
-	for i := range rows {
-		row(i)
-	}
-	return ranch.ListView{
-		Offset: t.offset,
-		Count:  len(rows),
-		Order:  ranch.OrderDesc,
-		Row:    row,
-	}
+	return p.threads.rowListInline()
 }
 
 // liveState records when each row last received stream text and whether the
@@ -254,9 +224,22 @@ func (t *Threads) SetViewport(rows int) {
 func (t *Threads) SetItems(items []Item) {
 	t.resetLive()
 	t.reasoningStart.Store(0)
+	t.setRows(func(s *state) []Item {
+		return append([]Item(nil), items...)
+	}, func(s *state) cacheEdit {
+		return cacheEdit{Epoch: s.Edit.Epoch + 1, Reset: true}
+	})
+}
+
+// setRows is the only writer of state.Rows. It publishes a fresh slice every
+// time, which is what lets sameItems compare by backing array, and keeps any
+// reader of an older state on its own array.
+func (t *Threads) setRows(rows func(*state) []Item, edit func(*state) cacheEdit) {
 	t.store.Update(func(s *state) {
-		s.Rows = append([]Item(nil), items...)
-		s.Edit = cacheEdit{Epoch: s.Edit.Epoch + 1, Reset: true}
+		s.Rows = rows(s)
+		if edit != nil {
+			s.Edit = edit(s)
+		}
 	})
 }
 
@@ -264,9 +247,9 @@ func (t *Threads) SetItems(items []Item) {
 // and offline prompts go here; streamed request rows go through StartTurn and
 // the delta updates instead.
 func (t *Threads) Append(item Item) {
-	t.store.Update(func(s *state) {
-		s.Rows = append(cloneItems(s.Rows), item)
-	})
+	t.setRows(func(s *state) []Item {
+		return append(cloneItems(s.Rows), item)
+	}, nil)
 }
 
 // StartTurn appends the user's prompt row.
@@ -291,18 +274,16 @@ func (t *Threads) AppendText(delta string) {
 	}
 	t.FinishReasoning()
 	touched := -1
-	t.store.Update(func(s *state) {
+	t.setRows(func(s *state) []Item {
 		items := cloneItems(s.Rows)
 		if n := len(items); n > 0 && items[n-1].Kind == KindAssistant {
 			items[n-1].Text += delta
 			touched = n - 1
-			s.Rows = items
-			return
+			return items
 		}
-		items = append(items, Item{Kind: KindAssistant, Text: delta})
-		touched = len(items) - 1
-		s.Rows = items
-	})
+		touched = len(items)
+		return append(items, Item{Kind: KindAssistant, Text: delta})
+	}, nil)
 	t.touch(touched)
 }
 
@@ -314,19 +295,17 @@ func (t *Threads) AppendReasoning(delta string) {
 	}
 	touched := -1
 	started := false
-	t.store.Update(func(s *state) {
+	t.setRows(func(s *state) []Item {
 		items := cloneItems(s.Rows)
 		if n := len(items); n > 0 && items[n-1].Kind == KindReasoning {
 			items[n-1].Text += delta
 			touched = n - 1
-			s.Rows = items
-			return
+			return items
 		}
-		items = append(items, Item{Kind: KindReasoning, Text: delta})
-		touched = len(items) - 1
+		touched = len(items)
 		started = true
-		s.Rows = items
-	})
+		return append(items, Item{Kind: KindReasoning, Text: delta})
+	}, nil)
 	if started {
 		t.reasoningStart.Store(time.Now().UnixMilli())
 	}
@@ -341,16 +320,16 @@ func (t *Threads) FinishReasoning() {
 		return
 	}
 	elapsed := max(time.Now().UnixMilli()-start, 0)
-	t.store.Update(func(s *state) {
+	t.setRows(func(s *state) []Item {
 		items := cloneItems(s.Rows)
 		for i := len(items) - 1; i >= 0; i-- {
 			if items[i].Kind == KindReasoning {
 				items[i].DurationMs = elapsed
-				s.Rows = items
-				return
+				return items
 			}
 		}
-	})
+		return items
+	}, nil)
 }
 
 // StartTool appends a tool row for a call that just started.
@@ -365,7 +344,7 @@ func (t *Threads) FinishTool(name, result, errText string) {
 	if errText != "" {
 		text = errText
 	}
-	t.store.Update(func(s *state) {
+	t.setRows(func(s *state) []Item {
 		items := cloneItems(s.Rows)
 		for i := len(items) - 1; i >= 0; i-- {
 			if items[i].Kind != KindTool || items[i].Name != name {
@@ -374,12 +353,10 @@ func (t *Threads) FinishTool(name, result, errText string) {
 			items[i].Text = text
 			items[i].Running = false
 			items[i].Failed = errText != ""
-			s.Rows = items
-			return
+			return items
 		}
-		items = append(items, Item{Kind: KindTool, Name: name, Text: text, Failed: errText != ""})
-		s.Rows = items
-	})
+		return append(items, Item{Kind: KindTool, Name: name, Text: text, Failed: errText != ""})
+	}, nil)
 }
 
 // Compact drops the leading rows a compaction superseded and appends its
@@ -391,16 +368,17 @@ func (t *Threads) Compact(dropped int, tokensBefore, tokensAfter int64, summary 
 	}
 	item := Item{Kind: KindCompaction, TokensBefore: tokensBefore, TokensAfter: tokensAfter, Text: summary}
 	t.resetLive()
-	t.store.Update(func(s *state) {
+	t.setRows(func(s *state) []Item {
 		if dropped > len(s.Rows) {
 			dropped = len(s.Rows)
 		}
-		s.Rows = append(append([]Item(nil), s.Rows[dropped:]...), item)
+		return append(append([]Item(nil), s.Rows[dropped:]...), item)
+	}, func(s *state) cacheEdit {
 		edit := cacheEdit{Epoch: s.Edit.Epoch + 1}
 		if !s.Edit.Reset {
 			edit.Shift = s.Edit.Shift + dropped
 		}
-		s.Edit = edit
+		return edit
 	})
 }
 
@@ -415,7 +393,6 @@ func (t *Threads) applyEdit(edit cacheEdit) {
 	if edit.Reset {
 		clear(t.docs)
 		t.docs = t.docs[:0]
-		t.docsLen = 0
 		t.rows.Reset()
 		return
 	}
@@ -429,7 +406,6 @@ func (t *Threads) shiftCaches(n int) {
 	if n <= 0 {
 		return
 	}
-	t.docsLen = 0
 	if n >= len(t.docs) {
 		t.docs = t.docs[:0]
 		return
@@ -492,59 +468,126 @@ func (t *Threads) Render() ranch.Element {
 // on demand from the row snapshot, so only rows near the viewport are built
 // and painted.
 func (t *Threads) rowList() ranch.Element {
-	t.applyEdit(t.store.Get().Edit)
-	rows := ranch.UseEqual(t.store, func(s *state) []Item { return s.Rows }, sameItems)
-	expanded := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ToolsExpanded })
-	showReasoning := ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ShowReasoning })
-	colors := uikit.UseColors()
-	width := max(ranch.TerminalSize().Width, 1)
-	now := ranch.Use(t.clock, func(v *int64) int64 { return *v })
-	live := t.liveTimes()
-	syncDocs(&t.docs, &t.docsLen, len(rows))
-	row := func(i int) ranch.Element {
-		if i < 0 || i >= len(rows) {
-			return nil
-		}
-		sinceMs, streaming := int64(0), false
-		if at, ok := live[i]; ok {
-			sinceMs, streaming = now-at, true
-		}
-		return t.rows.Render(i, markdownAt(&t.docs, i), rows[i], &colors, width, messages.Options{
-			Expanded:      expanded,
-			ShowReasoning: showReasoning,
-			SinceMs:       sinceMs,
-			Streaming:     streaming,
-		}, i == len(rows)-1)
-	}
-	list := ranch.ListView{
-		Offset: t.offset,
-		Count:  len(rows),
-		Order:  ranch.OrderDesc,
-		Row:    row,
-	}
+	v := t.transcript()
+	syncDocs(&t.docs, t.retainedFrom(&v), len(v.rows))
+	t.rows.Trim(len(v.rows), docRetain)
+	list := t.listElement(&v, t.retainedFrom(&v))
 	clip := max(int(t.clip.Load()), 0)
-	extent, cached := t.cachedExtent(len(rows), width)
-	if !cached {
-		// The first frame for a row list measures every row once; later
-		// frames sum the memoized heights and skip the measure pass.
-		extent, _ = list.ScrollExtent(ranch.Size{Width: width, Height: clip}, ranch.Env{})
-	}
+	extent := t.extentFor(&v, list.ScrollExtent)
 	t.extent.Store(int64(extent))
 	t.follow.Follow(extent, clip)
 	return list
 }
 
-// cachedExtent reports the list extent from the memoized row heights. It
-// reports ok false when any row was never built, so the caller falls back to a
-// real measure.
-func (t *Threads) cachedExtent(count, width int) (extent int, ok bool) {
-	for i := 0; i < count; i++ {
-		row := t.rows.Get(i)
-		if row == nil {
-			return 0, false
-		}
-		height := row.MeasureHeight(width)
-		if height == 0 {
+// rowListInline renders the transcript for inline mode. There is no clip, so
+// the engine lays every row out in order; rowList uses the retained window
+// and the ListView lays out rows the same way.
+func (t *Threads) rowListInline() ranch.Element {
+	v := t.transcript()
+	syncDocs(&t.docs, t.retainedFrom(&v), len(v.rows))
+	t.rows.Trim(len(v.rows), docRetain)
+	list := t.listElement(&v, t.retainedFrom(&v))
+	// Register the retained rows' markdown document stores as dependencies of
+	// the inline scope, so a worker publishing a snapshot wakes the frame.
+	for i := t.retainedFrom(&v); i < len(v.rows); i++ {
+		list.Row(i)
+	}
+	return list
+}
+
+// transcript snapshots everything a transcript row's render depends on. It
+// also applies any structural edit the writer published so the row caches are
+// aligned before rows render.
+func (t *Threads) transcript() transcript {
+	t.applyEdit(t.store.Get().Edit)
+	rows := ranch.UseEqual(t.store, func(s *state) []Item { return s.Rows }, sameItems)
+	colors := uikit.UseColors()
+	return transcript{
+		rows:          rows,
+		colors:        colors,
+		width:         max(ranch.TerminalSize().Width, 1),
+		expanded:      ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ToolsExpanded }),
+		showReasoning: ranch.Use(tuistate.View, func(s *tuistate.ViewState) bool { return s.ShowReasoning }),
+		live:          t.liveTimes(),
+		now:           ranch.Use(t.clock, func(v *int64) int64 { return *v }),
+	}
+}
+
+// transcript is the per-frame snapshot a transcript row renders from.
+type transcript struct {
+	rows          []Item
+	colors        uikit.Colors
+	width         int
+	expanded      bool
+	showReasoning bool
+	live          map[int]int64
+	now           int64
+}
+
+// retainedFrom is the first row index that keeps a built element: only the
+// trailing docRetain rows do. Older rows render lazily from their memoized
+// heights.
+func (t *Threads) retainedFrom(v *transcript) int {
+	return max(len(v.rows)-docRetain, 0)
+}
+
+// opts builds the render options for row i.
+func (v *transcript) opts(i int) messages.Options {
+	sinceMs, streaming := int64(0), false
+	if at, ok := v.live[i]; ok {
+		sinceMs, streaming = v.now-at, true
+	}
+	return messages.Options{
+		Expanded:      v.expanded,
+		ShowReasoning: v.showReasoning,
+		SinceMs:       sinceMs,
+		Streaming:     streaming,
+	}
+}
+
+// listElement builds the ListView over the transcript snapshot. Rows at or
+// past retainedFrom keep a built element; older rows render lazily when their
+// height is memoized, else transiently (balanced, but not retained).
+func (t *Threads) listElement(v *transcript, retainedFrom int) ranch.ListView {
+	return ranch.ListView{
+		Offset: t.offset,
+		Count:  len(v.rows),
+		Order:  ranch.OrderDesc,
+		Row: func(i int) ranch.Element {
+			if i < 0 || i >= len(v.rows) {
+				return nil
+			}
+			opt := v.opts(i)
+			last := i == len(v.rows)-1
+			if i >= retainedFrom {
+				return t.rows.Render(i, markdownAt(&t.docs, i, v.rows[i], opt), v.rows[i], &v.colors, v.width, opt, last)
+			}
+			return t.rows.Lazy(i, nil, v.rows[i], &v.colors, v.width, opt, last)
+		},
+	}
+}
+
+// extentFor reports the transcript extent at width. It sums the memoized
+// row heights when every row has one; otherwise it falls back to the list's
+// own measure, which builds any unmeasured row transiently.
+func (t *Threads) extentFor(v *transcript, measure func(ranch.Size, ranch.Env) (int, int)) int {
+	if extent, ok := t.memoExtent(v); ok {
+		return extent
+	}
+	clip := max(int(t.clip.Load()), 0)
+	extent, _ := measure(ranch.Size{Width: v.width, Height: clip}, ranch.Env{})
+	return extent
+}
+
+// memoExtent reports the transcript extent from the height memo, ok false when
+// any row has no memoized height under its current key.
+func (t *Threads) memoExtent(v *transcript) (int, bool) {
+	extent := 0
+	for i := range v.rows {
+		last := i == len(v.rows)-1
+		opt := v.opts(i)
+		height, ok := t.rows.Height(i, &v.colors, v.rows[i], v.width, opt, last)
+		if !ok {
 			return 0, false
 		}
 		extent += height
@@ -552,8 +595,29 @@ func (t *Threads) cachedExtent(count, width int) (extent int, ok bool) {
 	return extent, true
 }
 
+// syncDocs trims the row renderers to the retained window: renderers below
+// retainedFrom and past the row count are dropped, so an old row never pins
+// its rendered document.
+func syncDocs(docs *[]*components.Markdown, retainedFrom, count int) {
+	if len(*docs) > count {
+		clear((*docs)[count:])
+		*docs = (*docs)[:count]
+	}
+	if retainedFrom > 0 && len(*docs) > retainedFrom {
+		clear((*docs)[:retainedFrom])
+	}
+}
+
 // markdownAt returns the row's markdown renderer, creating it on first paint.
-func markdownAt(docs *[]*components.Markdown, i int) *components.Markdown {
+// A row that no longer draws markdown drops its renderer, so a collapsed
+// reasoning or compaction row does not retain its rendered document.
+func markdownAt(docs *[]*components.Markdown, i int, item Item, opt messages.Options) *components.Markdown {
+	if !messages.UsesMarkdown(item, opt) {
+		if i < len(*docs) {
+			(*docs)[i] = nil
+		}
+		return nil
+	}
 	for len(*docs) <= i {
 		*docs = append(*docs, nil)
 	}
@@ -561,20 +625,4 @@ func markdownAt(docs *[]*components.Markdown, i int) *components.Markdown {
 		(*docs)[i] = &components.Markdown{}
 	}
 	return (*docs)[i]
-}
-
-// syncDocs trims the row renderers when the row count changes and drops the
-// renderers of rows that fell out of docRetain.
-func syncDocs(docs *[]*components.Markdown, last *int, count int) {
-	if *last == count {
-		return
-	}
-	*last = count
-	if len(*docs) > count {
-		clear((*docs)[count:])
-		*docs = (*docs)[:count]
-	}
-	if base := max(count-docRetain, 0); base > 0 && len(*docs) > base {
-		clear((*docs)[:base])
-	}
 }
