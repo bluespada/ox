@@ -56,6 +56,28 @@ func TestShouldCoverAndRevealTheStatusLine(t *testing.T) {
 	}
 }
 
+func TestShouldBumpTheOverlayVersionOnEverySetAndClear(t *testing.T) {
+	withStores(t)
+	tuistate.StatusOverlay.Set(tuistate.OverlayState{})
+
+	SetOverlay(ranch.Text{Child: "one"})
+	first := tuistate.StatusOverlay.Get().Version
+	SetOverlay(ranch.Text{Child: "two"})
+	second := tuistate.StatusOverlay.Get().Version
+	ClearOverlay()
+	third := tuistate.StatusOverlay.Get().Version
+
+	if first != 1 {
+		t.Fatalf("Version after first SetOverlay = %d, want 1", first)
+	}
+	if second != 2 {
+		t.Fatalf("Version after second SetOverlay = %d, want 2", second)
+	}
+	if third != 3 {
+		t.Fatalf("Version after ClearOverlay = %d, want 3", third)
+	}
+}
+
 func TestShouldShowModelEffortAndShortCWDOnTheTopRow(t *testing.T) {
 	withStores(t)
 	tuistate.UI.Set(tuistate.UIState{Model: "openai/gpt", Effort: "high", CWD: "/work"})

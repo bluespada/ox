@@ -38,6 +38,16 @@ type Component struct{}
 // New returns a status line.
 func New() *Component { return &Component{} }
 
+// overlayView is the footer overlay read as one tracked value. Version decides
+// equality so the element itself is never compared, and reading the element
+// through the selector records the dependency that wakes the scope.
+type overlayView struct {
+	Element ranch.Element
+	Version uint64
+}
+
+func sameOverlay(a, b overlayView) bool { return a.Version == b.Version }
+
 // Render implements ranch.Component. It returns the footer overlay element
 // while a component covers the status line; otherwise it draws two rows: the
 // working directory on the left with the model and effort on the right, and
@@ -47,9 +57,11 @@ func (c *Component) Render() ranch.Element {
 	effort := ranch.Use(state.UI, func(s *state.UIState) string { return s.Effort })
 	cwd := ranch.Use(state.UI, func(s *state.UIState) string { return s.CWD })
 	usage := state.Usage.Use()
-	_ = ranch.Use(state.StatusOverlay, func(s *state.OverlayState) uint64 { return s.Version })
-	if overlay := state.StatusOverlay.Get().Element; overlay != nil {
-		return overlay
+	overlay := ranch.UseEqual(state.StatusOverlay, func(s *state.OverlayState) overlayView {
+		return overlayView{Element: s.Element, Version: s.Version}
+	}, sameOverlay)
+	if overlay.Element != nil {
+		return overlay.Element
 	}
 	colors := uikit.UseColors()
 
