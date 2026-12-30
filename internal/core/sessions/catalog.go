@@ -12,7 +12,7 @@ type SessionQuery struct {
 	Root string
 	// CWD limits results to one workspace when set.
 	CWD string
-	// Query matches the session ID, CWD, or preview, case-insensitively.
+	// Query matches the session ID, CWD, title, or preview, case-insensitively.
 	// Empty matches every session.
 	Query string
 	// Limit caps the rows returned after sorting. Zero returns every match.
@@ -56,7 +56,7 @@ func newer(a, b string) bool {
 }
 
 func matches(summary *Summary, needle string) bool {
-	for _, field := range []string{summary.ID, summary.CWD, summary.Preview} {
+	for _, field := range []string{summary.ID, summary.CWD, summary.Title, summary.Preview} {
 		if strings.Contains(strings.ToLower(field), needle) {
 			return true
 		}

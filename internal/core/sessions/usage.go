@@ -55,6 +55,14 @@ func appendUsageToMeta(doc JSONObject, entry *Entry) {
 	}
 	if entry.Type == KindMessage && entry.Message != nil && entry.Message.Role == protocol.RoleUser {
 		doc["turns"] = json.Number(strconv.Itoa(intFromMeta(doc, "turns") + 1))
+		// The first prompt that has text names the session until a title
+		// generator replaces it. A stored title, even an empty one, is never
+		// overwritten here.
+		if _, ok := doc["title"]; !ok {
+			if title := TitleFromPrompt(entry.Message.Text); title != "" {
+				doc["title"] = title
+			}
+		}
 	}
 }
 

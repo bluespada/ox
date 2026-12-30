@@ -89,8 +89,13 @@ type Store struct {
 	parent    string
 	// parentSessionID is the session that spawned this one, empty for a root.
 	parentSessionID string
-	model           string
-	effort          string
+	title           string
+	// titled reports whether the meta doc carries a title key, even an empty
+	// one, so a cleared title stays cleared instead of reverting to the first
+	// prompt.
+	titled bool
+	model  string
+	effort string
 
 	storage Storage
 	session *Session
@@ -337,6 +342,12 @@ func (s *Store) applyMeta(meta JSONObject) {
 	if value, ok := meta["effort"].(string); ok {
 		s.effort = value
 	}
+	if value, ok := meta["title"]; ok {
+		s.titled = true
+		if text, ok := value.(string); ok {
+			s.title = text
+		}
+	}
 
 	if value, ok := meta["conversationId"]; ok {
 		switch typed := value.(type) {
@@ -484,6 +495,7 @@ func (s *Store) appendMessage(message *protocol.Message, meta *MessageMeta) (Ent
 	if err != nil {
 		return EntryRecord{}, err
 	}
+	s.adoptTitle(normalized)
 	return record, nil
 }
 
@@ -577,6 +589,11 @@ func (s *Store) CommitTurn() error {
 	}); err != nil {
 		storeLog.Errorf("commit turn session=%s failed: %v", s.id, err)
 		return err
+	}
+	for i := range pending {
+		if pending[i].notice == nil {
+			s.adoptTitle(&pending[i].message)
+		}
 	}
 	s.pending = nil
 	storeLog.Debugf("commit turn session=%s done", s.id)
@@ -869,6 +886,8 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 		cwd:            source.cwd,
 		createdAt:      createdAt,
 		parent:         source.path,
+		title:          source.title,
+		titled:         source.titled,
 		model:          source.model,
 		effort:         source.effort,
 		storage:        storage,
@@ -919,6 +938,9 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 		if source.effort != "" {
 			doc.Value["effort"] = source.effort
 		}
+		if source.titled {
+			doc.Value["title"] = source.title
+		}
 		// The fork owns only the entries it copied, so it records totals
 		// computed from those entries instead of inheriting the source spend.
 		applyUsageMeta(doc.Value, forkTotals(path))
@@ -965,6 +987,10 @@ func List(root string) ([]Summary, error) {
 		}
 		entries, _ := store.visibleEntries()
 		summary.Entries = len(entries)
+		summary.Title = store.title
+		if !store.titled {
+			summary.Title = firstPromptTitle(entries)
+		}
 		for i := len(entries) - 1; i >= 0; i-- {
 			if len(entries[i].Model) > 0 && entries[i].Model[0].Role == protocol.RoleUser {
 				summary.Preview = entries[i].Model[0].Text
@@ -998,9 +1024,26 @@ type Summary struct {
 	Turns int
 	// Model and Effort are the session's saved overrides, empty when the
 	// session followed the configured defaults.
-	Model   string
-	Effort  string
+	Model  string
+	Effort string
+	// Title is the stored title, or one derived from the first prompt for a
+	// session that predates titles.
+	Title   string
 	Preview string
+}
+
+// firstPromptTitle derives a title from the oldest visible user message, for
+// a session written before titles were stored in the meta doc.
+func firstPromptTitle(entries []EntryRecord) string {
+	for i := range entries {
+		if len(entries[i].Model) == 0 || entries[i].Model[0].Role != protocol.RoleUser {
+			continue
+		}
+		if title := TitleFromPrompt(entries[i].Model[0].Text); title != "" {
+			return title
+		}
+	}
+	return ""
 }
 
 // lastActivity returns the newest entry timestamp, falling back to the

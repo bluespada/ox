@@ -19,6 +19,7 @@ var (
 type SessionRow struct {
 	ID        string
 	CWD       string
+	Title     string
 	Preview   string
 	UpdatedAt string
 	Entries   int
@@ -185,11 +186,16 @@ func (m *SessionManager) SessionCWD(fallback string) string {
 // Rows lists the sessions matching query. When tab is 0 the list is limited
 // to the current workspace; any other tab lists every workspace.
 func (m *SessionManager) Rows(tab int, query string) []SessionRow {
+	return m.rows(tab, query, 0)
+}
+
+// rows is Rows with an optional limit on the number of rows returned.
+func (m *SessionManager) rows(tab int, query string, limit int) []SessionRow {
 	root, err := m.root()
 	if err != nil {
 		return nil
 	}
-	q := sessions.SessionQuery{Root: root, Query: query}
+	q := sessions.SessionQuery{Root: root, Query: query, Limit: limit}
 	if tab == 0 {
 		q.CWD = m.cfg.CWD
 	}
@@ -203,6 +209,7 @@ func (m *SessionManager) Rows(tab int, query string) []SessionRow {
 		rows = append(rows, SessionRow{
 			ID:        summary.ID,
 			CWD:       summary.CWD,
+			Title:     summary.Title,
 			Preview:   summary.Preview,
 			UpdatedAt: summary.UpdatedAt,
 			Entries:   summary.Entries,
@@ -212,6 +219,12 @@ func (m *SessionManager) Rows(tab int, query string) []SessionRow {
 		})
 	}
 	return rows
+}
+
+// Search lists the sessions matching query for the picker, capped at limit
+// rows. It needs no live session: it reads the sessions root directly.
+func (m *SessionManager) Search(tab int, query string, limit int) []SessionRow {
+	return m.rows(tab, query, limit)
 }
 
 // Resolve turns a resume query into one session ID. An exact ID wins;
