@@ -109,14 +109,8 @@ func TestShouldStoreTitleWhenStagedTurnCommits(t *testing.T) {
 		t.Fatalf("CreateStore() error = %v", err)
 	}
 	message := userMessage("staged\nsecond line")
-	if _, err := store.StageMessage(&message, &MessageMeta{}); err != nil {
-		t.Fatalf("StageMessage() error = %v", err)
-	}
-	if got := store.Title(); got != "" {
-		t.Errorf("Title() before commit = %q, want empty", got)
-	}
-	if err := store.CommitTurn(); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
+	if _, err := store.AppendMessage(&message, &MessageMeta{}); err != nil {
+		t.Fatalf("AppendMessage() error = %v", err)
 	}
 	if got := store.Title(); got != "staged" {
 		t.Errorf("Title() = %q, want the staged prompt", got)

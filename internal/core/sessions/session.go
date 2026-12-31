@@ -132,12 +132,27 @@ func (s *Session) Commit(ctx context.Context, change func(*Tx) error) error {
 	if err := change(tx); err != nil {
 		tx.discard()
 		s.lineMu.Unlock()
+		if tx.storageErr != nil {
+			s.fail(tx.storageErr, nil)
+		}
 		return err
+	}
+	if tx.storageErr != nil {
+		tx.discard()
+		s.lineMu.Unlock()
+		s.fail(tx.storageErr, nil)
+		return tx.storageErr
 	}
 	if err := tx.finalize(); err != nil {
 		tx.discard()
 		s.lineMu.Unlock()
 		return err
+	}
+	if tx.storageErr != nil {
+		tx.discard()
+		s.lineMu.Unlock()
+		s.fail(tx.storageErr, nil)
+		return tx.storageErr
 	}
 	if len(tx.writes) == 0 {
 		s.lineMu.Unlock()
@@ -153,8 +168,12 @@ func (s *Session) Commit(ctx context.Context, change func(*Tx) error) error {
 	}
 	pending := &pendingBatch{writes: batch, retired: retired, done: make(chan error, 1)}
 	s.pending <- pending
+	// Wait for the batch to be stored and published before the next callback
+	// runs, so no callback reads state older than writes already admitted: a
+	// read-modify-write of a document sees every earlier commit's value.
+	err = <-pending.done
 	s.lineMu.Unlock()
-	return <-pending.done
+	return err
 }
 
 func (s *Session) writerLoop() {

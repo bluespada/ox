@@ -25,7 +25,7 @@ func waitTurnEvent(t *testing.T, events <-chan protocol.TurnEvent, topic protoco
 	}
 }
 
-func TestShouldDiscardStagedMessagesWhenTurnFails(t *testing.T) {
+func TestShouldKeepPromptAndErrorNoticeWhenTurnFails(t *testing.T) {
 	store, err := sessions.CreateStore(t.TempDir(), "/work/proj", sessions.StoreOptions{})
 	if err != nil {
 		t.Fatalf("CreateStore error: %v", err)
@@ -36,8 +36,15 @@ func TestShouldDiscardStagedMessagesWhenTurnFails(t *testing.T) {
 	if _, err := RunTurn(context.Background(), &turn, nil); err == nil {
 		t.Fatal("RunTurn() error = nil, want boom")
 	}
-	if entries := store.Entries(); len(entries) != 0 {
-		t.Fatalf("entries = %d, want none after failed turn", len(entries))
+	entries := store.Entries()
+	if len(entries) != 2 {
+		t.Fatalf("entries = %d, want the prompt and the error notice", len(entries))
+	}
+	if entries[0].Message == nil || entries[0].Message.Text != "hi" {
+		t.Fatalf("entry 0 = %+v, want the durable prompt", entries[0])
+	}
+	if entries[1].Type != sessions.KindNotice || entries[1].Level != sessions.NoticeError || entries[1].Text != "boom" {
+		t.Fatalf("entry 1 = %+v, want notice error boom", entries[1])
 	}
 }
 

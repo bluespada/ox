@@ -145,19 +145,6 @@ func (s *Store) UsageTotals() UsageTotals {
 		}
 	}
 	totals.Turns = intFromMeta(meta, "turns")
-	s.pendingMu.Lock()
-	for i := range s.pending {
-		if s.pending[i].notice != nil {
-			continue
-		}
-		if usage := s.pending[i].meta.Usage; usage != nil {
-			totals.Session = protocol.AddUsage(totals.Session, *usage)
-		}
-		if s.pending[i].message.Role == protocol.RoleUser {
-			totals.Turns++
-		}
-	}
-	s.pendingMu.Unlock()
 	for _, entry := range s.ActiveLiveEntries() {
 		if entry.Type != KindMessage || entry.Usage == nil {
 			continue

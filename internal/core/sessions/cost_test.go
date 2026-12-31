@@ -52,7 +52,7 @@ func TestShouldNotAliasCallerCostWhenStagingMessage(t *testing.T) {
 
 	cost := &protocol.Cost{Total: 1}
 	usage := &protocol.Usage{Input: 1, Cost: cost}
-	entry, err := store.StageMessage(ptrMessage(assistantMessage("two")), &MessageMeta{Usage: usage})
+	entry, err := store.AppendMessage(ptrMessage(assistantMessage("two")), &MessageMeta{Usage: usage})
 	if err != nil {
 		t.Fatalf("StageMessage() error = %v", err)
 	}

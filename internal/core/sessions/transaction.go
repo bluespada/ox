@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 
 	"github.com/bluespada/ox/internal/protocol"
@@ -21,6 +22,7 @@ type Tx struct {
 	docs                 map[string]*Document
 	docOrder             []*Document
 	forkCopies           map[string]*forkCopy
+	storageErr           error
 }
 
 type forkCopy struct {
@@ -57,7 +59,124 @@ func newTx(ctx context.Context, session *Session) *Tx {
 	}
 }
 
-func (t *Tx) storage() Storage { return t.session.storage }
+// txStorage wraps the session's Storage for one transaction: every read error
+// that is not a StorageRequestError is remembered so Session.Commit can fail
+// the session once the callback returns.
+type txStorage struct {
+	tx *Tx
+}
+
+func (s txStorage) Commit(ctx context.Context, batches [][]StorageWrite, receive func(int, Seq)) (CommitResult, error) {
+	return s.tx.session.storage.Commit(ctx, batches, receive)
+}
+
+func (s txStorage) MintID(ctx context.Context) (ID, error) {
+	id, err := s.tx.session.storage.MintID(ctx)
+	s.tx.recordStorageError(err)
+	return id, err
+}
+
+func (s txStorage) Conversation(ctx context.Context, id ConversationID) (*ConversationRecord, error) {
+	record, err := s.tx.session.storage.Conversation(ctx, id)
+	s.tx.recordStorageError(err)
+	return record, err
+}
+
+func (s txStorage) ScanConversations(ctx context.Context, query ConversationQuery, limit int, cursor *Cursor) (Page[ConversationRecord], error) {
+	page, err := s.tx.session.storage.ScanConversations(ctx, query, limit, cursor)
+	s.tx.recordStorageError(err)
+	return page, err
+}
+
+func (s txStorage) Entry(ctx context.Context, id EntryID) (*StoredEntry, error) {
+	stored, err := s.tx.session.storage.Entry(ctx, id)
+	s.tx.recordStorageError(err)
+	return stored, err
+}
+
+func (s txStorage) VisibleEntry(ctx context.Context, conversationID ConversationID, id EntryID) (*StoredEntry, error) {
+	stored, err := s.tx.session.storage.VisibleEntry(ctx, conversationID, id)
+	s.tx.recordStorageError(err)
+	return stored, err
+}
+
+func (s txStorage) FindLatestHeadMarker(ctx context.Context, conversationID ConversationID, atOrBefore *EntryID) (*EntryRecord, error) {
+	record, err := s.tx.session.storage.FindLatestHeadMarker(ctx, conversationID, atOrBefore)
+	s.tx.recordStorageError(err)
+	return record, err
+}
+
+func (s txStorage) ScanEntries(ctx context.Context, query EntryQuery, limit int, cursor *Cursor) (Page[EntryRecord], error) {
+	page, err := s.tx.session.storage.ScanEntries(ctx, query, limit, cursor)
+	s.tx.recordStorageError(err)
+	return page, err
+}
+
+func (s txStorage) Task(ctx context.Context, id TaskID) (*TaskRecord, error) {
+	record, err := s.tx.session.storage.Task(ctx, id)
+	s.tx.recordStorageError(err)
+	return record, err
+}
+
+func (s txStorage) ScanTasks(ctx context.Context, query TaskQuery, limit int, cursor *Cursor) (Page[TaskRecord], error) {
+	page, err := s.tx.session.storage.ScanTasks(ctx, query, limit, cursor)
+	s.tx.recordStorageError(err)
+	return page, err
+}
+
+func (s txStorage) Submission(ctx context.Context, id SubmissionID) (*SubmissionRecord, error) {
+	record, err := s.tx.session.storage.Submission(ctx, id)
+	s.tx.recordStorageError(err)
+	return record, err
+}
+
+func (s txStorage) ScanSubmissions(ctx context.Context, query SubmissionQuery, limit int, cursor *Cursor) (Page[SubmissionRecord], error) {
+	page, err := s.tx.session.storage.ScanSubmissions(ctx, query, limit, cursor)
+	s.tx.recordStorageError(err)
+	return page, err
+}
+
+func (s txStorage) SubmissionByRequest(ctx context.Context, conversationID ConversationID, requestID string) (*SubmissionRecord, error) {
+	record, err := s.tx.session.storage.SubmissionByRequest(ctx, conversationID, requestID)
+	s.tx.recordStorageError(err)
+	return record, err
+}
+
+func (s txStorage) FindDocument(ctx context.Context, address DocumentAddress, at DocumentPoint) (*DocumentRecord, error) {
+	record, err := s.tx.session.storage.FindDocument(ctx, address, at)
+	s.tx.recordStorageError(err)
+	return record, err
+}
+
+func (s txStorage) Document(ctx context.Context, id DocumentID, at DocumentPoint) (*StoredDocument, error) {
+	stored, err := s.tx.session.storage.Document(ctx, id, at)
+	s.tx.recordStorageError(err)
+	return stored, err
+}
+
+func (s txStorage) ScanDocuments(ctx context.Context, query DocumentQuery, limit int, cursor *Cursor) (Page[DocumentRecord], error) {
+	page, err := s.tx.session.storage.ScanDocuments(ctx, query, limit, cursor)
+	s.tx.recordStorageError(err)
+	return page, err
+}
+
+func (s txStorage) Close(ctx context.Context) error { return s.tx.session.storage.Close(ctx) }
+
+func (t *Tx) storage() Storage { return txStorage{tx: t} }
+
+// recordStorageError keeps the first storage read failure a callback hit, so
+// Session.Commit can fail the session after the callback returns. A
+// StorageRequestError is the request's fault, not storage's, and is not kept.
+func (t *Tx) recordStorageError(err error) {
+	if err == nil || t.storageErr != nil {
+		return
+	}
+	var request *StorageRequestError
+	if errors.As(err, &request) {
+		return
+	}
+	t.storageErr = err
+}
 
 func (t *Tx) guardRead(operation string) error {
 	if t.hasTableWrite {

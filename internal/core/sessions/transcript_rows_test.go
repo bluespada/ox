@@ -42,11 +42,8 @@ func TestShouldCountNoticeRowAsSupersededWhenCompactionCutsPastIt(t *testing.T) 
 		compactionMessage(protocol.RoleUser, longText(4000)),
 		compactionMessage(protocol.RoleAssistant, longText(4000)),
 	)
-	if _, err := store.StageNotice(NoticeWarn, "aborted"); err != nil {
-		t.Fatalf("StageNotice() error = %v", err)
-	}
-	if err := store.CommitTurn(); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
+	if _, err := store.AppendNotice(NoticeWarn, "aborted"); err != nil {
+		t.Fatalf("AppendNotice() error = %v", err)
 	}
 	for _, message := range []protocol.Message{
 		compactionMessage(protocol.RoleUser, longText(4000)),

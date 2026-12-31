@@ -279,30 +279,24 @@ func TestStoreBasics(t *testing.T) {
 
 func ptrMessage[T any](value T) *T { return &value }
 
-func TestStoreStageCommitDiscard(t *testing.T) {
+func TestShouldCommitEveryMessageImmediatelyWhenAppended(t *testing.T) {
 	root := t.TempDir()
 	store, err := CreateStore(root, "/work/proj", testOptions())
 	if err != nil {
 		t.Fatalf("CreateStore() error = %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if _, err := store.StageMessage(ptrMessage(userMessage("one")), &MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(ptrMessage(userMessage("one")), &MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(store.Entries()); got != 0 {
-		t.Fatalf("entries before commit = %d, want 0", got)
+	if got := len(store.Entries()); got != 1 {
+		t.Fatalf("entries after append = %d, want 1", got)
 	}
-	if err := store.CommitTurn(); err != nil {
+	if _, err := store.AppendMessage(ptrMessage(assistantMessage("two")), &MessageMeta{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.StageMessage(ptrMessage(assistantMessage("two")), &MessageMeta{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.DiscardTurn(); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(store.Transcript()); got != 1 {
-		t.Fatalf("transcript after discard = %d, want 1", got)
+	if got := len(store.Transcript()); got != 2 {
+		t.Fatalf("transcript after discard = %d, want 2 durable messages", got)
 	}
 }
 
@@ -336,14 +330,16 @@ func TestStoreRewindAndFork(t *testing.T) {
 	if got := store.Transcript(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("transcript after branch = %+v, want %+v", got, want)
 	}
-	// Pending turns block fork.
-	if _, err := store.StageMessage(ptrMessage(userMessage("pending")), &MessageMeta{}); err != nil {
+	// An in-flight partial blocks fork.
+	if err := store.SetPartial("streaming answer"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Fork(store.LeafID()); !errors.Is(err, ErrTurnActive) {
-		t.Fatalf("Fork() with pending turn error = %v, want ErrTurnActive", err)
+		t.Fatalf("Fork() with partial in flight error = %v, want ErrTurnActive", err)
 	}
-	_ = store.DiscardTurn()
+	if err := store.ClearPartial(); err != nil {
+		t.Fatal(err)
+	}
 	fork, err := store.Fork(entries[1].ID)
 	if err != nil {
 		t.Fatalf("Fork() error = %v", err)

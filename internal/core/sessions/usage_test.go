@@ -17,15 +17,12 @@ import (
 func usageTurn(t *testing.T, store *Store, usage *protocol.Usage) {
 	t.Helper()
 	user := protocol.Message{Role: protocol.RoleUser, Text: "ask"}
-	if _, err := store.StageMessage(&user, &MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(&user, &MessageMeta{}); err != nil {
 		t.Fatalf("StageMessage(user) error = %v", err)
 	}
 	assistant := protocol.Message{Role: protocol.RoleAssistant, Text: "answer"}
-	if _, err := store.StageMessage(&assistant, &MessageMeta{Usage: usage}); err != nil {
-		t.Fatalf("StageMessage(assistant) error = %v", err)
-	}
-	if err := store.CommitTurn(); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
+	if _, err := store.AppendMessage(&assistant, &MessageMeta{Usage: usage}); err != nil {
+		t.Fatalf("AppendMessage(assistant) error = %v", err)
 	}
 }
 
@@ -138,11 +135,11 @@ func TestShouldCountStagedUsageWithoutCountingStagedContext(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	mapMessage := protocol.Message{Role: protocol.RoleUser, Text: "ask"}
-	if _, err := store.StageMessage(&mapMessage, &MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(&mapMessage, &MessageMeta{}); err != nil {
 		t.Fatalf("StageMessage(user) error = %v", err)
 	}
 	assistant := protocol.Message{Role: protocol.RoleAssistant, Text: "answer"}
-	if _, err := store.StageMessage(&assistant, &MessageMeta{Usage: &protocol.Usage{Input: 40, Output: 6, TotalTokens: 46}}); err != nil {
+	if _, err := store.AppendMessage(&assistant, &MessageMeta{Usage: &protocol.Usage{Input: 40, Output: 6, TotalTokens: 46}}); err != nil {
 		t.Fatalf("StageMessage(assistant) error = %v", err)
 	}
 

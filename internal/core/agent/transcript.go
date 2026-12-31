@@ -15,6 +15,9 @@ func (s *Service) Transcript() protocol.TranscriptView {
 	if s.opts.Sessions != nil {
 		if store := s.opts.Sessions.Active(); store != nil {
 			view.Items = sessions.TranscriptRows(store.ActiveLiveEntries())
+			if partial := store.Partial(); partial != "" {
+				view.Items = append(view.Items, protocol.TranscriptItem{Kind: protocol.TranscriptAssistant, Text: partial})
+			}
 			view.Usage = usageState(store, int(s.contextWindow.Load()))
 		}
 	}

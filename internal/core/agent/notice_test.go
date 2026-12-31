@@ -18,14 +18,11 @@ func TestShouldProjectCommittedNoticeEntriesAsTranscriptNoticeRows(t *testing.T)
 		t.Fatalf("CreateStore() error = %v", err)
 	}
 	user := protocol.Message{Role: protocol.RoleUser, Text: "hi"}
-	if _, err := store.StageMessage(&user, &sessions.MessageMeta{}); err != nil {
+	if _, err := store.AppendMessage(&user, &sessions.MessageMeta{}); err != nil {
 		t.Fatalf("StageMessage() error = %v", err)
 	}
-	if _, err := store.StageNotice(sessions.NoticeWarn, "aborted"); err != nil {
-		t.Fatalf("StageNotice() error = %v", err)
-	}
-	if err := store.CommitTurn(); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
+	if _, err := store.AppendNotice(sessions.NoticeWarn, "aborted"); err != nil {
+		t.Fatalf("AppendNotice() error = %v", err)
 	}
 	sessionID := store.ID()
 	if err := store.Close(); err != nil {
@@ -82,28 +79,28 @@ func TestShouldCommitAnAbortNoticeWhenTurnIsCanceled(t *testing.T) {
 	}
 }
 
-func TestShouldDiscardTheAbortNoticeWhenCanceledCommitFails(t *testing.T) {
+func TestShouldCommitThePromptBeforeTheFirstRequestWhenStoreSet(t *testing.T) {
 	store, err := sessions.CreateStore(t.TempDir(), "/work/proj", sessions.StoreOptions{})
 	if err != nil {
 		t.Fatalf("CreateStore error: %v", err)
 	}
-	var built *Agent
+	t.Cleanup(func() { _ = store.Close() })
+	entriesAtRequest := -1
+	ctx, cancel := context.WithCancel(context.Background())
 	turn := Turn{
 		Request: turnRequest(),
-		Stream: func(ctx context.Context, _ *protocol.Request) (protocol.Stream, error) {
-			built.Cancel()
-			_ = store.Close()
-			return cancelStream{ctx: ctx}, nil
+		Stream: func(streamCtx context.Context, _ *protocol.Request) (protocol.Stream, error) {
+			entriesAtRequest = len(store.Entries())
+			cancel()
+			return cancelStream{ctx: streamCtx}, nil
 		},
-		Hooks:    Hooks{OnAgent: func(a *Agent) { built = a }},
 		Store:    store,
 		UserText: "hi",
 	}
 
-	if _, err := RunTurn(context.Background(), &turn, nil); !errors.Is(err, ErrCanceled) {
-		t.Fatalf("RunTurn() error = %v, want ErrCanceled", err)
-	}
-	if entries := store.LiveEntries(); len(entries) != 0 {
-		t.Fatalf("LiveEntries() = %+v, want nothing left after a failed commit", entries)
+	_, _ = RunTurn(ctx, &turn, nil)
+
+	if entriesAtRequest != 1 {
+		t.Fatalf("entries visible to the provider request = %d, want the prompt already committed", entriesAtRequest)
 	}
 }

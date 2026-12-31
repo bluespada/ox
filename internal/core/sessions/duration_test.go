@@ -15,17 +15,14 @@ func TestShouldPersistMessageDurationsWhenCommitted(t *testing.T) {
 	user := userMessage("hi")
 	assistant := assistantMessage("done")
 	tool := protocol.Message{Role: protocol.RoleTool, ToolCallID: "c1", ToolName: "read", Text: "ok"}
-	if _, err := store.StageMessage(&user, &MessageMeta{}); err != nil {
-		t.Fatalf("StageMessage(user) error = %v", err)
+	if _, err := store.AppendMessage(&user, &MessageMeta{}); err != nil {
+		t.Fatalf("AppendMessage(user) error = %v", err)
 	}
-	if _, err := store.StageMessage(&assistant, &MessageMeta{ThinkingMs: 1200}); err != nil {
-		t.Fatalf("StageMessage(assistant) error = %v", err)
+	if _, err := store.AppendMessage(&assistant, &MessageMeta{ThinkingMs: 1200}); err != nil {
+		t.Fatalf("AppendMessage(assistant) error = %v", err)
 	}
-	if _, err := store.StageMessage(&tool, &MessageMeta{ToolMs: 700}); err != nil {
-		t.Fatalf("StageMessage(tool) error = %v", err)
-	}
-	if err := store.CommitTurn(); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
+	if _, err := store.AppendMessage(&tool, &MessageMeta{ToolMs: 700}); err != nil {
+		t.Fatalf("AppendMessage(tool) error = %v", err)
 	}
 	id := store.ID()
 	if err := store.Close(); err != nil {
@@ -53,7 +50,7 @@ func TestShouldPersistMessageDurationsWhenCommitted(t *testing.T) {
 	}
 }
 
-func TestShouldAttachTurnDurationToLastStagedMessageWhenStageTurnDurationCalled(t *testing.T) {
+func TestShouldAttachTurnDurationToLastEntryWhenSetLastTurnDurationCalled(t *testing.T) {
 	store, err := CreateStore(t.TempDir(), "/work/proj", testOptions())
 	if err != nil {
 		t.Fatalf("CreateStore() error = %v", err)
@@ -61,41 +58,38 @@ func TestShouldAttachTurnDurationToLastStagedMessageWhenStageTurnDurationCalled(
 	defer func() { _ = store.Close() }()
 	user := userMessage("hi")
 	assistant := assistantMessage("done")
-	if _, err := store.StageMessage(&user, &MessageMeta{}); err != nil {
-		t.Fatalf("StageMessage(user) error = %v", err)
+	if _, err := store.AppendMessage(&user, &MessageMeta{}); err != nil {
+		t.Fatalf("AppendMessage(user) error = %v", err)
 	}
-	if _, err := store.StageMessage(&assistant, &MessageMeta{}); err != nil {
-		t.Fatalf("StageMessage(assistant) error = %v", err)
+	if _, err := store.AppendMessage(&assistant, &MessageMeta{}); err != nil {
+		t.Fatalf("AppendMessage(assistant) error = %v", err)
 	}
 
-	store.StageTurnDuration(4300)
+	if err := store.SetLastTurnDuration(4300); err != nil {
+		t.Fatalf("SetLastTurnDuration() error = %v", err)
+	}
 
-	live := store.LiveEntries()
-	if len(live) != 2 {
-		t.Fatalf("live entries = %d, want 2", len(live))
-	}
-	if live[0].TurnMs != 0 || live[1].TurnMs != 4300 {
-		t.Errorf("live turn durations = %d/%d, want 0/4300", live[0].TurnMs, live[1].TurnMs)
-	}
-	if err := store.CommitTurn(); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
-	}
 	entries := store.Entries()
+	if len(entries) != 2 {
+		t.Fatalf("entries = %d, want 2", len(entries))
+	}
 	if entries[0].TurnMs != 0 || entries[1].TurnMs != 4300 {
-		t.Errorf("committed turn durations = %d/%d, want 0/4300", entries[0].TurnMs, entries[1].TurnMs)
+		t.Errorf("turn durations = %d/%d, want 0/4300", entries[0].TurnMs, entries[1].TurnMs)
 	}
 }
 
-func TestShouldIgnoreTurnDurationWhenNoMessageStaged(t *testing.T) {
+func TestShouldIgnoreTurnDurationWhenStorageEmpty(t *testing.T) {
 	store, err := CreateStore(t.TempDir(), "/work/proj", testOptions())
 	if err != nil {
 		t.Fatalf("CreateStore() error = %v", err)
 	}
 	defer func() { _ = store.Close() }()
 
-	store.StageTurnDuration(4300)
+	if err := store.SetLastTurnDuration(4300); err != nil {
+		t.Fatalf("SetLastTurnDuration() error = %v", err)
+	}
 
 	if got := len(store.Entries()); got != 0 {
-		t.Fatalf("entries after StageTurnDuration with nothing staged = %d, want 0", got)
+		t.Fatalf("entries after SetLastTurnDuration on empty store = %d, want 0", got)
 	}
 }

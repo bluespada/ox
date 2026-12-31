@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bluespada/ox/internal/protocol"
@@ -45,7 +46,7 @@ type StoreOptions struct {
 	Clock    func() time.Time
 	Rand     io.Reader
 	ID       string
-	Fsync    bool
+	NoFsync  bool
 	ReadOnly bool
 	// ParentSessionID is the session that spawned this one, empty for a root
 	// session. It names a session ID, unlike the fork lineage ParentSession.
@@ -87,6 +88,18 @@ var sessionMetaDefinition = &DocDefinition{
 	Initial: func(any) (JSONObject, error) { return JSONObject{}, nil },
 }
 
+// turnDurationKind stores the newest committed turn's elapsed time keyed to
+// its last entry, so a reopened transcript reports the duration the live turn
+// published without rewriting an immutable entry.
+const turnDurationKind = "ox.turn-duration"
+
+var turnDurationDefinition = &DocDefinition{
+	Kind:    turnDurationKind,
+	Version: 1,
+	Scope:   "session",
+	Initial: func(any) (JSONObject, error) { return JSONObject{}, nil },
+}
+
 // Store is one durable session directory with a root conversation.
 type Store struct {
 	root      string
@@ -112,20 +125,28 @@ type Store struct {
 	opts    StoreOptions
 
 	conversationID ConversationID
-	pending        []pendingMessage
-	pendingMu      spinLock
+	partial        atomic.Pointer[partialState]
 }
 
-type pendingMessage struct {
-	message protocol.Message
-	meta    MessageMeta
-	// notice is set for a staged notice entry; message and meta stay zero.
-	notice *pendingNotice
+// partialState is the in-flight assistant text and when it was last written to
+// the live doc. It is replaced by pointer so readers never see a torn string.
+type partialState struct {
+	text    string
+	written time.Time
 }
 
-type pendingNotice struct {
-	level string
-	text  string
+// partialFlushEvery bounds how often streamed text reaches the live doc.
+const partialFlushEvery = 500 * time.Millisecond
+
+// livePartialKind is the session doc holding the in-flight assistant text so a
+// crash mid-stream keeps what the model had already produced.
+const livePartialKind = "ox.partial"
+
+var livePartialDefinition = &DocDefinition{
+	Kind:    livePartialKind,
+	Version: 1,
+	Scope:   "session",
+	Initial: func(any) (JSONObject, error) { return JSONObject{}, nil },
 }
 
 var emptyMeta = MessageMeta{}
@@ -166,7 +187,7 @@ func CreateStore(root, cwd string, opts StoreOptions) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	storage, err := OpenJSONL(path, JSONLOptions{Fsync: opts.Fsync})
+	storage, err := OpenJSONL(path, JSONLOptions{Fsync: !opts.NoFsync})
 	if err != nil {
 		removeLock(sessionLockPath(root, slug, id), lock)
 		return nil, err
@@ -280,7 +301,7 @@ func OpenStore(root, sessionID string, opts StoreOptions) (*Store, error) {
 			return nil, err
 		}
 	}
-	storage, err := OpenJSONL(path, JSONLOptions{Fsync: opts.Fsync, ReadOnly: opts.ReadOnly})
+	storage, err := OpenJSONL(path, JSONLOptions{Fsync: !opts.NoFsync, ReadOnly: opts.ReadOnly})
 	if err != nil {
 		if lock != nil {
 			removeLock(lockPath, lock)
@@ -482,128 +503,137 @@ func (s *Store) appendMessage(message *protocol.Message, meta *MessageMeta) (Ent
 	return record, nil
 }
 
-// StageMessage buffers one message for the next CommitTurn. Nothing is written
-// until CommitTurn, so a crash or DiscardTurn leaves the session unchanged.
-func (s *Store) StageMessage(message *protocol.Message, meta *MessageMeta) (Entry, error) {
-	if meta == nil {
-		meta = &emptyMeta
-	}
-	if message == nil {
-		return Entry{}, newError(msgMessageRequired)
-	}
-	normalized := normalizeMessage(message)
-	if err := validateTransportMessage(normalized); err != nil {
+// AppendNotice commits one notice entry durably before it returns.
+func (s *Store) AppendNotice(level, text string) (Entry, error) {
+	data := s.encodeNoticeData(level, text)
+	err := s.session.Commit(context.Background(), func(tx *Tx) error {
+		_, err := tx.AppendEntry(s.conversationID, &EntryDraft{
+			Kind: string(KindNotice),
+			Data: data,
+		})
+		return err
+	})
+	if err != nil {
 		return Entry{}, err
 	}
-	s.pendingMu.Lock()
-	s.pending = append(s.pending, pendingMessage{message: *normalized, meta: *meta})
-	s.pendingMu.Unlock()
-	storeLog.Debugf("stage session=%s role=%s", s.id, normalized.Role)
-	copied := cloneMessages([]protocol.Message{*normalized})[0]
-	return Entry{
-		Type:       KindMessage,
-		Message:    &copied,
-		Model:      meta.Model,
-		StopReason: meta.StopReason,
-		Error:      meta.Error,
-		Usage:      cloneUsagePointer(meta.Usage),
-		ThinkingMs: meta.ThinkingMs,
-		ToolMs:     meta.ToolMs,
-		TurnMs:     meta.TurnMs,
-	}, nil
-}
-
-// StageNotice buffers one notice entry for the next CommitTurn, so a notice
-// such as an abort is persisted atomically with the turn's messages.
-func (s *Store) StageNotice(level, text string) (Entry, error) {
-	s.pendingMu.Lock()
-	s.pending = append(s.pending, pendingMessage{notice: &pendingNotice{level: level, text: text}})
-	s.pendingMu.Unlock()
 	return Entry{Type: KindNotice, Level: level, Text: text}, nil
 }
 
-// StageTurnDuration records how long the pending turn has run so far on its
-// last staged message. The next CommitTurn persists it as the turn's total;
-// a call with nothing staged does nothing.
-func (s *Store) StageTurnDuration(ms int64) {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	if n := len(s.pending); n > 0 {
-		s.pending[n-1].meta.TurnMs = ms
+// SetLastTurnDuration records how long the newest committed turn took, keyed
+// by its last entry, so a reopened transcript reports the same duration the
+// live turn published.
+func (s *Store) SetLastTurnDuration(ms int64) error {
+	if ms <= 0 {
+		return nil
 	}
+	last := s.LeafID()
+	if last == "" {
+		return nil
+	}
+	return s.session.Commit(context.Background(), func(tx *Tx) error {
+		doc, err := tx.SessionDoc(turnDurationDefinition, "", nil)
+		if err != nil {
+			return err
+		}
+		if doc.Value == nil {
+			doc.Value = JSONObject{}
+		}
+		doc.Value["entry"] = last
+		doc.Value["ms"] = json.Number(strconv.FormatInt(ms, 10))
+		return nil
+	})
 }
 
-// CommitTurn commits every staged message as one atomic batch.
-func (s *Store) CommitTurn() error {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	if len(s.pending) == 0 {
+// Partial returns the in-flight assistant text recorded for the running turn,
+// empty when no partial was written or it was superseded by a committed step.
+// After a restart it reads the value committed to the live partial doc.
+func (s *Store) Partial() string {
+	if state := s.partial.Load(); state != nil {
+		return state.text
+	}
+	return s.readPartial()
+}
+
+// SetPartial records the in-flight assistant text in the live partial doc so a
+// crash mid-stream keeps what the model already produced. Writes are throttled
+// to one per partialFlushEvery; ClearPartial drops the record.
+func (s *Store) SetPartial(text string) error {
+	if s.opts.ReadOnly || text == "" {
 		return nil
 	}
-	storeLog.Infof("commit turn session=%s messages=%d", s.id, len(s.pending))
-	pending := append([]pendingMessage(nil), s.pending...)
-	if err := s.session.Commit(context.Background(), func(tx *Tx) error {
-		for i := range pending {
-			if notice := pending[i].notice; notice != nil {
-				if _, err := tx.AppendEntry(s.conversationID, &EntryDraft{
-					Kind: string(KindNotice),
-					Data: s.encodeNoticeData(notice.level, notice.text),
-				}); err != nil {
-					return err
-				}
-				continue
-			}
-			message := pending[i].message
-			if err := validateTransportMessage(&message); err != nil {
-				return err
-			}
-			if _, err := tx.AppendEntry(s.conversationID, &EntryDraft{
-				Kind:  "message",
-				Model: []protocol.Message{message},
-				Data:  s.encodeMessageData(&pending[i].meta),
-			}); err != nil {
-				return err
-			}
-			if err := s.recordUsageMeta(tx, &message, &pending[i].meta); err != nil {
-				return err
-			}
+	now := s.opts.clock()
+	if state := s.partial.Load(); state != nil {
+		if state.text == text {
+			return nil
 		}
+		if now.Sub(state.written) < partialFlushEvery {
+			s.partial.Store(&partialState{text: text, written: state.written})
+			return nil
+		}
+	}
+	err := s.session.Commit(context.Background(), func(tx *Tx) error {
+		doc, err := tx.SessionDoc(livePartialDefinition, "", nil)
+		if err != nil {
+			return err
+		}
+		if doc.Value == nil {
+			doc.Value = JSONObject{}
+		}
+		doc.Value["text"] = text
 		return nil
-	}); err != nil {
-		storeLog.Errorf("commit turn session=%s failed: %v", s.id, err)
+	})
+	if err != nil {
 		return err
 	}
-	for i := range pending {
-		if pending[i].notice == nil {
-			s.adoptTitle(&pending[i].message)
-		}
+	s.partial.Store(&partialState{text: text, written: now})
+	return nil
+}
+
+// ClearPartial drops the live partial record so a resumed screen stops showing
+// text that a committed step already carries.
+func (s *Store) ClearPartial() error {
+	if s.opts.ReadOnly {
+		return nil
 	}
-	s.pending = nil
-	storeLog.Debugf("commit turn session=%s done", s.id)
+	if s.partial.Load() == nil && s.readPartial() == "" {
+		return nil
+	}
+	err := s.session.Commit(context.Background(), func(tx *Tx) error {
+		doc, err := tx.SessionDoc(livePartialDefinition, "", nil)
+		if err != nil {
+			return err
+		}
+		if doc.Value == nil {
+			doc.Value = JSONObject{}
+		}
+		delete(doc.Value, "text")
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.partial.Store(nil)
 	return nil
 }
 
-// DiscardTurn drops staged messages, restoring the pre-turn state.
-func (s *Store) DiscardTurn() error {
-	s.pendingMu.Lock()
-	dropped := len(s.pending)
-	s.pending = nil
-	s.pendingMu.Unlock()
-	storeLog.Infof("discard turn session=%s messages=%d", s.id, dropped)
-	return nil
+// readPartial loads the persisted partial text from the live doc.
+func (s *Store) readPartial() string {
+	doc, err := s.session.Snapshot(context.Background(), livePartialDefinition, DocAddress{
+		Kind:  livePartialKind,
+		Scope: DocumentScope{Kind: "session"},
+	})
+	if err != nil || doc == nil {
+		return ""
+	}
+	text, _ := doc["text"].(string)
+	return text
 }
 
-// LiveEntries returns the committed entries followed by the staged messages of
-// the turn in progress. A client attaching mid-turn can replay rows that are
-// buffered until CommitTurn without persisting them early.
-func (s *Store) LiveEntries() []Entry {
-	return s.withPending(s.Entries())
-}
+// LiveEntries returns the committed entries of the active conversation.
+func (s *Store) LiveEntries() []Entry { return s.Entries() }
 
-// ActiveLiveEntries is LiveEntries scoped to the active context: the newest
-// compaction marker first, then every later entry, then the staged turn rows.
-// A resumed screen replays these so a compaction renders as its compact row
-// and the superseded history stays off screen.
+// ActiveLiveEntries returns the active context's committed entries: the newest
+// compaction marker first, then every later entry. Every entry is on disk.
 func (s *Store) ActiveLiveEntries() []Entry {
 	records, err := s.activeEntries()
 	if err != nil {
@@ -613,37 +643,12 @@ func (s *Store) ActiveLiveEntries() []Entry {
 	for _, record := range records {
 		entries = append(entries, entryProjection(&record))
 	}
-	return s.withPending(entries)
-}
-
-// withPending appends the staged turn rows to committed entries.
-func (s *Store) withPending(entries []Entry) []Entry {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	for i := range s.pending {
-		if notice := s.pending[i].notice; notice != nil {
-			entries = append(entries, Entry{Type: KindNotice, Level: notice.level, Text: notice.text})
-			continue
-		}
-		message := s.pending[i].message
-		meta := s.pending[i].meta
-		copied := cloneMessages([]protocol.Message{message})[0]
-		entries = append(entries, Entry{
-			Type:       KindMessage,
-			Message:    &copied,
-			Model:      meta.Model,
-			StopReason: meta.StopReason,
-			Error:      meta.Error,
-			Usage:      cloneUsagePointer(meta.Usage),
-			ThinkingMs: meta.ThinkingMs,
-			ToolMs:     meta.ToolMs,
-			TurnMs:     meta.TurnMs,
-		})
-	}
+	s.attachTurnDuration(entries)
 	return entries
 }
 
-// Entries returns all visible committed entries of the active conversation.
+// Entries returns all visible committed entries of the active conversation,
+// with the newest committed turn's duration attached to its last entry.
 func (s *Store) Entries() []Entry {
 	records, err := s.visibleEntries()
 	if err != nil {
@@ -653,7 +658,37 @@ func (s *Store) Entries() []Entry {
 	for _, record := range records {
 		entries = append(entries, entryProjection(&record))
 	}
+	s.attachTurnDuration(entries)
 	return entries
+}
+
+// attachTurnDuration copies the stored newest-turn duration onto the matching
+// entry. The duration lives in its own doc because entries are immutable once
+// committed, so a turn's time can be recorded after its last entry is stored.
+func (s *Store) attachTurnDuration(entries []Entry) {
+	doc, err := s.session.Snapshot(context.Background(), turnDurationDefinition, DocAddress{
+		Kind:  turnDurationKind,
+		Scope: DocumentScope{Kind: "session"},
+	})
+	if err != nil || doc == nil {
+		return
+	}
+	entryID, _ := doc["entry"].(string)
+	if entryID == "" {
+		return
+	}
+	ms := int64(intFromMeta(doc, "ms"))
+	if ms <= 0 {
+		return
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].ID == entryID {
+			if entries[i].TurnMs == 0 {
+				entries[i].TurnMs = ms
+			}
+			return
+		}
+	}
 }
 
 // Transcript returns the model messages of the active context.
@@ -796,12 +831,11 @@ func (s *Store) updateMetaConversation(tx *Tx, conversationID ConversationID) er
 	return nil
 }
 
-// Fork creates a new session with the visible history up to entryID.
+// Fork creates a new session with the visible history up to entryID. A turn
+// in progress may have committed partial rows, so Fork refuses while
+// Partial() reports one.
 func (s *Store) Fork(entryID string) (*Store, error) {
-	s.pendingMu.Lock()
-	active := len(s.pending) > 0
-	s.pendingMu.Unlock()
-	if active {
+	if s.Partial() != "" {
 		return nil, ErrTurnActive
 	}
 	idValue, err := strconv.ParseUint(entryID, 10, 64)
@@ -854,7 +888,7 @@ func createForkStore(source *Store, path []EntryRecord) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	storage, err := OpenJSONL(filePath, JSONLOptions{Fsync: source.opts.Fsync})
+	storage, err := OpenJSONL(filePath, JSONLOptions{Fsync: !source.opts.NoFsync})
 	if err != nil {
 		removeLock(sessionLockPath(source.root, slug, id), lock)
 		return nil, err

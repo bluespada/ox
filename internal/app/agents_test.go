@@ -208,12 +208,9 @@ func TestShouldSkipEmptySessionWhenResumingLatest(t *testing.T) {
 		{Role: protocol.RoleUser, Text: "hello"},
 		{Role: protocol.RoleAssistant, Text: "world"},
 	} {
-		if _, err := full.StageMessage(&msg, &sessions.MessageMeta{}); err != nil {
-			t.Fatalf("StageMessage() error = %v", err)
+		if _, err := full.AppendMessage(&msg, &sessions.MessageMeta{}); err != nil {
+			t.Fatalf("AppendMessage() error = %v", err)
 		}
-	}
-	if err := full.CommitTurn(); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
 	}
 	if err := full.Close(); err != nil {
 		t.Fatal(err)
@@ -259,12 +256,9 @@ func TestShouldReplayDurableTranscriptForAgentBoundToSession(t *testing.T) {
 		{Role: protocol.RoleUser, Text: "hello"},
 		{Role: protocol.RoleAssistant, Text: "world"},
 	} {
-		if _, err := store.StageMessage(&msg, &sessions.MessageMeta{}); err != nil {
-			t.Fatalf("StageMessage() error = %v", err)
+		if _, err := store.AppendMessage(&msg, &sessions.MessageMeta{}); err != nil {
+			t.Fatalf("AppendMessage() error = %v", err)
 		}
-	}
-	if err := store.CommitTurn(); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)

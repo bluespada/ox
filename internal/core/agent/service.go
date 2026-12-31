@@ -71,6 +71,7 @@ type Service struct {
 	contextWindow atomic.Int64
 	compacting    atomic.Bool
 	busy          atomic.Bool
+	draining      atomic.Bool
 	announced     atomic.Bool
 	now           func() time.Time
 	closeOne      sync.Once
@@ -128,6 +129,9 @@ func NewService(ctx context.Context, opts ServiceOptions) *Service {
 // that prompt starts.
 func (s *Service) worker() {
 	for {
+		if s.draining.Load() {
+			return
+		}
 		select {
 		case <-s.ctx.Done():
 			return
@@ -139,7 +143,7 @@ func (s *Service) worker() {
 			continue
 		default:
 		}
-		if s.queue.Len() > 0 {
+		if s.queue.Len() > 0 && !s.draining.Load() {
 			s.busy.Store(true)
 			if s.opts.CompactDue != nil && s.opts.CompactDue() {
 				s.runAutoCompact()
@@ -160,6 +164,9 @@ func (s *Service) worker() {
 		case job := <-s.compacts:
 			s.runCompact(job)
 		case <-s.wake:
+			if s.draining.Load() {
+				return
+			}
 		}
 	}
 }
@@ -354,12 +361,17 @@ func (s *Service) ID() ID { return s.opts.ID }
 // ParentID returns the parent agent's ID, or empty for a root agent.
 func (s *Service) ParentID() ID { return s.opts.ParentID }
 
-// Close stops the worker and waits for the current turn to finish.
+// Close lets the running turn finish and commit, then stops the worker and
+// closes the session store. A turn in flight keeps its work; only queued
+// prompts that never started are dropped.
 func (s *Service) Close() {
 	s.closeOne.Do(func() {
 		logScope.Infof("id=%s service close", s.opts.ID)
-		s.cancel()
+		s.draining.Store(true)
+		s.queue.Clear()
+		s.signal()
 		s.wg.Wait()
+		s.cancel()
 		if s.opts.Sessions != nil {
 			s.opts.Sessions.Close()
 		}

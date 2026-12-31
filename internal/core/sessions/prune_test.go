@@ -19,7 +19,6 @@ func compactTestStore(t *testing.T) *Store {
 	store, err := CreateStore(t.TempDir(), "/work/proj", StoreOptions{
 		Clock: func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) },
 		Rand:  fixedRand{bytes: []byte{1, 2, 3, 4, 5, 6, 7, 8}},
-		Fsync: true,
 	})
 	if err != nil {
 		t.Fatalf("CreateStore() error = %v", err)

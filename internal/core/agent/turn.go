@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/bluespada/ox/internal/core/sessions"
@@ -217,6 +218,7 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		}
 		publish(protocol.TurnEvent{Topic: protocol.TopicUsage, UsageState: &state})
 	}
+	var partial strings.Builder
 	ended := false
 	finish := func(topic protocol.Topic, errText string) {
 		if ended {
@@ -263,6 +265,12 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 			if err := out.Text(ev.Delta); err != nil {
 				return err
 			}
+			if t.Store != nil {
+				partial.WriteString(ev.Delta)
+				if err := t.Store.SetPartial(partial.String()); err != nil {
+					return err
+				}
+			}
 			printed = true
 			updateOutputEstimate(len(ev.Delta))
 		case protocol.EventUsage:
@@ -308,18 +316,12 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		}
 		return nil
 	}
-	turnCommitted := false
 	if t.Store != nil {
 		user := protocol.Message{Role: protocol.RoleUser, Text: t.UserText}
-		if _, err := t.Store.StageMessage(&user, &sessions.MessageMeta{}); err != nil {
+		if _, err := t.Store.AppendMessage(&user, &sessions.MessageMeta{}); err != nil {
 			finish(protocol.TopicTurnEnd, err.Error())
 			return nil, err
 		}
-		defer func() {
-			if !turnCommitted {
-				_ = t.Store.DiscardTurn()
-			}
-		}()
 	}
 	onStep := func(step Step) error {
 		if step.Usage != nil {
@@ -362,8 +364,14 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 			meta.ThinkingMs = thinkingMs
 			thinkingMs = 0
 		}
-		_, err := t.Store.StageMessage(&step.Message, &meta)
-		return err
+		if _, err := t.Store.AppendMessage(&step.Message, &meta); err != nil {
+			return err
+		}
+		if err := t.Store.ClearPartial(); err != nil {
+			return err
+		}
+		partial.Reset()
+		return nil
 	}
 	var tools []ModelTool
 	release := func() {}
@@ -391,20 +399,27 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 	}
 	steps, err := built.Run(ctx, t.Stream, t.Request, onEvent)
 	if err != nil {
-		if errors.Is(err, ErrCanceled) || errors.Is(err, context.Canceled) {
-			if t.Store != nil {
-				t.Store.StageTurnDuration(now().Sub(started).Milliseconds())
-				if _, stageErr := t.Store.StageNotice(sessions.NoticeWarn, abortNotice); stageErr != nil {
-					finish(protocol.TopicTurnCanceled, stageErr.Error())
-					return nil, err
-				}
-				if commitErr := t.Store.CommitTurn(); commitErr != nil {
-					finish(protocol.TopicTurnCanceled, commitErr.Error())
-					return nil, err
-				}
-				turnCommitted = true
-				publishCommitted()
+		canceled := errors.Is(err, ErrCanceled) || errors.Is(err, context.Canceled)
+		text := err.Error()
+		if canceled {
+			text = abortNotice
+		}
+		if t.Store != nil {
+			level := sessions.NoticeError
+			if canceled {
+				level = sessions.NoticeWarn
 			}
+			if _, noticeErr := t.Store.AppendNotice(level, text); noticeErr != nil {
+				finish(protocol.TopicTurnEnd, noticeErr.Error())
+				return nil, err
+			}
+			if partial.Len() > 0 {
+				_ = t.Store.ClearPartial()
+			}
+			_ = t.Store.SetLastTurnDuration(now().Sub(started).Milliseconds())
+			publishCommitted()
+		}
+		if canceled {
 			finish(protocol.TopicTurnCanceled, "canceled")
 		} else {
 			finish(protocol.TopicTurnEnd, err.Error())
@@ -415,12 +430,10 @@ func RunTurn(ctx context.Context, t *Turn, out TurnOutput) ([]Step, error) {
 		return nil, err
 	}
 	if t.Store != nil {
-		t.Store.StageTurnDuration(now().Sub(started).Milliseconds())
-		if err := t.Store.CommitTurn(); err != nil {
+		if err := t.Store.SetLastTurnDuration(now().Sub(started).Milliseconds()); err != nil {
 			finish(protocol.TopicTurnEnd, err.Error())
 			return nil, err
 		}
-		turnCommitted = true
 		publishCommitted()
 	}
 	finish(protocol.TopicTurnEnd, "")
