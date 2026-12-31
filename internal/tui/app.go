@@ -221,10 +221,13 @@ func (a *App) theme() string {
 
 // renderOptions maps the screen mode to ranch options. Inline drawing sits in
 // the terminal scrollback where mouse reporting only steals text selection,
-// so mouse is disabled there and left on for the alternate screen.
+// so mouse is disabled there and left on for the alternate screen. Debug is
+// enabled by OX_DEBUG=1 so a recovered panic prints its report after the
+// terminal restores.
 func renderOptions(fullscreen bool) ranch.Options {
+	debug := os.Getenv("OX_DEBUG") == "1"
 	if fullscreen {
-		return ranch.Options{ScreenMode: ranch.AltRenderer}
+		return ranch.Options{ScreenMode: ranch.AltRenderer, Debug: debug}
 	}
-	return ranch.Options{ScreenMode: ranch.InlineRenderer, DisableMouse: true}
+	return ranch.Options{ScreenMode: ranch.InlineRenderer, DisableMouse: true, Debug: debug}
 }
