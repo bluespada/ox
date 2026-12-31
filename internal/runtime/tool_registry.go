@@ -178,7 +178,7 @@ func searchableText(definition *tools.FunctionDefinition) string {
 func ToolsSearchFunctionDefinition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        ToolsSearchName,
-		Description: "Search registered tools by keyword and return matching names, descriptions, call signatures, and examples. Call inside codemode with await. Query needs words of at least two characters and limit defaults to 5.",
+		Description: "Search tools by keyword. Returns name, description, call signature, and example for each match. Call with await inside codemode. Query words need at least two characters. limit defaults to 5.",
 		Parameters: []protocol.Property{
 			protocol.Required("query", "What you want to do.", protocol.String()),
 			protocol.Optional("limit", "Maximum number of results (default 5).", protocol.Integer()),

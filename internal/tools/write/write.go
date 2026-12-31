@@ -35,7 +35,7 @@ func New(cwd string) []tools.Function {
 func (t *WriteFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
-		Description: "Write content to a file. Creates the file if it does not exist, overwrites it if it does, and creates parent directories.",
+		Description: "Write content to a file. Creates the file if missing. Overwrites if present. Creates parent directories.",
 		Parameters: []protocol.Property{
 			protocol.Required("path", "Path to the file to write (relative or absolute).", protocol.String()),
 			protocol.Required("content", "Content to write to the file.", protocol.String()),

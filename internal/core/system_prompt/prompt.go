@@ -60,6 +60,9 @@ type Input struct {
 	GlobalContext  []File
 	ProjectContext []File
 	Skills         []skills.Skill
+	// SharedRuntime warns the model that codemode borrows state shared
+	// with other daemon sessions in this cwd.
+	SharedRuntime bool
 }
 
 // DefaultSystem returns the embedded SYSTEM.md preamble.
@@ -72,11 +75,19 @@ func CodemodeModelTool() ModelTool {
 		Call:        runtime.CodemodeCall,
 		Description: runtime.CodemodeDescription,
 		Guidelines: []string{
-			"Use timeoutMs to bound code that may run long. Omit it to use the configured limit. A timeout resets the VM and clears globalThis.",
+			"Set timeoutMs when code may run long. Omit it for the configured limit. A timeout resets the VM. It clears globalThis.",
 			"Functions listed under <available-function-call> are async and return promises. Await every call and catch rejected promises to continue after an error.",
 			"Batch related work in one call. Invoke several functions, branch, loop, and aggregate results in code.",
-			"Return an object from the script. The tool result is {result: <that object>, calls: [<each nested tool call>]}; a script that returns anything else, or nothing, fails.",
-			"Return the data the next step needs in the object, not a prose description of it.",
+			"Run independent calls in parallel. Wrap them in Promise.all. Do not await them one by one. Sequential awaits run one at a time.",
+			"Guard parallel batches with try/catch. One rejected call rejects Promise.all. Catch it so the other results survive.",
+			"Use Promise.allSettled for batches that may partly fail. Successful results stay. Read status, value, and reason per item.",
+			"Map items to calls, then Promise.all the array. Use items.map(i => fn(i)). Do not loop with await for independent items.",
+			"Split large parallel batches. Run 5 to 10 calls at a time. Too many parallel calls overload the tool.",
+			"Trim results before you return them. Pick fields. Use slice, map, and filter. Return a small summary. Do not return raw large results.",
+			"Validate inputs in code before expensive calls. Check empty values. Check oversized arrays. Fail fast.",
+			"Store needed results on globalThis within the turn. Later calls in the same turn reuse them. Do not call the tool again.",
+			"Return an object from the script. Return no object and the call fails. The tool result holds your object under result. It also holds each nested call under calls.",
+			"Put the data the next step needs in the returned object. Do not describe it in prose.",
 		},
 	}
 }
@@ -93,6 +104,9 @@ func Build(input *Input) string {
 	}
 	if tools := renderTools(input.Tools, input.Functions); tools != "" {
 		blocks = append(blocks, tools)
+	}
+	if input.SharedRuntime {
+		blocks = append(blocks, "<shared-runtime>\nYour codemode borrows a shared runtime from the daemon: other sessions in this working directory use the same connections, so stateful tool state (an open page, a running process, a cursor) can change between your calls. Re-check current state before relying on an earlier observation.\n</shared-runtime>")
 	}
 	if context := renderContext(input); context != "" {
 		blocks = append(blocks, context)

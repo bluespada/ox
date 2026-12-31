@@ -57,7 +57,7 @@ type readFunction struct {
 func (t *searchFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        SearchName,
-		Description: "Search available skills by keyword and return matching names, descriptions, and paths. Use skills_read to load a matching skill.",
+		Description: "Search skills by keyword. Returns name, description, and path for each match. Call skills_read with a name to load its full text.",
 		Parameters: []protocol.Property{
 			protocol.Required("query", "What kind of task you need instructions for.", protocol.String()),
 			protocol.Optional("limit", "Maximum number of results (default 5).", protocol.Integer()),
@@ -76,7 +76,7 @@ func (t *searchFunction) Definition() tools.FunctionDefinition {
 func (t *readFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        ReadName,
-		Description: "Read the full content of a skill by name.",
+		Description: "Read one skill by name. Returns the full text.",
 		Parameters: []protocol.Property{
 			protocol.Required("name", "Skill name returned by skills_search.", protocol.String()),
 		},

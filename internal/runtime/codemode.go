@@ -26,7 +26,7 @@ var codemodeLog = logger.NewScope("runtime/codemode")
 const (
 	CodemodeName        = "codemode"
 	CodemodeCall        = "codemode({code, status, timeoutMs?})"
-	CodemodeDescription = "Execute JavaScript in an isolated QuickJS VM. The script must return an object: the tool result is {result: <the returned object>, calls: [<each nested tool call with its arguments, result, error, and duration>]}. A script that finishes without returning an object fails. This is the only direct tool call. Functions listed under <available-function-call> are async globals inside this VM, called from code with await. The script supports top-level await, const and let stay local to one call, and globalThis (or var) persists across calls until the turn ends or a timeout resets the VM."
+	CodemodeDescription = "Run JavaScript in an isolated QuickJS VM. Return an object. The tool result is {result: <the returned object>, calls: [<each nested tool call with its arguments, result, error, and duration>]}. Return no object and the call fails. This is the only direct tool call. Functions under <available-function-call> are async globals in this VM. Call them with await. Top-level await works. const and let last for one call only. globalThis and var persist across calls in the same turn. A timeout resets the VM and clears globalThis."
 )
 
 // codemodeParameters is the JSON Schema advertised for codemode arguments.

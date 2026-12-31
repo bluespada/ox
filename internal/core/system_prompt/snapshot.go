@@ -24,6 +24,9 @@ type Snapshot struct {
 	Skills    []skills.Skill
 	Registry  *skills.Registry
 	Functions []tools.Function
+	// SharedNote is non-empty when this agent borrows shared daemon
+	// runtime state (e.g. one MCP manager per cwd); Build renders it.
+	SharedNote string
 }
 
 // UserHome resolves the home directory that holds global instructions and
@@ -139,6 +142,7 @@ func (s *Snapshot) Build(sel *config.Selection, shell string, now time.Time) str
 		GlobalContext:  s.Global,
 		ProjectContext: s.Project,
 		Skills:         s.Skills,
+		SharedRuntime:  s.SharedNote != "",
 	}
 	return Build(input)
 }

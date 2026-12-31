@@ -51,7 +51,7 @@ func New(cwd string) []tools.Function {
 func (t *EditFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
-		Description: "Edit a file by replacing one exact text match with new text. The old text must occur exactly once in the file. Use edit_patch for unified diffs or write for full rewrites.",
+		Description: "Replace one exact text match in a file. oldText must occur exactly once. Use edit_patch for diffs with context lines. Use write for a full rewrite.",
 		Parameters: []protocol.Property{
 			protocol.Required("path", "Path to the file to edit (relative or absolute).", protocol.String()),
 			protocol.Required("oldText", "Exact text to replace. It must occur exactly once in the file.", protocol.String()),
@@ -68,7 +68,7 @@ func (t *EditFunction) Definition() tools.FunctionDefinition {
 func (t *PatchFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        PatchName,
-		Description: "Apply a unified diff patch to a file. The patch may include ---/+++ file headers and one or more @@ hunks; context, removal, and addition lines are matched against the file.",
+		Description: "Apply a unified diff to a file. Each hunk starts with @@. Lines starting with a space match existing text. - removes a line. + adds a line.",
 		Parameters: []protocol.Property{
 			protocol.Required("path", "Path to the file to patch (relative or absolute).", protocol.String()),
 			protocol.Required("patch", "Unified diff text with @@ -start,count +start,count @@ hunk headers.", protocol.String()),

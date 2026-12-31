@@ -136,7 +136,7 @@ type killFunction struct {
 func (t *shellFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
-		Description: "Execute a shell command in the working directory and return an object with stdout, stderr, exitCode, and running. Set background to start it without waiting; then check it with shell_output and stop it with shell_kill.",
+		Description: "Run a shell command in the working directory. Returns stdout, stderr, exitCode, and running. For file names use find. For file contents use grep. Their output is grouped and capped. Raw rg or fd output costs more tokens. Use shell rg or fd only when find or grep cannot express the query. Set background=true to start without waiting. Then call shell_output or shell_kill with the returned id.",
 		Parameters: []protocol.Property{
 			protocol.Required("command", "Shell command to execute.", protocol.String()),
 			protocol.Optional("timeout", "Timeout in seconds. Omit for no timeout.", protocol.Integer()),
@@ -153,7 +153,7 @@ func (t *shellFunction) Definition() tools.FunctionDefinition {
 func (t *outputFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        OutputName,
-		Description: "Check a background shell command started by shell without blocking. Returns the output accumulated so far and whether it is still running.",
+		Description: "Check a background shell command without waiting. Returns output so far and running state.",
 		Parameters: []protocol.Property{
 			protocol.Required("id", "Id returned by shell when the command was started in the background.", protocol.String()),
 		},
@@ -168,7 +168,7 @@ func (t *outputFunction) Definition() tools.FunctionDefinition {
 func (t *killFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        KillName,
-		Description: "Stop a background shell command started by shell and return its final output and exit code.",
+		Description: "Stop a background shell command. Returns its final output and exit code.",
 		Parameters: []protocol.Property{
 			protocol.Required("id", "Id returned by shell when the command was started in the background.", protocol.String()),
 		},

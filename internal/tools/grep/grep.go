@@ -37,7 +37,7 @@ func New(cwd string) []tools.Function { return []tools.Function{&Function{cwd: c
 func (t *Function) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
-		Description: "Search file contents. mode matches (default) groups windowed snippets by file with totals; mode files lists per-file match counts only. Matches are sorted by path and capped at limit (default 100) with a truncation note. Binary files are skipped. path defaults to cwd.",
+		Description: "Search file contents. Use this tool. Do not use shell rg for content search. Output is grouped by file, windowed around each match, and capped at limit. A raw rg dump costs more tokens. First call with mode=files. It returns counts per file only. Then call with mode=matches for snippets. mode=matches is the default. Binary files are skipped. path defaults to cwd. limit defaults to 100. If output is truncated, narrow pattern, path, or ext first. Raise limit only if you still need more matches.",
 		Parameters: []protocol.Property{
 			protocol.Required("pattern", "Text or regex to search for.", protocol.String()),
 			protocol.Optional("path", "Directory or file to search (default cwd).", protocol.String()),
