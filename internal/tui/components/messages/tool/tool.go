@@ -442,10 +442,21 @@ func childrenOf(in Input, colors *uikit.Colors, calls []Call) []ranch.Element {
 		if i == len(calls)-1 {
 			glyph = "└"
 		}
-		spans := []ranch.Span{{Text: glyph + " ", Style: ranch.TextStyle{Color: colors.Dim}}}
-		spans = append(spans, callSpansFor(in.registry(), colors, call.Name, call.Args)...)
-		spans = append(spans, callMetaSpans(in.registry(), call, colors)...)
-		out = append(out, lineOf(spans))
+		head := []ranch.Span{{Text: glyph + " ", Style: ranch.TextStyle{Color: colors.Dim}}}
+		head = append(head, callSpansFor(in.registry(), colors, call.Name, call.Args)...)
+		row := []ranch.Element{
+			ranch.Box{
+				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Shrink: 1},
+				Children: []ranch.Element{lineOf(head)},
+			},
+		}
+		if meta := callMetaSpans(in.registry(), call, colors); len(meta) > 0 {
+			row = append(row, ranch.Box{
+				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Shrink: 0},
+				Children: []ranch.Element{lineOf(meta)},
+			})
+		}
+		out = append(out, ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow}, Children: row})
 		if result := callResult(in, call, colors); len(result) > 0 {
 			out = append(out, ranch.Box{
 				Style:    resultBoxStyle(colors, i < len(calls)-1),
