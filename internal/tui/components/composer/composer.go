@@ -26,7 +26,7 @@ func maxLines(rows int) int {
 
 const (
 	// largePasteLines and largePasteRunes bound a paste inserted as-is;
-	// pastes past either bound collapse to a marker, like pi's editor.
+	// pastes past either bound collapse to a marker.
 	largePasteLines = 10
 	largePasteRunes = 1000
 )
