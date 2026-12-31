@@ -69,6 +69,9 @@ func (s *Shell) Render() ranch.Element {
 	menuEl := s.Completions.Render()
 	sessionsEl := s.Sessions.Render()
 
+	// In fullscreen the pickers overlay the transcript, so they contribute
+	// nothing to chrome; measuring them here would resize the viewport.
+	// Outside fullscreen they are ordinary rows and do count.
 	chrome := composerEl.Measure(constraints).Height
 	gaps := 1 // the gap between the transcript and the composer
 	if queued {
@@ -79,7 +82,10 @@ func (s *Shell) Render() ranch.Element {
 		chrome += indicatorEl.Measure(constraints).Height
 		gaps++
 	}
-	chrome += statusEl.Measure(constraints).Height
+	// Status height is the constant statusline.Rows in both branches;
+	// measuring the mounted scope here returns a stale height on the frame
+	// the footer overlay appears, shrinking the viewport by one row.
+	chrome += statusline.Rows
 	gaps++
 	viewport := 0
 	if s.Fullscreen {
@@ -87,7 +93,7 @@ func (s *Shell) Render() ranch.Element {
 	}
 	s.Threads.SetViewport(viewport)
 
-	children := []ranch.Element{s.transcriptArea(viewport, constraints, menuEl, sessionsEl)}
+	children := []ranch.Element{s.transcriptArea(viewport, menuEl, sessionsEl)}
 	if queued {
 		children = append(children, queueEl)
 	}
@@ -114,18 +120,24 @@ func (s *Shell) Render() ranch.Element {
 // picker over it. The pickers sit inside the transcript's own box so the
 // column never reserves rows for them and the transcript keeps one height
 // across every menu change.
-func (s *Shell) transcriptArea(viewport int, constraints ranch.Constraints, menuEl, sessionsEl ranch.Element) ranch.Element {
+func (s *Shell) transcriptArea(viewport int, menuEl, sessionsEl ranch.Element) ranch.Element {
 	threadsEl := s.Threads.Render()
 	if !s.Fullscreen || (menuEl == nil && sessionsEl == nil) {
 		return threadsEl
 	}
 	overlays := []ranch.Element{threadsEl}
+	// Overlays are bottom-justified inside a viewport-height box instead of
+	// positioned by a Measure here: measuring a ListView during Render can
+	// clamp its offset store, and a 1-row viewport change then moves the
+	// transcript tail by one row (Follow pins offset = extent-viewport).
 	add := func(el ranch.Element) {
 		if el == nil {
 			return
 		}
-		height := el.Measure(ranch.Constraints{MaxWidth: constraints.MaxWidth, MaxHeight: viewport}).Height
-		overlays = append(overlays, ranch.Positioned{Top: max(viewport-height, 0), Child: el})
+		overlays = append(overlays, ranch.Positioned{Top: 0, Child: ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Justify: ranch.JustifyEnd, Height: viewport},
+			Children: []ranch.Element{el},
+		}})
 	}
 	add(menuEl)
 	add(sessionsEl)
