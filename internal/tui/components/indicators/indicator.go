@@ -72,6 +72,30 @@ func StartCompaction(reason string) {
 	})
 }
 
+// Reconnect shows the client redialing the daemon while the watcher
+// backs off between attempts. It never zeroes turn usage; StopReconnect
+// clears only a reconnect-owned row.
+func Reconnect() {
+	tuistate.Indicator.Set(tuistate.IndicatorState{
+		Active:    true,
+		Kind:      tuistate.IndicatorReconnect,
+		Status:    tuistate.StatusReconnect,
+		StartedMs: now().UnixMilli(),
+	})
+}
+
+// StopReconnect clears the indicator only when a reconnect owns it, so a
+// successful redial never takes down a running turn's indicator.
+func StopReconnect() {
+	tuistate.Indicator.Update(func(s *tuistate.IndicatorState) {
+		if s.Kind != tuistate.IndicatorReconnect {
+			return
+		}
+		*s = tuistate.IndicatorState{}
+		tuistate.Usage.Update(func(u *protocol.UsageState) { u.Turn = protocol.Usage{} })
+	})
+}
+
 // RestoreCompaction shows a compaction from a server snapshot: the same
 // warning spinner and status a live CompactionStart event would build.
 func RestoreCompaction(reason string, startedMs int64) {
@@ -152,7 +176,7 @@ func (c *Component) Render() ranch.Element {
 	spinner := spinnerStyle(colors, kind)
 	statusColor := colors.Accent
 	tail := counters(input, output, elapsed)
-	if kind == tuistate.IndicatorCompaction {
+	if kind == tuistate.IndicatorCompaction || kind == tuistate.IndicatorReconnect {
 		statusColor = colors.Warning
 		tail = "(" + elapsedLabel(elapsed) + ")"
 	}
@@ -182,7 +206,7 @@ func (c *Component) Render() ranch.Element {
 // stream palette for a turn, the warning bar for a compaction.
 func spinnerStyle(colors uikit.Colors, kind tuistate.IndicatorKind) components.TextStyle {
 	style := colors.StreamStyle()
-	if kind == tuistate.IndicatorCompaction {
+	if kind == tuistate.IndicatorCompaction || kind == tuistate.IndicatorReconnect {
 		style.Bar = colors.Warning
 		style.Muted = colors.Warning
 	}

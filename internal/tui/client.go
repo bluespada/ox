@@ -321,9 +321,11 @@ func (a *App) subscribe(ctx context.Context) {
 // watch keeps one live subscription to the agent channel. When the stream
 // ends it closes the client, dials again, reattaches the agent (re-acquiring
 // its session when the server no longer has it), and resubscribes from the
-// last sequence, backing off between failed attempts. Reconnect attempts stay
-// silent: a daemon restart is expected and would otherwise leave error rows in
-// the transcript that never clear.
+// last sequence, backing off between failed attempts. The outage itself is
+// silent in the transcript (a daemon restart is expected and error rows
+// would never clear), but the indicator row shows "Reconnecting to daemon"
+// with the elapsed outage while the watcher is down, so the screen never
+// looks frozen. The row clears on the next successful subscribe.
 func (a *App) watch(ctx context.Context) {
 	backoff := reconnectInitial
 	for ctx.Err() == nil {
@@ -331,7 +333,9 @@ func (a *App) watch(ctx context.Context) {
 		if client == nil {
 			next, err := a.dialClient(ctx)
 			if err != nil {
+				indicators.Reconnect()
 				if !waitBackoff(ctx, &backoff) {
+					indicators.StopReconnect()
 					return
 				}
 				continue
@@ -340,7 +344,9 @@ func (a *App) watch(ctx context.Context) {
 		}
 		if err := a.attach(ctx); err != nil {
 			a.dropClient(client)
+			indicators.Reconnect()
 			if !waitBackoff(ctx, &backoff) {
+				indicators.StopReconnect()
 				return
 			}
 			continue
@@ -349,11 +355,14 @@ func (a *App) watch(ctx context.Context) {
 		sub, err := client.Subscribe(ctx, req)
 		if err != nil {
 			a.dropClient(client)
+			indicators.Reconnect()
 			if !waitBackoff(ctx, &backoff) {
+				indicators.StopReconnect()
 				return
 			}
 			continue
 		}
+		indicators.StopReconnect()
 		backoff = reconnectInitial
 		restarted := false
 	events:
@@ -381,7 +390,9 @@ func (a *App) watch(ctx context.Context) {
 			continue
 		}
 		a.dropClient(client)
+		indicators.Reconnect()
 		if !waitBackoff(ctx, &backoff) {
+			indicators.StopReconnect()
 			return
 		}
 	}

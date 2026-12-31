@@ -12,6 +12,7 @@ const (
 	StatusWorking    = protocol.StatusWorking
 	StatusReasoning  = protocol.StatusReasoning
 	StatusCompacting = "compacting"
+	StatusReconnect  = "reconnecting to daemon"
 )
 
 // IndicatorKind selects which activity the indicator shows, so a compaction
@@ -23,6 +24,8 @@ const (
 	IndicatorTurn IndicatorKind = iota
 	// IndicatorCompaction is a running context compaction.
 	IndicatorCompaction
+	// IndicatorReconnect is the client redialing the daemon after a drop.
+	IndicatorReconnect
 )
 
 // Compaction reasons label the compaction indicator status.
