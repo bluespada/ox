@@ -299,27 +299,16 @@ func readSummaries(files []string) map[string]Summary {
 	if len(files) == 0 {
 		return out
 	}
-	workers := min(max(runtime.GOMAXPROCS(0), 1), len(files), maxListWorkers)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	work := make(chan string)
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for path := range work {
-				if summary, ok := readSummary(path); ok {
-					mu.Lock()
-					out[path] = summary
-					mu.Unlock()
-				}
-			}
-		}()
+	found := make([]Summary, len(files))
+	ok := make([]bool, len(files))
+	workers := min(max(runtime.GOMAXPROCS(0), 1), maxListWorkers)
+	fanout(len(files), workers, func(i int) {
+		found[i], ok[i] = readSummary(files[i])
+	})
+	for i, path := range files {
+		if ok[i] {
+			out[path] = found[i]
+		}
 	}
-	for _, path := range files {
-		work <- path
-	}
-	close(work)
-	wg.Wait()
 	return out
 }

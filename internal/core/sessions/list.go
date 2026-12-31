@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/protocol"
 )
@@ -14,6 +15,35 @@ import (
 // maxListWorkers caps the goroutines List keeps busy; opening one session is
 // IO bound, so more workers stop paying off quickly.
 const maxListWorkers = 16
+
+// fanout calls fn for every index in [0,n) on up to workers goroutines. Each
+// index is owned by one goroutine, so fn writes slot i without locks; wg.Wait
+// orders those writes before the caller reads them.
+func fanout(n, workers int, fn func(i int)) {
+	if n <= 1 {
+		for i := range n {
+			fn(i)
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	var next atomic.Int64
+	workers = min(max(workers, 1), n)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= n {
+					return
+				}
+				fn(i)
+			}
+		}()
+	}
+	wg.Wait()
+}
 
 // List returns session summaries under root ordered oldest first. Every
 // workspace directory holds session files named <id>.jsonl; their locks are
@@ -24,28 +54,17 @@ func List(root string) ([]Summary, error) {
 	if len(files) == 0 {
 		return summaries, nil
 	}
-	workers := min(max(runtime.GOMAXPROCS(0), 1), len(files), maxListWorkers)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	filesCh := make(chan string)
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for path := range filesCh {
-				if summary, ok := readSummary(path); ok {
-					mu.Lock()
-					summaries = append(summaries, summary)
-					mu.Unlock()
-				}
-			}
-		}()
+	found := make([]Summary, len(files))
+	ok := make([]bool, len(files))
+	workers := min(max(runtime.GOMAXPROCS(0), 1), maxListWorkers)
+	fanout(len(files), workers, func(i int) {
+		found[i], ok[i] = readSummary(files[i])
+	})
+	for i := range files {
+		if ok[i] {
+			summaries = append(summaries, found[i])
+		}
 	}
-	for _, path := range files {
-		filesCh <- path
-	}
-	close(filesCh)
-	wg.Wait()
 	sort.Slice(summaries, func(i, j int) bool { return summaries[i].CreatedAt < summaries[j].CreatedAt })
 	return summaries, nil
 }
