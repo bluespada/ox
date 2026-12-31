@@ -8,6 +8,7 @@ import (
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/tools"
+	"github.com/bluespada/ox/internal/util/format"
 )
 
 // RenderCall draws "Shell(command)" with the command flattened to one line.
@@ -16,7 +17,7 @@ func RenderCall(view tools.View, args json.RawMessage) []ranch.Span {
 	if err := json.Unmarshal(args, &parsed); err != nil || parsed.Command == "" {
 		return nil
 	}
-	return title(view, "Shell", oneLine(parsed.Command))
+	return title(view, "Shell", format.OneLine(parsed.Command))
 }
 
 // RenderOutputCall draws "ShellOutput(id)".
@@ -54,11 +55,11 @@ func RenderResult(view tools.View, _ json.RawMessage, text string) []ranch.Eleme
 	shown := min(total, maxResultLines)
 	var out []ranch.Element
 	for _, line := range stdout[:min(shown, len(stdout))] {
-		out = append(out, lineElement(view.Colors.Muted, expandTabs(line)))
+		out = append(out, lineElement(view.Colors.Muted, format.ExpandTabs(line)))
 	}
 	if shown > len(stdout) {
 		for _, line := range stderr[:shown-len(stdout)] {
-			out = append(out, lineElement(view.Colors.Danger, expandTabs(line)))
+			out = append(out, lineElement(view.Colors.Danger, format.ExpandTabs(line)))
 		}
 	}
 	if total > maxResultLines {
@@ -120,12 +121,4 @@ func splitLines(text string) []string {
 		return nil
 	}
 	return strings.Split(text, "\n")
-}
-
-func oneLine(text string) string {
-	return strings.Join(strings.Fields(text), " ")
-}
-
-func expandTabs(text string) string {
-	return strings.ReplaceAll(text, "\t", "   ")
 }

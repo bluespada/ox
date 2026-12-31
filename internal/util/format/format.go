@@ -106,3 +106,13 @@ func Duration(d time.Duration) string {
 	}
 	return out.String()
 }
+
+// OneLine collapses runs of whitespace (including newlines) into single spaces.
+func OneLine(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// ExpandTabs replaces tab characters with three spaces so rendered output aligns.
+func ExpandTabs(text string) string {
+	return strings.ReplaceAll(text, "\t", "   ")
+}

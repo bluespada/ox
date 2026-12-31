@@ -8,6 +8,7 @@ import (
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/tools"
+	"github.com/bluespada/ox/internal/util/format"
 )
 
 // RenderSearchCall draws "SkillsSearch(query)".
@@ -16,7 +17,7 @@ func RenderSearchCall(view tools.View, args json.RawMessage) []ranch.Span {
 	if err := json.Unmarshal(args, &parsed); err != nil || parsed.Query == "" {
 		return nil
 	}
-	return title(view, "SkillsSearch", oneLine(parsed.Query))
+	return title(view, "SkillsSearch", format.OneLine(parsed.Query))
 }
 
 // maxResultLines bounds the lines a result renderer draws.
@@ -69,7 +70,7 @@ func RenderReadResult(view tools.View, _ json.RawMessage, text string) []ranch.E
 	shown := lines[:min(len(lines), maxResultLines)]
 	out := make([]ranch.Element, 0, len(shown)+1)
 	for _, line := range shown {
-		out = append(out, ranch.Spans{Lines: [][]ranch.Span{{{Text: expandTabs(line), Style: ranch.TextStyle{Color: view.Colors.Muted}}}}, Wrap: true})
+		out = append(out, ranch.Spans{Lines: [][]ranch.Span{{{Text: format.ExpandTabs(line), Style: ranch.TextStyle{Color: view.Colors.Muted}}}}, Wrap: true})
 	}
 	if len(lines) > maxResultLines {
 		label := strconv.Itoa(len(lines)-maxResultLines) + " lines"
@@ -95,12 +96,4 @@ func splitLines(text string) []string {
 		return nil
 	}
 	return strings.Split(text, "\n")
-}
-
-func oneLine(text string) string {
-	return strings.Join(strings.Fields(text), " ")
-}
-
-func expandTabs(text string) string {
-	return strings.ReplaceAll(text, "\t", "   ")
 }

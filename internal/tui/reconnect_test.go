@@ -237,7 +237,7 @@ func (f *poolFake) Spawn(_ context.Context, parentSessionID string, ephemeral bo
 	return protocol.AgentRef{SessionID: sessionID, Seq: f.hub.Seq(protocol.ChannelAgent)}, nil
 }
 
-func (f *poolFake) Compact(_ context.Context, _ string, _ string) (protocol.CompactionPayload, error) {
+func (f *poolFake) Compact(_ context.Context, _, _ string) (protocol.CompactionPayload, error) {
 	return protocol.CompactionPayload{}, nil
 }
 

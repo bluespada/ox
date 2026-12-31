@@ -9,6 +9,7 @@ import (
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
+	"github.com/bluespada/ox/internal/util/fuzzy"
 )
 
 const modelsTimeout = 5 * time.Second
@@ -39,8 +40,8 @@ func modelArgSource(models *ranch.Store[[]protocol.ModelInfo], efforts *ranch.St
 		default:
 			return nil
 		}
-		return rankFuzzy(items, query.Text, func(item completion.Item) []fuzzyField {
-			return []fuzzyField{{text: item.Value, weight: 2}, {text: item.Detail, weight: 1}}
+		return fuzzy.Rank(items, query.Text, func(item completion.Item) []fuzzy.Field {
+			return []fuzzy.Field{{Text: item.Value, Weight: 2}, {Text: item.Detail, Weight: 1}}
 		})
 	})
 }

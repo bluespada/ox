@@ -2,23 +2,16 @@ package tui
 
 import (
 	"context"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/bluespada/butil"
 	"github.com/bluespada/ranch"
 
 	"github.com/bluespada/ox/internal/tui/components/completion"
+	"github.com/bluespada/ox/internal/util/fuzzy"
 )
 
 const skillsTimeout = 5 * time.Second
-
-// skillMatch is one fuzzy-ranked skill candidate.
-type skillMatch struct {
-	item  completion.Item
-	score int
-}
 
 // skillSource adapts the cached skills to a completion source. A non-empty
 // query fuzzy-matches the skill name and description with butil, so free text
@@ -30,31 +23,13 @@ func skillSource(skills *ranch.Store[[]completion.Item]) completion.Source {
 		if query == "" {
 			return list
 		}
-		q, err := butil.CompileFuzzy(query, true)
-		if err != nil {
-			return nil
-		}
-		matches := make([]skillMatch, 0, len(list))
-		for _, item := range list {
+		return fuzzy.Rank(list, query, func(item completion.Item) []fuzzy.Field {
 			subject := strings.TrimPrefix(item.Value, "$")
 			if item.Detail != "" {
 				subject += " " + item.Detail
 			}
-			if score, ok := q.ScoreMatch([]byte(subject)); ok {
-				matches = append(matches, skillMatch{item: item, score: score})
-			}
-		}
-		sort.SliceStable(matches, func(i, j int) bool {
-			if matches[i].score != matches[j].score {
-				return matches[i].score > matches[j].score
-			}
-			return matches[i].item.Value < matches[j].item.Value
+			return []fuzzy.Field{{Text: subject, Weight: 1}}
 		})
-		out := make([]completion.Item, len(matches))
-		for i, match := range matches {
-			out[i] = match.item
-		}
-		return out
 	})
 }
 

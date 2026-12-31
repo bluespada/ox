@@ -81,3 +81,31 @@ func TestShouldFormatCompactElapsedTimeWhenDurationCalled(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldCollapseWhitespaceWhenOneLineCalled(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"single line", "hello world", "hello world"},
+		{"multiline and tabs", "  hello\n\t world  \nfoo ", "hello world foo"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := OneLine(tc.in); got != tc.want {
+				t.Errorf("OneLine(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestShouldReplaceTabsWithThreeSpacesWhenExpandTabsCalled(t *testing.T) {
+	if got := ExpandTabs("a\tb\tc"); got != "a   b   c" {
+		t.Errorf("ExpandTabs() = %q, want %q", got, "a   b   c")
+	}
+	if got := ExpandTabs("no tabs"); got != "no tabs" {
+		t.Errorf("ExpandTabs() = %q, want %q", got, "no tabs")
+	}
+}

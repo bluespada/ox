@@ -26,7 +26,7 @@ func (a *replayActions) SubmitInput(context.Context, string, string) (uint64, er
 	return 1, nil
 }
 
-func (a *replayActions) NewAgent(_ context.Context, _ string, _ string, cwd string, _, _ bool) (protocol.AgentRef, error) {
+func (a *replayActions) NewAgent(_ context.Context, _, _, cwd string, _, _ bool) (protocol.AgentRef, error) {
 	a.cwd = cwd
 	return protocol.AgentRef{
 		SessionID: "session-1",
