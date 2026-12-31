@@ -103,7 +103,7 @@ bench: generate
 # Release metadata injected into the binary via -X main.version=...
 # Falls back to "dev" outside a git checkout.
 version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
-ldflags := "-s -w -X main.version=" + version
+ldflags := "-s -w -buildid= -X main.version=" + version
 
 # Build a fully optimized production binary into ./build/ox.
 # General arch: no GOAMD64 pin, uses Go baseline so it runs on any amd64 CPU.
@@ -118,6 +118,7 @@ ldflags := "-s -w -X main.version=" + version
 build: generate
     mkdir -p build
     CGO_ENABLED=0 go build -trimpath -buildvcs=false -pgo=auto -tags "osusergo netgo" -ldflags "{{ldflags}}" -o build/ox ./cmd/ox
+    objcopy --remove-section=.go.buildinfo --remove-section=.note.go.buildid build/ox
 
 # Build a debug binary into ./build/ox-debug.
 build-debug: generate
