@@ -3,11 +3,14 @@ package app
 import (
 	"context"
 	"net"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/bluespada/ox/internal/auth"
 	"github.com/bluespada/ox/internal/core/agent"
 	"github.com/bluespada/ox/internal/logger"
+	oxmcp "github.com/bluespada/ox/internal/mcp"
 	"github.com/bluespada/ox/internal/protocol"
 	oxruntime "github.com/bluespada/ox/internal/runtime"
 	"github.com/bluespada/ox/internal/transport"
@@ -34,6 +37,7 @@ type eventServer struct {
 	manager  *oxruntime.Manager
 	hub      *transport.Hub
 	server   *transport.Server
+	mcp      *oxmcp.Shared
 	stopLogs func()
 	closeOne sync.Once
 }
@@ -48,21 +52,38 @@ func newEventServer(ctx context.Context, listener net.Listener, opts *Options) (
 	if opts != nil {
 		noSession = opts.NoSession
 	}
+	mcp := oxmcp.NewShared(ctx, mcpCWD(opts), auth.DefaultResolver())
 	registry := agent.NewRegistry(agent.RegistryDeps{
 		Ctx:       ctx,
 		Hub:       hubAdapter{hub},
 		NoSession: noSession,
 		Manager:   mgr,
+		MCP:       mcp,
 	})
 	server, err := transport.NewServer(listener, hub)
 	if err != nil {
 		registry.Close()
+		mcp.Close()
 		hub.Close()
 		_ = mgr.Close(context.TODO())
 		return nil, err
 	}
 	server.RegisterActions(registry)
-	return &eventServer{registry: registry, manager: mgr, hub: hub, server: server, stopLogs: streamLogsToHub(hub)}, nil
+	return &eventServer{registry: registry, manager: mgr, hub: hub, server: server, mcp: mcp, stopLogs: streamLogsToHub(hub)}, nil
+}
+
+// mcpCWD is the directory the daemon-wide MCP layers resolve from: the cwd the
+// app resolved, or the daemon process's own directory when it was spawned
+// without one.
+func mcpCWD(opts *Options) string {
+	if opts != nil && opts.CWD != "" {
+		return opts.CWD
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return dir
 }
 
 // Serve accepts connections until Shutdown or ctx ends.
@@ -75,6 +96,7 @@ func (s *eventServer) Shutdown() error {
 	s.closeOne.Do(func() {
 		err = s.server.Shutdown(nil) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 		s.registry.Close()
+		s.mcp.Close()
 		_ = s.manager.Close(context.TODO())
 		s.stopLogs()
 		s.hub.Close()

@@ -15,7 +15,6 @@ import (
 	"github.com/bluespada/ox/internal/core/sessions"
 	"github.com/bluespada/ox/internal/core/system_prompt"
 	"github.com/bluespada/ox/internal/logger"
-	oxmcp "github.com/bluespada/ox/internal/mcp"
 	"github.com/bluespada/ox/internal/mention"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/providers"
@@ -35,10 +34,22 @@ type Hub interface {
 	Subscribers(channel protocol.Channel, sessionID string) int
 }
 
+// MCP is the daemon-wide MCP tool source. One instance serves every agent in
+// the process; the registry never starts or owns it.
+type MCP interface {
+	// Functions returns the published MCP tool set.
+	Functions() []tools.Function
+	// Reload reconnects the servers from disk.
+	Reload()
+}
+
 // RegistryDeps wires one Registry.
 type RegistryDeps struct {
-	Ctx       context.Context
-	Hub       Hub
+	Ctx context.Context
+	Hub Hub
+	// MCP is the daemon's shared MCP tool source. Nil leaves agents without
+	// MCP tools.
+	MCP       MCP
 	NoSession bool
 	// Manager is the codemode slot manager every turn borrows from. Nil
 	// creates a default one owned by the registry.
@@ -78,7 +89,6 @@ type agentService struct {
 	cancel         context.CancelFunc
 	closeOne       sync.Once
 	systemOverride string
-	mcpShared      atomic.Pointer[sharedMCP]
 	registry       *Registry
 	compactor      *Compactor
 }
@@ -118,7 +128,7 @@ type Registry struct {
 	noSession bool
 	agents    map[string]*agentService
 	order     []string
-	mcps      map[string]*sharedMCP
+	mcp       MCP
 	sweep     time.Duration
 	idleGrace time.Duration
 	done      chan struct{}
@@ -160,6 +170,7 @@ func NewRegistry(deps RegistryDeps) *Registry {
 		manager:       mgr,
 		ownsMgr:       owns,
 		noSession:     deps.NoSession,
+		mcp:           deps.MCP,
 		agents:        map[string]*agentService{},
 		sweep:         sweep,
 		idleGrace:     grace,
@@ -492,13 +503,11 @@ func (r *Registry) Reload(_ context.Context) (int, error) {
 		}
 		snapshots[i] = prompt
 	}
-	restarted := map[string]bool{}
+	if r.mcp != nil {
+		r.mcp.Reload()
+	}
 	for i, svc := range live {
 		svc.prompts.Store(snapshots[i])
-		if !restarted[svc.cwd] {
-			restarted[svc.cwd] = true
-			r.restartMCPForCwd(svc.cwd)
-		}
 		svc.markReady()
 		if r.hub != nil {
 			envelope := protocol.Envelope{
@@ -696,7 +705,6 @@ func (r *Registry) startAgent(parentID ID, sessionID, cwd string, reopen, noSess
 		}
 		s.markReady()
 	}()
-	s.startMCP(bctx)
 	emitter := toolEmitter(r.hub, sessionID)
 	setup := NewTurnSetup(TurnSetupDeps{
 		CWD:            cwd,
@@ -716,11 +724,11 @@ func (r *Registry) startAgent(parentID ID, sessionID, cwd string, reopen, noSess
 			return provider.Stream, nil
 		},
 		Borrow: func(ctx context.Context, out io.Writer) (ModelTool, func(), error) {
-			prompt := s.awaitPrompt(ctx)
+			prompt := r.withMCP(s.awaitPrompt(ctx))
 			return r.borrow(ctx, cwd, prompt, out, emitter)
 		},
 		Prompt: func(sel *config.Selection, shell string, now time.Time) string {
-			if prompt := s.awaitPrompt(context.Background()); prompt != nil {
+			if prompt := r.withMCP(s.awaitPrompt(context.Background())); prompt != nil {
 				return prompt.Build(sel, shell, now)
 			}
 			return ""
@@ -883,12 +891,6 @@ func (s *agentService) runCompaction(ctx context.Context, store *sessions.Store,
 func (s *agentService) Close() {
 	s.closeOne.Do(func() {
 		s.cancel()
-		if s.registry != nil {
-			s.registry.releaseMCPRef(s)
-		} else if sh := s.mcpShared.Load(); sh != nil {
-			sh.release()
-			s.mcpShared.Store(nil)
-		}
 		s.service.Close()
 	})
 }
@@ -1020,178 +1022,19 @@ func (r *Registry) summarizeWith(ctx context.Context, parentID, model, effort, s
 	}
 }
 
-// sharedMCP is one MCP manager per cwd, shared by every live agent in
-// that cwd so stdio servers (playwright ~hundreds of MB) spawn once.
-// refs is guarded by Registry.mu; release is idempotent via sync.Once.
-type sharedMCP struct {
-	mgr         *oxmcp.Manager
-	refs        int
-	releaseOnce sync.Once
-	// subs are the live agents to rebuild on tool arrival.
-	subs map[*agentService]struct{}
-}
-
-func (sh *sharedMCP) release() {
-	sh.releaseOnce.Do(func() {
-		if sh.mgr != nil {
-			sh.mgr.Close()
-		}
-	})
-}
-
-// acquireMCP returns the shared manager for cwd, starting it on first use.
-// The caller owns one reference and must call sh.release at zero refs via
-// releaseRef. It never blocks startup beyond reading mcp.json.
-func (r *Registry) acquireMCP(ctx context.Context, svc *agentService) *sharedMCP {
-	r.mu.Lock()
-	if r.mcps == nil {
-		r.mcps = map[string]*sharedMCP{}
+// withMCP merges the daemon's shared MCP tools into a snapshot for one turn.
+// The stored snapshot stays builtin-only and nothing subscribes to the MCP
+// source, so a tool that lands while a session idles shows up on that
+// session's next turn.
+func (r *Registry) withMCP(snap *system_prompt.Snapshot) *system_prompt.Snapshot {
+	if snap == nil || r.mcp == nil {
+		return snap
 	}
-	if sh, ok := r.mcps[svc.cwd]; ok {
-		sh.refs++
-		sh.subs[svc] = struct{}{}
-		r.mu.Unlock()
-		if len(sh.mgr.Functions()) > 0 {
-			svc.rebuildWithMCP()
-		}
-		return sh
+	fns := r.mcp.Functions()
+	if len(fns) == 0 {
+		return snap
 	}
-	r.mu.Unlock()
-
-	paths, err := config.DefaultMCPPaths(svc.cwd)
-	if err != nil {
-		registryLog.Warnf("mcp: paths cwd=%q err=%q", svc.cwd, err.Error())
-		return nil
-	}
-	res := config.LoadMCPFiles(paths)
-	for _, warning := range res.Warnings {
-		registryLog.Warnf("mcp load: %s", warning)
-	}
-	for _, sk := range res.Skipped {
-		registryLog.Warnf("mcp skip server=%q reason=%q source=%q", sk.Name, sk.Reason, sk.Source)
-	}
-	if len(res.Enabled()) == 0 {
-		registryLog.Debugf("mcp: no enabled servers cwd=%q", svc.cwd)
-		return nil
-	}
-	registryLog.Infof("mcp: start cwd=%q servers=%d layers=%d", svc.cwd, len(res.Enabled()), len(paths))
-	sh := &sharedMCP{subs: map[*agentService]struct{}{svc: {}}}
-	sh.mgr = oxmcp.NewManager(oxmcp.Options{
-		Auth: r.authResolver(),
-		OnTools: func() {
-			r.mu.RLock()
-			subs := make([]*agentService, 0, len(sh.subs))
-			for a := range sh.subs {
-				subs = append(subs, a)
-			}
-			r.mu.RUnlock()
-			for _, a := range subs {
-				a.rebuildWithMCP()
-			}
-		},
-	})
-	r.mu.Lock()
-	if existing, ok := r.mcps[svc.cwd]; ok {
-		// Lost the race: another goroutine started it first.
-		existing.refs++
-		existing.subs[svc] = struct{}{}
-		r.mu.Unlock()
-		return existing
-	}
-	r.mcps[svc.cwd] = sh
-	sh.refs = 1
-	r.mu.Unlock()
-	sh.mgr.Start(ctx, res)
-	return sh
-}
-
-func (r *Registry) releaseMCPRef(svc *agentService) {
-	sh := svc.mcpShared.Load()
-	if sh == nil {
-		return
-	}
-	svc.mcpShared.Store(nil)
-	r.mu.Lock()
-	delete(sh.subs, svc)
-	sh.refs--
-	last := sh.refs <= 0
-	if last {
-		delete(r.mcps, svc.cwd)
-	}
-	r.mu.Unlock()
-	if last {
-		sh.release()
-	}
-}
-
-func (s *agentService) startMCP(ctx context.Context) {
-	if s.registry == nil {
-		return
-	}
-	if sh := s.registry.acquireMCP(ctx, s); sh != nil {
-		s.mcpShared.Store(sh)
-	}
-}
-
-func (s *agentService) rebuildWithMCP() {
-	sh := s.mcpShared.Load()
-	if sh == nil || sh.mgr == nil {
-		return
-	}
-	cur := s.prompts.Load()
-	if cur == nil {
-		return
-	}
-	fns := sh.mgr.Functions()
-	registryLog.Debugf("mcp: rebuild snapshot session=%q tools=%d", s.session, len(fns))
-	next := cur.WithFunctions(fns)
-	if len(fns) > 0 {
-		next.SharedNote = "shared"
-	}
-	s.prompts.Store(next)
-}
-
-func (r *Registry) authResolver() oxmcp.AuthResolver {
-	if r == nil || r.auth == nil {
-		return nil
-	}
-	if a, ok := r.auth.(oxmcp.AuthResolver); ok {
-		return a
-	}
-	return nil
-}
-
-// restartMCPForCwd is called once per distinct cwd by Reload.
-func (r *Registry) restartMCPForCwd(cwd string) {
-	r.mu.Lock()
-	sh := r.mcps[cwd]
-	if sh != nil {
-		delete(r.mcps, cwd)
-		for svc := range sh.subs {
-			svc.mcpShared.Store(nil)
-		}
-	}
-	r.mu.Unlock()
-	if sh != nil {
-		sh.mgr.Close()
-	}
-	for _, svc := range r.liveAgents() {
-		if svc.cwd == cwd {
-			ctx := context.Background()
-			if svc.cancel != nil {
-				ctx = context.WithoutCancel(ctx)
-			}
-			svc.startMCP(ctx)
-		}
-	}
-}
-
-func (r *Registry) liveAgents() []*agentService {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]*agentService, 0, len(r.agents))
-	for _, svc := range r.agents {
-		out = append(out, svc)
-	}
-	return out
+	next := snap.WithFunctions(fns)
+	next.SharedNote = "shared"
+	return next
 }

@@ -54,6 +54,7 @@ func (a *App) Run() error {
 	if err != nil {
 		return err
 	}
+	a.opts.CWD = cwd
 	snapshot, err := config.Load(cwd)
 	if err != nil {
 		return err
