@@ -78,27 +78,45 @@ func TestShouldPrintCallAndReturnCompletionValueWhenCodemodeCalled(t *testing.T)
 	var out bytes.Buffer
 	tool := testCodemodeTool(&out)
 
-	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"1 + 1","status":"adding","timeoutMs":250}`))
+	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"return {value: 1 + 1}","status":"adding","timeoutMs":250}`))
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if result != "2" {
-		t.Errorf("result = %q, want 2", result)
+	if got := fieldOf(t, result, "value"); got != "2" {
+		t.Errorf("result value = %q, want 2", got)
 	}
-	if got, want := out.String(), "codemode: {\"code\":\"1 + 1\",\"status\":\"adding\",\"timeoutMs\":250}\n"; got != want {
+	if got, want := out.String(), "codemode: {\"code\":\"return {value: 1 + 1}\",\"status\":\"adding\",\"timeoutMs\":250}\n"; got != want {
 		t.Errorf("out = %q, want %q", got, want)
 	}
 }
 
-func TestShouldReturnStringResultWhenCodemodeReturnsString(t *testing.T) {
+func TestShouldReturnStringFieldWhenCodemodeReturnsString(t *testing.T) {
 	tool := testCodemodeTool(nil)
 
-	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"\"hello\"","status":"greeting"}`))
+	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"return {value: \"hello\"}","status":"greeting"}`))
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if result != "hello" {
-		t.Errorf("result = %q, want hello", result)
+	if got := fieldOf(t, result, "value"); got != `"hello"` {
+		t.Errorf("result value = %q, want \"hello\"", got)
+	}
+}
+
+func TestShouldReturnErrResultNotObjectWhenCodemodeReturnsString(t *testing.T) {
+	tool := testCodemodeTool(nil)
+
+	_, err := tool.Call(context.Background(), json.RawMessage(`{"code":"\"hello\"","status":"greeting"}`))
+	if !errors.Is(err, ErrResultNotObject) {
+		t.Fatalf("Call() error = %v, want ErrResultNotObject", err)
+	}
+}
+
+func TestShouldReturnErrResultNotObjectWhenCodemodeReturnsNothing(t *testing.T) {
+	tool := testCodemodeTool(nil)
+
+	_, err := tool.Call(context.Background(), json.RawMessage(`{"code":"1","status":"nothing"}`))
+	if !errors.Is(err, ErrResultNotObject) {
+		t.Fatalf("Call() error = %v, want ErrResultNotObject", err)
 	}
 }
 
@@ -228,12 +246,12 @@ func TestShouldReturnWriteErrorWhenCodemodePrintFails(t *testing.T) {
 func TestShouldEvaluateCodeWhenCodemodeWriterNil(t *testing.T) {
 	tool := testCodemodeTool(nil)
 
-	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"1","status":"s"}`))
+	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"return {value: 1}","status":"s"}`))
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if result != "1" {
-		t.Errorf("result = %q, want 1", result)
+	if got := fieldOf(t, result, "value"); got != "1" {
+		t.Errorf("result value = %q, want 1", got)
 	}
 }
 
@@ -248,7 +266,7 @@ func TestShouldReturnRuntimeCreateErrorWhenCodemodeCacheDirIsFile(t *testing.T) 
 	options.CacheDir = cachePath
 	tool := NewCodemodeTool(&options, nil)
 
-	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"1","status":"s"}`))
+	result, err := tool.Call(context.Background(), json.RawMessage(`{"code":"return {value: 1}","status":"s"}`))
 	if err == nil || !strings.Contains(err.Error(), "runtime: create:") {
 		t.Fatalf("Call() error = %v, want runtime create error", err)
 	}

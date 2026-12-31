@@ -194,7 +194,7 @@ func TestShouldEmitLifecycleEventsWhenBusConfigured(t *testing.T) {
 	wireBus(&options, eventBus)
 	codemode := NewCodemodeTool(&options, nil, concatTool{})
 
-	if _, err := codemode.Call(context.Background(), json.RawMessage(`{"code":"await concat(\"a\", \"b\")","status":"concat"}`)); err != nil {
+	if _, err := callValue(t, codemode, `await concat("a", "b")`); err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
 	select {

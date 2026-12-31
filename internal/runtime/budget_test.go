@@ -1,8 +1,6 @@
 package runtime
 
 import (
-	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -75,13 +73,7 @@ func TestShouldShareOneOutputBudgetAcrossToolCallsOfOneCodemodeCall(t *testing.T
 	options := DefaultOptions()
 	options.MaxOutputChars = 100
 	tool := NewCodemodeTool(&options, nil, longStringTool{})
-	code := `const a = await long_string(); const b = await long_string(); [a, b]`
-	raw, err := json.Marshal(map[string]string{"code": code, "status": "two calls"})
-	if err != nil {
-		t.Fatalf("Marshal() error = %v", err)
-	}
-
-	got, err := tool.Call(context.Background(), raw)
+	got, err := callValue(t, tool, `const a = await long_string(); const b = await long_string(); [a, b]`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
@@ -97,10 +89,8 @@ func TestShouldStartAFreshOutputBudgetForEachCodemodeCall(t *testing.T) {
 	options := DefaultOptions()
 	options.MaxOutputChars = 80
 	tool := NewCodemodeTool(&options, nil, longStringTool{})
-	raw := json.RawMessage(`{"code":"await long_string()","status":"one call"}`)
-
 	for i := 0; i < 2; i++ {
-		got, err := tool.Call(context.Background(), raw)
+		got, err := callValue(t, tool, `await long_string()`)
 		if err != nil {
 			t.Fatalf("Call() %d error = %v", i, err)
 		}

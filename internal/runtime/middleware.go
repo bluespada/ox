@@ -201,8 +201,8 @@ func ToolEventHooks(emitter EventEmitter) ToolHooks {
 		}
 		if call.Err != nil {
 			event.Error = call.Err.Error()
-		} else if text, ok := call.Result.(string); ok {
-			event.Result = text
+		} else {
+			event.Result = recordResultText(call.Result)
 		}
 		emitter.Emit(name, event)
 	}

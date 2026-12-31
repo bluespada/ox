@@ -49,12 +49,13 @@ func TestShouldAcceptZeroTimeoutMsWhenParentIsAlive(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	got, err := tool.Call(ctx, json.RawMessage(`{"code":"1+1","status":"zero","timeoutMs":0}`))
+	raw, _ := json.Marshal(map[string]any{"code": wrapped("1+1"), "status": "zero", "timeoutMs": 0})
+	got, err := tool.Call(ctx, raw)
 	if err != nil {
 		t.Fatalf("Call(timeoutMs=0) error = %v, want success; changing timeoutMs>0 to timeoutMs>=0 fails here", err)
 	}
-	if got != "2" {
-		t.Errorf("Call(timeoutMs=0) = %q, want 2", got)
+	if value := fieldOf(t, got, "value"); value != "2" {
+		t.Errorf("Call(timeoutMs=0) value = %q, want 2", value)
 	}
 }
 

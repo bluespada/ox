@@ -25,7 +25,7 @@ func TestShouldReturnToolSignatureWhenToolsSearchCalledFromCodemode(t *testing.T
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, fileReadTool{})
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"(await tools_search(\"read file\"))[0].name","status":"search"}`))
+	got, err := callValue(t, tool, `(await tools_search("read file"))[0].name`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}

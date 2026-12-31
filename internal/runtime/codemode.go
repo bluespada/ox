@@ -26,7 +26,7 @@ var codemodeLog = logger.NewScope("runtime/codemode")
 const (
 	CodemodeName        = "codemode"
 	CodemodeCall        = "codemode({code, status, timeoutMs?})"
-	CodemodeDescription = "Execute JavaScript in an isolated QuickJS VM and return the script's completion value. Strings return verbatim, other values as JSON, and undefined or null return empty. This is the only direct tool call. Functions listed under <available-function-call> are async globals inside this VM, called from code with await. The script supports top-level await, const and let stay local to one call, and globalThis (or var) persists across calls until the turn ends or a timeout resets the VM."
+	CodemodeDescription = "Execute JavaScript in an isolated QuickJS VM. The script must return an object: the tool result is {result: <the returned object>, calls: [<each nested tool call with its arguments, result, error, and duration>]}. A script that finishes without returning an object fails. This is the only direct tool call. Functions listed under <available-function-call> are async globals inside this VM, called from code with await. The script supports top-level await, const and let stay local to one call, and globalThis (or var) persists across calls until the turn ends or a timeout resets the VM."
 )
 
 // codemodeParameters is the JSON Schema advertised for codemode arguments.
@@ -48,6 +48,10 @@ type codemodeArguments struct {
 
 // ErrInvalidToolArguments reports codemode arguments that are malformed or miss required fields.
 var ErrInvalidToolArguments = errors.New("runtime: invalid tool arguments")
+
+// ErrResultNotObject reports a codemode script that finished without returning
+// an object.
+var ErrResultNotObject = errors.New("runtime: codemode script must return an object")
 
 // CodemodeTool is the codemode model tool.
 //
@@ -74,6 +78,36 @@ type callState struct {
 	cancel context.CancelFunc
 	budget *OutputBudget
 	tool   atomic.Pointer[string]
+	// calls records each nested tool call the script made, in the order it
+	// started them. The worker goroutine that runs the script appends, so the
+	// slice needs no lock.
+	calls []CallRecord
+}
+
+// CallRecord is one nested tool call a codemode script ran, kept in the
+// result details so a replayed transcript shows what the script did.
+type CallRecord struct {
+	// Name is the tool name.
+	Name string `json:"name"`
+	// Arguments is the JSON arguments the call received.
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// Result is the result text the call returned.
+	Result string `json:"result,omitempty"`
+	// Error is the error text when the call failed.
+	Error string `json:"error,omitempty"`
+	// Canceled reports that the call stopped because its context ended.
+	Canceled bool `json:"canceled,omitempty"`
+	// DurationMs is how long the call ran.
+	DurationMs int64 `json:"durationMs,omitempty"`
+}
+
+// CodemodeResult is the value codemode returns to the model: the script's
+// object plus the nested calls it made, which the transcript keeps for replay.
+type CodemodeResult struct {
+	// Result is the script's returned object.
+	Result json.RawMessage `json:"result"`
+	// Calls are the nested tool calls the script made, in start order.
+	Calls []CallRecord `json:"calls,omitempty"`
 }
 
 // vmState is the reused QuickJS runtime and the things that release it.
@@ -146,6 +180,43 @@ func (t *CodemodeTool) activeContext(fallback context.Context) context.Context {
 		return state.ctx
 	}
 	return fallback
+}
+
+// recordResultText renders a nested call's result for the transcript: a
+// string verbatim, any other value as JSON so a renderer reads the same shape
+// the tool returned.
+func recordResultText(result any) string {
+	if text, ok := result.(string); ok {
+		return text
+	}
+	if result == nil {
+		return ""
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
+
+// recordCall appends one nested call to the running codemode call. A call
+// finishing after the codemode call ended has no state to record into.
+func (t *CodemodeTool) recordCall(record CallRecord) {
+	if state := t.state.Load(); state != nil {
+		state.calls = append(state.calls, record)
+	}
+}
+
+// takeCalls returns the nested calls recorded for the running call and clears
+// them, so the next codemode call starts with an empty log.
+func (t *CodemodeTool) takeCalls() []CallRecord {
+	state := t.state.Load()
+	if state == nil {
+		return nil
+	}
+	calls := state.calls
+	state.calls = nil
+	return calls
 }
 
 func (t *CodemodeTool) setCurrentTool(name string) {
@@ -230,7 +301,7 @@ func (t *CodemodeTool) takeRuntime(options *Options) (*Runtime, context.CancelFu
 		rtCancel()
 		return nil, nil, err
 	}
-	if err := rt.bindTools(func() context.Context { return t.activeContext(context.Background()) }, t.registry, t.middleware, t.setCurrentTool, t.activeBudget); err != nil {
+	if err := rt.bindTools(func() context.Context { return t.activeContext(context.Background()) }, t.registry, t.middleware, t.setCurrentTool, t.activeBudget, t.recordCall); err != nil {
 		codemodeLog.Errorf("vm init failed: %v", err)
 		rt.Close()
 		rtCancel()
@@ -329,14 +400,21 @@ func (t *CodemodeTool) Call(ctx context.Context, arguments json.RawMessage) (res
 	// call cancels the VM: a busy loop stops and the next call starts fresh.
 	stop := context.AfterFunc(runCtx, rtCancel)
 	defer stop()
-	result, err = rt.Eval("codemode.js", args.Code)
+	object, err := rt.EvalObject("codemode.js", args.Code)
 	if err != nil && args.TimeoutMs > 0 && errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 		err = fmt.Errorf("JavaScript execution exceeded %dms: %w", args.TimeoutMs, qjs.ErrExecutionTimeout)
 	}
 	if runCtx.Err() != nil || errors.Is(err, qjs.ErrRuntimePoisoned) || errors.Is(err, qjs.ErrWasmTrap) {
 		t.dropRuntime(rt, rtCancel)
 	}
-	return result, err
+	if err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(CodemodeResult{Result: object, Calls: t.takeCalls()})
+	if err != nil {
+		return "", fmt.Errorf("runtime: encode result: %w", err)
+	}
+	return string(encoded), nil
 }
 
 // bindTools registers each tool as an async global function taking its
@@ -351,6 +429,7 @@ func (r *Runtime) bindTools(
 	registry *FunctionRegistry, middleware *ToolMiddleware,
 	onStart func(name string),
 	budget func() *OutputBudget,
+	onCall func(CallRecord),
 ) error {
 	for _, tool := range registry.List() {
 		definition := tool.Definition()
@@ -377,6 +456,7 @@ func (r *Runtime) bindTools(
 			if onStart != nil {
 				onStart(definition.Name)
 			}
+			started := time.Now()
 			ctx := callCtx()
 			// Run the tool on its own goroutine so a blocked tool cannot hold
 			// the VM call open: when ctx ends the promise rejects and Eval
@@ -407,6 +487,20 @@ func (r *Runtime) bindTools(
 			case out = <-done:
 			case <-ctx.Done():
 				out.err = ctx.Err()
+			}
+			if onCall != nil {
+				record := CallRecord{
+					Name:       definition.Name,
+					Arguments:  arguments,
+					DurationMs: time.Since(started).Milliseconds(),
+				}
+				if out.err != nil {
+					record.Error = out.err.Error()
+					record.Canceled = call.Canceled
+				} else {
+					record.Result = recordResultText(out.result)
+				}
+				onCall(record)
 			}
 			if out.err != nil {
 				rejectPromise(this, out.err)

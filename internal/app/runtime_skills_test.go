@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,11 +27,11 @@ func TestShouldExposeSkillsFunctionsThroughRuntimeBorrow(t *testing.T) {
 	}
 	defer release()
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"const hits = await skills_search(\"alpha\"); const body = await skills_read(hits[0].name); [hits[0].name, body.includes(\"skill body\")].join(\":\")","status":"skills"}`))
+	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"const hits = await skills_search(\"alpha\"); const body = await skills_read(hits[0].name); return {entry: [hits[0].name, body.includes(\"skill body\")].join(\":\")}","status":"skills"}`))
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if got != "alpha:true" {
-		t.Fatalf("Call() = %q, want alpha:true", got)
+	if !strings.Contains(got, `"entry":"alpha:true"`) {
+		t.Fatalf("Call() = %q, want the returned object to carry alpha:true", got)
 	}
 }

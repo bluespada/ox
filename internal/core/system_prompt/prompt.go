@@ -75,7 +75,8 @@ func CodemodeModelTool() ModelTool {
 			"Use timeoutMs to bound code that may run long. Omit it to use the configured limit. A timeout resets the VM and clears globalThis.",
 			"Functions listed under <available-function-call> are async and return promises. Await every call and catch rejected promises to continue after an error.",
 			"Batch related work in one call. Invoke several functions, branch, loop, and aggregate results in code.",
-			"The last expression is the result. Strings return verbatim and other values as JSON.",
+			"Return an object from the script. The tool result is {result: <that object>, calls: [<each nested tool call>]}; a script that returns anything else, or nothing, fails.",
+			"Return the data the next step needs in the object, not a prose description of it.",
 		},
 	}
 }

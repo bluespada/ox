@@ -10,9 +10,12 @@ import (
 	"github.com/bluespada/qjs"
 )
 
+// callCodemode runs code through tool wrapped so the script returns an object,
+// and returns the script's value rendered the way Eval renders it: strings
+// verbatim, other values as JSON.
 func callCodemode(t *testing.T, tool *CodemodeTool, ctx context.Context, code string, timeoutMs int) (string, error) {
 	t.Helper()
-	payload := map[string]any{"code": code, "status": "s"}
+	payload := map[string]any{"code": wrapped(code), "status": "s"}
 	if timeoutMs > 0 {
 		payload["timeoutMs"] = timeoutMs
 	}
@@ -20,7 +23,16 @@ func callCodemode(t *testing.T, tool *CodemodeTool, ctx context.Context, code st
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
 	}
-	return tool.Call(ctx, raw)
+	got, err := tool.Call(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+	rawValue := fieldOf(t, got, "value")
+	var text string
+	if json.Unmarshal([]byte(rawValue), &text) == nil {
+		return text, nil
+	}
+	return rawValue, nil
 }
 
 func TestShouldKeepStateAcrossCallsInOneTurn(t *testing.T) {

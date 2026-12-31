@@ -73,7 +73,7 @@ func TestShouldReturnOpaqueProxyWhenToolReturnsProxyValue(t *testing.T) {
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, proxyTool{})
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"(await make_proxy()) instanceof QJS_PROXY_VALUE","status":"proxy"}`))
+	got, err := callValue(t, tool, `(await make_proxy()) instanceof QJS_PROXY_VALUE`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
@@ -106,7 +106,7 @@ func TestShouldReturnObjectWhenBoundToolReturnsStruct(t *testing.T) {
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, objectTool{})
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"(await object()).value","status":"object"}`))
+	got, err := callValue(t, tool, `(await object()).value`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
@@ -119,7 +119,7 @@ func TestShouldCallBoundToolWhenCodemodeInvokesOpcode(t *testing.T) {
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, concatTool{})
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await concat(\"a\", \"b\")","status":"concat"}`))
+	got, err := callValue(t, tool, `await concat("a", "b")`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
@@ -132,7 +132,7 @@ func TestShouldMergeNamedOptionsObjectWhenPassedAsLastArgument(t *testing.T) {
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, concatTool{})
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await concat(\"a\", {right: \"b\"})","status":"named"}`))
+	got, err := callValue(t, tool, `await concat("a", {right: "b"})`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
@@ -145,7 +145,7 @@ func TestShouldMergeNamedOptionsObjectWhenPassedAsSingleObject(t *testing.T) {
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, concatTool{})
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await concat({left: \"a\", right: \"b\"})","status":"named"}`))
+	got, err := callValue(t, tool, `await concat({left: "a", right: "b"})`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
@@ -158,7 +158,7 @@ func TestShouldOmitMissingOptionalArgumentWhenCodemodeInvokesOpcode(t *testing.T
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, concatTool{})
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await concat(\"a\")","status":"concat"}`))
+	got, err := callValue(t, tool, `await concat("a")`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
@@ -201,12 +201,7 @@ func TestShouldReturnFullToolOutputToScript(t *testing.T) {
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, echoTool{})
 
-	code := `const a = await echo("x".repeat(1000)); (await echo(a)).length`
-	raw, err := json.Marshal(map[string]string{"code": code, "status": "roundtrip"})
-	if err != nil {
-		t.Fatalf("Marshal() error = %v", err)
-	}
-	got, err := tool.Call(context.Background(), raw)
+	got, err := callValue(t, tool, `const a = await echo("x".repeat(1000)); (await echo(a)).length`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}

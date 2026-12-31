@@ -73,7 +73,7 @@ func BenchmarkBindTools(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := rt.bindTools(callCtx, tool.registry, tool.middleware, tool.setCurrentTool, tool.activeBudget); err != nil {
+		if err := rt.bindTools(callCtx, tool.registry, tool.middleware, tool.setCurrentTool, tool.activeBudget, tool.recordCall); err != nil {
 			b.Fatal(err)
 		}
 	}

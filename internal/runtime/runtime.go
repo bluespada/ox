@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,19 +41,9 @@ func New(options *Options) (*Runtime, error) {
 // top-level return is accepted by evaluating source inside an awaited async
 // function, so the script behaves like the body of a function.
 func (r *Runtime) Eval(file, source string) (string, error) {
-	if r == nil || r.rt == nil {
-		return "", ErrClosed
-	}
-	value, err := r.rt.Context().Eval(file, qjs.Code("{\n"+source+"\n}"), qjs.FlagAsync())
+	value, err := r.evalValue(file, source)
 	if err != nil {
-		if !strings.Contains(err.Error(), msgReturnNotInFunction) {
-			return "", fmt.Errorf("runtime: eval %s: %w", file, err)
-		}
-		wrapped := "await (async () => {\n" + source + "\n})()"
-		value, err = r.rt.Context().Eval(file, qjs.Code(wrapped), qjs.FlagAsync())
-		if err != nil {
-			return "", fmt.Errorf("runtime: eval %s: %w", file, err)
-		}
+		return "", err
 	}
 	if value == nil {
 		return "", nil
@@ -69,6 +60,74 @@ func (r *Runtime) Eval(file, source string) (string, error) {
 		return "", fmt.Errorf("runtime: encode result of %s: %w", file, err)
 	}
 	return rendered, nil
+}
+
+// EvalObject executes source like Eval and requires its completion value to
+// be a JSON object. Any other value, including undefined, is an error so the
+// model's script states what it returns instead of falling through.
+func (r *Runtime) EvalObject(file, source string) (json.RawMessage, error) {
+	if r == nil || r.rt == nil {
+		return nil, ErrClosed
+	}
+	value, err := r.evalValue(file, source)
+	if err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return nil, fmt.Errorf("%w: script returned nothing", ErrResultNotObject)
+	}
+	defer value.Free()
+	if !value.IsObject() || value.IsArray() || value.IsFunction() {
+		return nil, fmt.Errorf("%w: script returned %s, want an object", ErrResultNotObject, jsKind(value))
+	}
+	rendered, err := value.JSONStringify()
+	if err != nil {
+		return nil, fmt.Errorf("runtime: encode result of %s: %w", file, err)
+	}
+	return json.RawMessage(rendered), nil
+}
+
+// jsKind names a value's JavaScript type for an error message.
+func jsKind(value *qjs.Value) string {
+	switch {
+	case value.IsUndefined():
+		return "undefined"
+	case value.IsNull():
+		return "null"
+	case value.IsString():
+		return "string"
+	case value.IsNumber():
+		return "number"
+	case value.IsBool():
+		return "boolean"
+	case value.IsArray():
+		return "array"
+	case value.IsFunction():
+		return "function"
+	case value.IsObject():
+		return "object"
+	}
+	return "value"
+}
+
+// evalValue runs source in the VM and returns its completion value, or nil
+// when the script produced nothing. The caller frees a non-nil value.
+func (r *Runtime) evalValue(file, source string) (*qjs.Value, error) {
+	if r == nil || r.rt == nil {
+		return nil, ErrClosed
+	}
+	value, err := r.rt.Context().Eval(file, qjs.Code("{\n"+source+"\n}"), qjs.FlagAsync())
+	if err != nil {
+		if !strings.Contains(err.Error(), msgReturnNotInFunction) {
+			return nil, fmt.Errorf("runtime: eval %s: %w", file, err)
+		}
+		wrapped := "await (async () => {\n" + source + "\n})()"
+		value, err = r.rt.Context().Eval(file, qjs.Code(wrapped), qjs.FlagAsync())
+		if err != nil {
+			return nil, fmt.Errorf("runtime: eval %s: %w", file, err)
+		}
+	}
+	return value, nil
 }
 
 // Close releases the runtime. It is idempotent.

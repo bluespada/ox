@@ -90,7 +90,7 @@ func TestShouldReturnFullToolOutputWhenCodemodeExceedsOutputLimit(t *testing.T) 
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, longStringTool{})
 
-	got, err := tool.Call(context.Background(), json.RawMessage(`{"code":"await long_string()","status":"long"}`))
+	got, err := callValue(t, tool, `await long_string()`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
@@ -103,12 +103,7 @@ func TestShouldReturnFullToolOutputsWhenCodemodeCallExceedsOutputLimit(t *testin
 	options := DefaultOptions()
 	tool := NewCodemodeTool(&options, nil, longStringTool{})
 
-	code := `[await long_string(), await long_string(), await long_string()]`
-	raw, err := json.Marshal(map[string]string{"code": code, "status": "three calls"})
-	if err != nil {
-		t.Fatalf("Marshal() error = %v", err)
-	}
-	got, err := tool.Call(context.Background(), raw)
+	got, err := callValue(t, tool, `[await long_string(), await long_string(), await long_string()]`)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
