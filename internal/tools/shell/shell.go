@@ -136,6 +136,7 @@ type killFunction struct {
 func (t *shellFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
+		Deferred:    true,
 		Description: "Execute a shell command in the working directory and return an object with stdout, stderr, exitCode, and running. Set background to start it without waiting; then check it with shell_output and stop it with shell_kill.",
 		Parameters: []protocol.Property{
 			protocol.Required("command", "Shell command to execute.", protocol.String()),
@@ -153,6 +154,7 @@ func (t *shellFunction) Definition() tools.FunctionDefinition {
 func (t *outputFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        OutputName,
+		Deferred:    true,
 		Description: "Check a background shell command started by shell without blocking. Returns the output accumulated so far and whether it is still running.",
 		Parameters: []protocol.Property{
 			protocol.Required("id", "Id returned by shell when the command was started in the background.", protocol.String()),
@@ -168,6 +170,7 @@ func (t *outputFunction) Definition() tools.FunctionDefinition {
 func (t *killFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        KillName,
+		Deferred:    true,
 		Description: "Stop a background shell command started by shell and return its final output and exit code.",
 		Parameters: []protocol.Property{
 			protocol.Required("id", "Id returned by shell when the command was started in the background.", protocol.String()),

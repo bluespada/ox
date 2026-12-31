@@ -9,6 +9,7 @@ import (
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/skills"
 	oxruntime "github.com/bluespada/ox/internal/runtime"
+	"github.com/bluespada/ox/internal/tools"
 	"github.com/bluespada/ox/internal/util/resolve"
 )
 
@@ -17,11 +18,12 @@ import (
 // pointer. The three loads are independent, so BuildSnapshot runs them in
 // parallel.
 type Snapshot struct {
-	CWD      string
-	Global   []File
-	Project  []File
-	Skills   []skills.Skill
-	Registry *skills.Registry
+	CWD       string
+	Global    []File
+	Project   []File
+	Skills    []skills.Skill
+	Registry  *skills.Registry
+	Functions []tools.Function
 }
 
 // UserHome resolves the home directory that holds global instructions and
@@ -69,25 +71,50 @@ func BuildSnapshot(home, cwd string) (*Snapshot, error) {
 		return nil, projErr
 	}
 	return &Snapshot{
-		CWD:      cwd,
-		Global:   global,
-		Project:  project,
-		Skills:   registry.Invocable(),
-		Registry: registry,
+		CWD:       cwd,
+		Global:    global,
+		Project:   project,
+		Skills:    registry.Invocable(),
+		Registry:  registry,
+		Functions: oxruntime.DefaultFunctions(cwd, registry),
 	}, nil
+}
+
+// advertisedFunctions returns the prompt entries for functions: every
+// non-deferred function from list, then tools_search, which is always
+// advertised so deferred functions stay discoverable.
+func advertisedFunctions(list []tools.Function, search *tools.FunctionDefinition) []FunctionCall {
+	var out []FunctionCall
+	for _, fn := range list {
+		def := fn.Definition()
+		if def.Deferred {
+			continue
+		}
+		call := FunctionCall{
+			Name:        def.Name,
+			Call:        oxruntime.FunctionSignature(&def),
+			Description: def.Description,
+		}
+		if len(def.Examples) > 0 {
+			call.Example = def.Examples[0].Code
+		}
+		out = append(out, call)
+	}
+	out = append(out, FunctionCall{
+		Name:        search.Name,
+		Call:        oxruntime.FunctionSignature(search),
+		Description: search.Description,
+		Example:     `const hits = await tools_search("read file");`,
+	})
+	return out
 }
 
 // Build renders the system prompt for the selected model and current time.
 func (s *Snapshot) Build(sel *config.Selection, shell string, now time.Time) string {
 	search := oxruntime.ToolsSearchFunctionDefinition()
 	input := &Input{
-		Tools: []ModelTool{CodemodeModelTool()},
-		Functions: []FunctionCall{{
-			Name:        search.Name,
-			Call:        oxruntime.FunctionSignature(&search),
-			Description: search.Description,
-			Example:     `const hits = await tools_search("read file");`,
-		}},
+		Tools:     []ModelTool{CodemodeModelTool()},
+		Functions: advertisedFunctions(s.Functions, &search),
 		Environment: Environment{
 			CWD:      s.CWD,
 			OS:       runtime.GOOS + " (" + runtime.GOARCH + ")",

@@ -67,6 +67,21 @@ func (r *FunctionRegistry) List() []tools.Function {
 	return append([]tools.Function(nil), r.list...)
 }
 
+// Advertised returns the non-deferred functions in registration order:
+// the ones the system prompt injects as available-function-call entries.
+func (r *FunctionRegistry) Advertised() []tools.Function {
+	if r == nil {
+		return nil
+	}
+	var out []tools.Function
+	for _, tool := range r.list {
+		if !tool.Definition().Deferred {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
 // Lookup returns one registered tool by name.
 func (r *FunctionRegistry) Lookup(name string) (tools.Function, bool) {
 	if r == nil {

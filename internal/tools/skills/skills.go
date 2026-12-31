@@ -57,6 +57,7 @@ type readFunction struct {
 func (t *searchFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        SearchName,
+		Deferred:    true,
 		Description: "Search available skills by keyword and return matching names, descriptions, and paths. Use skills_read to load a matching skill.",
 		Parameters: []protocol.Property{
 			protocol.Required("query", "What kind of task you need instructions for.", protocol.String()),
@@ -76,6 +77,7 @@ func (t *searchFunction) Definition() tools.FunctionDefinition {
 func (t *readFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        ReadName,
+		Deferred:    true,
 		Description: "Read the full content of a skill by name.",
 		Parameters: []protocol.Property{
 			protocol.Required("name", "Skill name returned by skills_search.", protocol.String()),

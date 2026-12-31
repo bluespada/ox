@@ -51,6 +51,7 @@ func New(cwd string) []tools.Function {
 func (t *EditFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
+		Deferred:    true,
 		Description: "Edit a file by replacing one exact text match with new text. The old text must occur exactly once in the file. Use edit_patch for unified diffs or write for full rewrites.",
 		Parameters: []protocol.Property{
 			protocol.Required("path", "Path to the file to edit (relative or absolute).", protocol.String()),
@@ -68,6 +69,7 @@ func (t *EditFunction) Definition() tools.FunctionDefinition {
 func (t *PatchFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        PatchName,
+		Deferred:    true,
 		Description: "Apply a unified diff patch to a file. The patch may include ---/+++ file headers and one or more @@ hunks; context, removal, and addition lines are matched against the file.",
 		Parameters: []protocol.Property{
 			protocol.Required("path", "Path to the file to patch (relative or absolute).", protocol.String()),

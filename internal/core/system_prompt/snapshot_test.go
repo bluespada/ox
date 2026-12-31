@@ -82,6 +82,23 @@ func TestShouldBuildSystemPromptWithContextSkillsAndEnvironment(t *testing.T) {
 	}
 }
 
+// Every built-in in internal/tools is deferred, so none of their names may
+// appear as available-function-call entries; only tools_search is advertised.
+func TestShouldAdvertiseOnlyToolsSearchFromBuiltinFunctions(t *testing.T) {
+	snapshot, err := BuildSnapshot(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatalf("BuildSnapshot() error = %v", err)
+	}
+	sel := config.Selection{ProviderID: "openai", ModelID: "gpt-5"}
+	got := snapshot.Build(&sel, "/bin/zsh", time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC))
+	if !strings.Contains(got, "tools_search") {
+		t.Fatalf("prompt missing tools_search\n%s", got)
+	}
+	if strings.Contains(got, "available-function-call name=\"read\"") {
+		t.Fatalf("prompt advertises deferred read\n%s", got)
+	}
+}
+
 func TestShouldBuildEmptySnapshotWhenNoFilesExist(t *testing.T) {
 	snapshot, err := BuildSnapshot(t.TempDir(), t.TempDir())
 	if err != nil {

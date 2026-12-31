@@ -44,6 +44,38 @@ func TestShouldRejectEmptyQueryWhenToolsSearchCalled(t *testing.T) {
 	}
 }
 
+type deferredTool struct{}
+
+func (deferredTool) Definition() tools.FunctionDefinition {
+	return tools.FunctionDefinition{
+		Name:        "deferred_op",
+		Description: "Hidden from the prompt",
+		Deferred:    true,
+		Returns:     protocol.String(),
+	}
+}
+
+func (deferredTool) Call(context.Context, json.RawMessage) (any, error) { return "x", nil }
+
+func TestShouldExcludeDeferredFunctionsFromAdvertised(t *testing.T) {
+	registry := NewFunctionRegistry()
+	registry.Register(deferredTool{})
+	registry.Register(fileReadTool{})
+
+	got := registry.Advertised()
+	if len(got) != 1 || got[0].Definition().Name != "file_read" {
+		names := make([]string, len(got))
+		for i, fn := range got {
+			names[i] = fn.Definition().Name
+		}
+		t.Fatalf("Advertised() = %v, want [file_read]", names)
+	}
+	// Deferred functions stay searchable.
+	if matches := registry.Search("hidden prompt", 5); len(matches) == 0 || matches[0].Name != "deferred_op" {
+		t.Fatalf("Search() = %+v, want deferred_op discoverable", matches)
+	}
+}
+
 type fileReadTool struct{}
 
 func (fileReadTool) Definition() tools.FunctionDefinition {

@@ -36,6 +36,7 @@ func New(cwd string) []tools.Function {
 func (t *ReadFunction) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
+		Deferred:    true,
 		Description: "Read a text file and return its lines. Use offset and limit to page through large files.",
 		Parameters: []protocol.Property{
 			protocol.Required("path", "Path to the file to read (relative or absolute).", protocol.String()),

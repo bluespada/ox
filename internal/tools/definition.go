@@ -22,6 +22,10 @@ type FunctionDefinition struct {
 	Description string `json:"description,omitempty"`
 	// Parameters are the named arguments in declaration order.
 	Parameters []protocol.Property `json:"parameters,omitempty"`
+	// Deferred hides the function from the system prompt. Deferred functions
+	// stay callable in codemode and discoverable via tools_search, but their
+	// signatures are not injected into the prompt. False injects them.
+	Deferred bool `json:"deferred,omitempty"`
 	// Returns is the result type.
 	Returns protocol.Value `json:"returns"`
 	// Examples are agent-facing usage examples.
