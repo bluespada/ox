@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/bluespada/ranch/pkg/rentest"
 
 	"github.com/bluespada/ox/internal/protocol"
+	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/composer"
 	"github.com/bluespada/ox/internal/tui/components/indicators"
 	"github.com/bluespada/ox/internal/tui/components/threads"
@@ -30,7 +33,7 @@ func TestShouldComposeThreadsAndComposerAndSubmitDraft(t *testing.T) {
 	h := rentest.Render(t, New(pane, comp), rentest.Size{Width: 80, Height: 24})
 	defer h.Close()
 
-	if !h.WaitText("hi") || !h.WaitText("Ran Read") || !h.WaitText("response") {
+	if !h.WaitText("hi") || !h.WaitText("• Read") || !h.WaitText("response") {
 		t.Fatalf("screen = %q, want user, tool, and assistant rows", h.Text())
 	}
 	if !h.WaitText("Message ox") {
@@ -105,5 +108,95 @@ func TestShouldLeaveShellUntouchedWhenTranscriptDeltaStreams(t *testing.T) {
 	}
 	if got := host.renders.Load(); got != before {
 		t.Fatalf("shell renders = %d, want %d: transcript deltas must not rebuild the shell", got, before)
+	}
+}
+
+type fullscreenHost struct {
+	shell *Shell
+}
+
+func (h fullscreenHost) Render() ranch.Element { return h.shell.Render() }
+
+func TestShouldKeepTheTranscriptHeightWhenTheCompletionMenuOpens(t *testing.T) {
+	resetShellStores(t)
+	previous := tuistate.Completions.Get()
+	t.Cleanup(func() { tuistate.Completions.Set(previous) })
+	tuistate.Completions.Set(completion.State{})
+
+	pane := threads.New(
+		threads.Item{Kind: threads.KindUser, Text: "one"},
+		threads.Item{Kind: threads.KindAssistant, Text: "two"},
+	)
+	shell := New(pane, composer.New())
+	shell.Fullscreen = true
+	h := rentest.Render(t, fullscreenHost{shell: shell}, rentest.Size{Width: 60, Height: 24})
+	defer h.Close()
+	if !h.WaitText("one") || !h.WaitText("two") {
+		t.Fatalf("screen = %q, want the transcript rows", h.Text())
+	}
+	before := pane.Viewport()
+
+	shell.Completions.Open(completion.Query{Sigil: completion.SigilMention, Text: "a"}, []completion.Item{
+		{Value: "@a"}, {Value: "@b"}, {Value: "@c"}, {Value: "@d"}, {Value: "@e"}, {Value: "@f"},
+	})
+	if !h.WaitText("@f") {
+		t.Fatalf("screen = %q, want the menu rows", h.Text())
+	}
+	if got := pane.Viewport(); got != before {
+		t.Fatalf("viewport = %d, want %d: opening the menu must not resize the transcript", got, before)
+	}
+	if strings.Contains(h.Text(), "one") && strings.Count(h.Text(), "\n") >= 24 {
+		t.Fatalf("screen = %q, want the menu over the transcript", h.Text())
+	}
+
+	shell.Completions.Set([]completion.Item{{Value: "@only"}})
+	if !h.WaitText("@only") {
+		t.Fatalf("screen = %q, want the replaced menu rows", h.Text())
+	}
+	if got := pane.Viewport(); got != before {
+		t.Fatalf("viewport = %d, want %d: swapping the candidates must not resize the transcript", got, before)
+	}
+	if !h.WaitText("one") || !h.WaitText("two") {
+		t.Fatalf("screen = %q, want the transcript still drawn under the menu", h.Text())
+	}
+}
+
+func TestShouldCoverTheTranscriptWithTheMenuAndRevealItAgain(t *testing.T) {
+	resetShellStores(t)
+	previous := tuistate.Completions.Get()
+	t.Cleanup(func() { tuistate.Completions.Set(previous) })
+	tuistate.Completions.Set(completion.State{})
+
+	lines := make([]threads.Item, 0, 12)
+	for i := range 12 {
+		lines = append(lines, threads.Item{Kind: threads.KindUser, Text: fmt.Sprintf("row-%02d", i)})
+	}
+	shell := New(threads.New(lines...), composer.New())
+	shell.Fullscreen = true
+	h := rentest.Render(t, fullscreenHost{shell: shell}, rentest.Size{Width: 60, Height: 24})
+	defer h.Close()
+	if !h.WaitText("row-11") {
+		t.Fatalf("screen = %q, want the transcript", h.Text())
+	}
+	before := shell.Threads.Viewport()
+	offset := shell.Threads.Offset()
+
+	shell.Completions.Open(completion.Query{Sigil: completion.SigilMention}, []completion.Item{{Value: "@kept"}})
+	if !h.WaitText("@kept") {
+		t.Fatalf("screen = %q, want the menu", h.Text())
+	}
+	if got := shell.Threads.Offset(); got != offset {
+		t.Fatalf("offset = %d, want %d: the menu must not scroll the transcript", got, offset)
+	}
+
+	shell.Completions.Close()
+	if !h.WaitFor(func() bool { return !strings.Contains(h.Text(), "@kept") }) {
+		t.Fatalf("screen = %q, want the menu gone", h.Text())
+	}
+	if got := shell.Threads.Viewport(); got != before {
+		t.Fatalf("viewport = %d, want %d after closing the menu", got, before)
+	}
+	if !h.WaitText("row-11") {
+		t.Fatalf("screen = %q, want the transcript tail back", h.Text())
 	}
 }

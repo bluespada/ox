@@ -20,7 +20,7 @@ const (
 
 // mentionState is the latest @mention search result and the query it answers.
 // While a newer query is debouncing, the source keeps the previous items so the
-// menu stays open instead of flickering shut between keystrokes.
+// menu replaces them in place instead of flickering shut between keystrokes.
 type mentionState struct {
 	Query string
 	Items []completion.Item
@@ -29,29 +29,17 @@ type mentionState struct {
 
 // mentionSource adapts the cached @mention search result to a completion
 // source. The server fuzzy-searches paths with butil and returns them ranked, so
-// the source does no filtering of its own. While a refined query in the same
-// directory is debouncing the previous listing stays visible; a query that
-// entered another directory hides it until that directory's listing arrives.
+// the source does no filtering of its own. Until the next search answers the
+// previous listing stays visible, so typing keeps the menu open and the new
+// candidates replace the old ones in one frame.
 func mentionSource(mentions *ranch.Store[mentionState]) completion.Source {
 	return completion.NewRankedFunc(completion.SigilMention, func(text string) []completion.Item {
 		state := mentions.Get()
 		if !state.Ready {
 			return nil
 		}
-		if state.Query != text && dirPrefix(state.Query) != dirPrefix(text) {
-			return nil
-		}
 		return state.Items
 	})
-}
-
-// dirPrefix is the directory part of an @mention query including its trailing
-// slash, or "" when the query has no slash.
-func dirPrefix(query string) string {
-	if i := strings.LastIndex(query, "/"); i >= 0 {
-		return query[:i+1]
-	}
-	return ""
 }
 
 // requestMentions debounces an @mention search and asks the server for files

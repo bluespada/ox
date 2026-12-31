@@ -32,6 +32,10 @@ func Covered() bool {
 	return state.StatusOverlay.Get().Element != nil
 }
 
+// statusRows is the fixed footer height the status line and its overlays
+// share.
+const statusRows = 2
+
 // Component reads the global UI store directly.
 type Component struct{}
 
@@ -61,7 +65,12 @@ func (c *Component) Render() ranch.Element {
 		return overlayView{Element: s.Element, Version: s.Version}
 	}, sameOverlay)
 	if overlay.Element != nil {
-		return overlay.Element
+		// The overlay keeps the status line's two rows so swapping the footer
+		// never changes the shell's height.
+		return ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Height: statusRows, Shrink: 0},
+			Children: []ranch.Element{overlay.Element},
+		}
 	}
 	colors := uikit.UseColors()
 

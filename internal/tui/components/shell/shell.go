@@ -45,6 +45,11 @@ func New(threadsPane *threads.Threads, composerPane *composer.Component) *Shell 
 // usage, and per-second elapsed updates redraw only the indicator without
 // rebuilding the shell or its children. The render path stays formatting only:
 // no loops over the transcript, files, or clock.
+//
+// In fullscreen the completion menu and the resume picker are stacked over the
+// transcript area instead of taking rows from its viewport: the transcript
+// keeps the same height whether a pane is open, closed, or swapping its
+// candidates, so its scroll offset never jumps.
 func (s *Shell) Render() ranch.Element {
 	width := max(ranch.TerminalSize().Width, 1)
 	constraints := ranch.Constraints{MaxWidth: width}
@@ -63,34 +68,26 @@ func (s *Shell) Render() ranch.Element {
 	statusEl := ranch.Mount(s.Status)
 	menuEl := s.Completions.Render()
 	sessionsEl := s.Sessions.Render()
+
+	chrome := composerEl.Measure(constraints).Height
+	gaps := 1 // the gap between the transcript and the composer
+	if queued {
+		chrome += queueEl.Measure(constraints).Height
+		gaps++
+	}
+	if active {
+		chrome += indicatorEl.Measure(constraints).Height
+		gaps++
+	}
+	chrome += statusEl.Measure(constraints).Height
+	gaps++
 	viewport := 0
 	if s.Fullscreen {
-		chrome := composerEl.Measure(constraints).Height
-		gaps := 1 // the gap between the transcript and the composer
-		if queued {
-			chrome += queueEl.Measure(constraints).Height
-			gaps++
-		}
-		if active {
-			chrome += indicatorEl.Measure(constraints).Height
-			gaps++
-		}
-		if menuEl != nil {
-			chrome += menuEl.Measure(constraints).Height
-			gaps++
-		}
-		if sessionsEl != nil {
-			chrome += sessionsEl.Measure(constraints).Height
-			gaps++
-		}
-		chrome += statusEl.Measure(constraints).Height
-		gaps++
 		viewport = max(ranch.TerminalSize().Height-chrome-gaps, 0)
 	}
 	s.Threads.SetViewport(viewport)
-	children := []ranch.Element{
-		s.Threads.Render(),
-	}
+
+	children := []ranch.Element{s.transcriptArea(viewport, constraints, menuEl, sessionsEl)}
 	if queued {
 		children = append(children, queueEl)
 	}
@@ -98,15 +95,42 @@ func (s *Shell) Render() ranch.Element {
 		children = append(children, indicatorEl)
 	}
 	children = append(children, composerEl)
-	if menuEl != nil {
-		children = append(children, menuEl)
-	}
-	if sessionsEl != nil {
-		children = append(children, sessionsEl)
+	if !s.Fullscreen {
+		if menuEl != nil {
+			children = append(children, menuEl)
+		}
+		if sessionsEl != nil {
+			children = append(children, sessionsEl)
+		}
 	}
 	children = append(children, statusEl)
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Gap: 1},
 		Children: children,
+	}
+}
+
+// transcriptArea renders the transcript, and in fullscreen stacks the open
+// picker over it. The pickers sit inside the transcript's own box so the
+// column never reserves rows for them and the transcript keeps one height
+// across every menu change.
+func (s *Shell) transcriptArea(viewport int, constraints ranch.Constraints, menuEl, sessionsEl ranch.Element) ranch.Element {
+	threadsEl := s.Threads.Render()
+	if !s.Fullscreen || (menuEl == nil && sessionsEl == nil) {
+		return threadsEl
+	}
+	overlays := []ranch.Element{threadsEl}
+	add := func(el ranch.Element) {
+		if el == nil {
+			return
+		}
+		height := el.Measure(ranch.Constraints{MaxWidth: constraints.MaxWidth, MaxHeight: viewport}).Height
+		overlays = append(overlays, ranch.Positioned{Top: max(viewport-height, 0), Child: el})
+	}
+	add(menuEl)
+	add(sessionsEl)
+	return ranch.Box{
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Height: viewport},
+		Children: []ranch.Element{ranch.Stack{Children: overlays}},
 	}
 }
