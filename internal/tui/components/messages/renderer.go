@@ -425,11 +425,18 @@ func renderRow(doc *components.Markdown, item Item, colors *uikit.Colors, width 
 	case KindNotice:
 		return notice.Render(item.Level, item.Text, colors), nil
 	case KindCompaction:
+		var raw ranch.Element
+		if item.Text != "" && opt.Expanded {
+			doc.Style = colors.MarkdownStyle()
+			doc.Effect = components.Opacity
+			doc.Content = item.Text
+			raw = doc.Static(max(width-style.GutterWidth, 1))
+		}
 		return compaction.Render(doc, compaction.Input{
 			TokensBefore: item.TokensBefore,
 			TokensAfter:  item.TokensAfter,
 			Text:         item.Text,
-		}, colors, width, opt.Expanded), nil
+		}, colors, width, opt.Expanded), raw
 	case KindUser:
 		if item.Text == "" {
 			return nil, nil

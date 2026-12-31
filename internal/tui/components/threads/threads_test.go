@@ -89,6 +89,26 @@ func TestShouldClipTheToolRowAndExpandItOnCtrlO(t *testing.T) {
 	}
 }
 
+func TestShouldExpandACompactionRowOnCtrlO(t *testing.T) {
+	previous := tuistate.View.Get()
+	t.Cleanup(func() { tuistate.View.Set(previous) })
+	tuistate.View.Update(func(s *tuistate.ViewState) { s.ToolsExpanded = false })
+	pane := New(Item{Kind: KindCompaction, TokensBefore: 100, TokensAfter: 50, Text: "## Goal summary body"})
+	h := rentest.Render(t, pane, rentest.Size{Width: 60, Height: 10})
+	defer h.Close()
+
+	if !h.WaitText("Compacted from 100") {
+		t.Fatalf("screen = %q, want the collapsed compaction header", h.Text())
+	}
+	if strings.Contains(h.Text(), "Goal summary body") {
+		t.Fatalf("screen = %q, want no summary while collapsed", h.Text())
+	}
+	tuistate.View.Update(func(s *tuistate.ViewState) { s.ToolsExpanded = true })
+	if !h.WaitText("Goal summary body") {
+		t.Fatalf("screen = %q, want the summary shown after Ctrl+O", h.Text())
+	}
+}
+
 func TestShouldCollapseSettledReasoningToThoughtSummary(t *testing.T) {
 	previous := tuistate.View.Get()
 	t.Cleanup(func() { tuistate.View.Set(previous) })
