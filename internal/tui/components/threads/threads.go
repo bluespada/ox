@@ -91,6 +91,9 @@ type Threads struct {
 	follow *components.Follower
 	clip   atomic.Int64
 	extent atomic.Int64
+	// termHeight records the terminal height seen during Render, since
+	// TerminalSize is zero outside a frame.
+	termHeight atomic.Int64
 	// clock ticks while a markdown row settles so the frame redraws the fade.
 	clock *ranch.Store[int64]
 	live  *ranch.Store[liveState]
@@ -233,12 +236,11 @@ func (t *Threads) Offset() int {
 	return t.offset.Get()
 }
 
-// Overflows reports whether the transcript is taller than the viewport it is
-// clipped to, so its rows are scrolled. Unclipped, or content that fits, has
-// nothing to re-measure when row heights change.
+// Overflows reports whether the whole transcript is taller than the terminal,
+// so toggling tools or reasoning can leave row heights stale. Content that
+// fits the terminal redraws from the store update alone.
 func (t *Threads) Overflows() bool {
-	clip := int(t.clip.Load())
-	return clip > 0 && int(t.extent.Load()) > clip
+	return int(t.extent.Load()) > int(t.termHeight.Load())
 }
 
 // SetItems replaces the transcript rows and drops any in-flight fade. The
@@ -603,7 +605,6 @@ func cloneItems(items []Item) []Item {
 func (t *Threads) Render() ranch.Element {
 	clip := int(t.clip.Load())
 	if clip <= 0 {
-		t.extent.Store(0)
 		t.follow.Pin()
 		if t.offset.Get() != 0 {
 			t.offset.Set(0)
@@ -648,6 +649,9 @@ func (t *Threads) rowListInline() ranch.Element {
 	syncDocs(&t.docs, t.retainedFrom(&v), len(v.rows))
 	t.rows.Trim(len(v.rows), docRetain)
 	list := t.listElement(&v, t.retainedFrom(&v))
+	extent := t.extentFor(&v, list.ScrollExtent)
+	t.extent.Store(int64(extent))
+	t.termHeight.Store(int64(ranch.TerminalSize().Height))
 	// Register the retained rows' markdown document stores as dependencies of
 	// the inline scope, so a worker publishing a snapshot wakes the frame.
 	for i := t.retainedFrom(&v); i < len(v.rows); i++ {
@@ -660,6 +664,7 @@ func (t *Threads) rowListInline() ranch.Element {
 // also applies any structural edit the writer published so the row caches are
 // aligned before rows render.
 func (t *Threads) transcript() transcript {
+	t.termHeight.Store(int64(ranch.TerminalSize().Height))
 	t.applyEdit(t.store.Get().Edit)
 	rows := ranch.UseEqual(t.store, func(s *state) []Item { return s.Rows }, sameItems)
 	colors := uikit.UseColors()
