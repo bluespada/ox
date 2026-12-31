@@ -777,15 +777,15 @@ func syncDocs(docs *[]*components.Markdown, retainedFrom, count int) {
 	}
 }
 
-// releaseDocs drops each non-nil renderer's retained document before the
-// caller drops the pointer, so a row leaving the window does not pin its
-// rendered spans in the ui-kit caches.
+// releaseDocs is intentionally a no-op for kit v0.0.11: Markdown.Release
+// dereferences its inline renderer (sync.r) unconditionally, but a doc
+// rendered inside a frame goes through the worker path and sync.r stays
+// nil, so Release panics on used docs too, not just unused ones. There is
+// no exported way to tell whether sync.r was ever initialized. Dropping
+// the pointer is enough: the doc and its caches become garbage once the
+// caller clears the slice. Re-enableRelease after the kit guards sync.r.
 func releaseDocs(docs []*components.Markdown) {
-	for _, doc := range docs {
-		if doc != nil {
-			doc.Release()
-		}
-	}
+	_ = docs
 }
 
 // markdownAt returns the row's markdown renderer, creating it on first paint.
