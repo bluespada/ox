@@ -252,6 +252,14 @@ func (f *poolFake) Sessions(_ context.Context, _ string) ([]protocol.SessionSumm
 	return append([]protocol.SessionSummary(nil), f.sessionSummaries...), nil
 }
 
+func (f *poolFake) MCP(_ context.Context, _ string) ([]protocol.MCPServerSummary, error) {
+	return nil, nil
+}
+
+func (f *poolFake) MCPAction(_ context.Context, _, _, _, _ string, _ bool) error {
+	return nil
+}
+
 func (f *poolFake) CloseAgent(_ context.Context, sessionID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -119,6 +119,8 @@ type ActionsService interface {
 	Compact(context.Context, *CompactRequest) (*CompactResponse, error)
 	DrainQueue(context.Context, *DrainQueueRequest) (*DrainQueueResponse, error)
 	Sessions(context.Context, *SessionsRequest) (*SessionsResponse, error)
+	MCP(context.Context, *MCPRequest) (*MCPResponse, error)
+	MCPAction(context.Context, *MCPActionRequest) (*MCPActionResponse, error)
 }
 
 func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
@@ -221,6 +223,20 @@ func RegisterActionsService(srv *ttrpc.Server, svc ActionsService) {
 					return nil, err
 				}
 				return svc.Sessions(ctx, &req)
+			},
+			"MCP": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req MCPRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.MCP(ctx, &req)
+			},
+			"MCPAction": func(ctx context.Context, unmarshal func(interface{}) error) (interface{}, error) {
+				var req MCPActionRequest
+				if err := unmarshal(&req); err != nil {
+					return nil, err
+				}
+				return svc.MCPAction(ctx, &req)
 			},
 		},
 	})
@@ -343,6 +359,22 @@ func (c *actionsClient) DrainQueue(ctx context.Context, req *DrainQueueRequest) 
 func (c *actionsClient) Sessions(ctx context.Context, req *SessionsRequest) (*SessionsResponse, error) {
 	var resp SessionsResponse
 	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "Sessions", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) MCP(ctx context.Context, req *MCPRequest) (*MCPResponse, error) {
+	var resp MCPResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "MCP", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *actionsClient) MCPAction(ctx context.Context, req *MCPActionRequest) (*MCPActionResponse, error) {
+	var resp MCPActionResponse
+	if err := c.client.Call(ctx, "ox.protobuf.v1.Actions", "MCPAction", req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

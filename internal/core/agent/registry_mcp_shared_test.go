@@ -9,17 +9,86 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/core/system_prompt"
+	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/tools"
 )
 
 // fakeMCP stands in for the daemon-wide MCP source the app injects.
 type fakeMCP struct {
-	fns     []tools.Function
-	reloads int
+	fns         []tools.Function
+	reloads     int
+	states      []protocol.MCPServerSummary
+	reconnected string
+	enabled     bool
+	setEnabled  string
 }
 
-func (f *fakeMCP) Functions() []tools.Function { return f.fns }
-func (f *fakeMCP) Reload()                     { f.reloads++ }
+func (f *fakeMCP) Functions() []tools.Function                  { return f.fns }
+func (f *fakeMCP) Reload()                                      { f.reloads++ }
+func (f *fakeMCP) ServerSummaries() []protocol.MCPServerSummary { return f.states }
+func (f *fakeMCP) Reconnect(name string)                        { f.reconnected = name }
+func (f *fakeMCP) SetEnabled(name string, on bool)              { f.setEnabled, f.enabled = name, on }
+func (f *fakeMCP) SetDeferred(name, tool string, deferred bool) {}
+
+func TestShouldReportDaemonMCPServersWhenAsked(t *testing.T) {
+	dir := t.TempDir()
+	mcp := &fakeMCP{states: []protocol.MCPServerSummary{{Name: "docs", Status: "connected", ToolCount: 2}}}
+	reg := newMCPTestRegistry(t, mcp)
+	t.Cleanup(reg.Close)
+	ref, err := reg.NewAgent(context.Background(), "", "", dir, false, true)
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+
+	got, err := reg.MCP(context.Background(), ref.SessionID)
+	if err != nil {
+		t.Fatalf("MCP: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "docs" || got[0].ToolCount != 2 {
+		t.Fatalf("summaries = %+v", got)
+	}
+}
+
+func TestShouldRejectMCPWhenSessionIsUnknown(t *testing.T) {
+	reg := newMCPTestRegistry(t, &fakeMCP{})
+	t.Cleanup(reg.Close)
+	if _, err := reg.MCP(context.Background(), "nope"); err == nil {
+		t.Fatal("want an error for an unknown session")
+	}
+}
+
+func TestShouldForwardMCPActionToTheSharedSource(t *testing.T) {
+	dir := t.TempDir()
+	mcp := &fakeMCP{}
+	reg := newMCPTestRegistry(t, mcp)
+	t.Cleanup(reg.Close)
+	ref, err := reg.NewAgent(context.Background(), "", "", dir, false, true)
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+
+	if err := reg.MCPAction(context.Background(), ref.SessionID, "docs", protocol.MCPActionReconnect, "", false); err != nil {
+		t.Fatalf("MCPAction: %v", err)
+	}
+	if mcp.reconnected != "docs" {
+		t.Fatalf("reconnected = %q, want docs", mcp.reconnected)
+	}
+}
+
+func TestShouldRejectUnknownMCPAction(t *testing.T) {
+	dir := t.TempDir()
+	reg := newMCPTestRegistry(t, &fakeMCP{})
+	t.Cleanup(reg.Close)
+	ref, err := reg.NewAgent(context.Background(), "", "", dir, false, true)
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+
+	err = reg.MCPAction(context.Background(), ref.SessionID, "docs", "explode", "", false)
+	if err == nil {
+		t.Fatal("want an error for an unknown action")
+	}
+}
 
 type fakeMCPFunction struct{ name string }
 

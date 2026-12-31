@@ -236,6 +236,46 @@ message DrainQueueResponse {
   string text = 1;
 }
 
+message MCPServerSummary {
+  string name = 1;
+  string status = 2;
+  int32 tool_count = 3;
+  string error = 4;
+  string target = 5;
+  string file = 6;
+  string protocol = 7;
+  bool has_resources = 8;
+  string auth_method = 9;
+  bool signed_in = 10;
+  string auth_source = 11;
+  string auth_scope = 12;
+  string transport = 13;
+  string scope = 14;
+  string description = 15;
+  bool enabled = 16;
+  bool deferred_all = 17;
+}
+
+message MCPRequest {
+  string session_id = 1;
+}
+
+message MCPResponse {
+  repeated MCPServerSummary servers = 1;
+}
+
+message MCPActionRequest {
+  string session_id = 1;
+  string server = 2;
+  string action = 3;
+  string tool = 4;
+  bool enabled = 5;
+}
+
+message MCPActionResponse {
+  bool ok = 1;
+}
+
 service Actions {
   rpc SubmitInput(InputRequest) returns (InputResponse);
   rpc NewAgent(NewAgentRequest) returns (NewAgentResponse);
@@ -251,4 +291,6 @@ service Actions {
   rpc Compact(CompactRequest) returns (CompactResponse);
   rpc DrainQueue(DrainQueueRequest) returns (DrainQueueResponse);
   rpc Sessions(SessionsRequest) returns (SessionsResponse);
+  rpc MCP(MCPRequest) returns (MCPResponse);
+  rpc MCPAction(MCPActionRequest) returns (MCPActionResponse);
 }

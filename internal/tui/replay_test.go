@@ -89,6 +89,14 @@ func (a *replayActions) Sessions(context.Context, string) ([]protocol.SessionSum
 	return nil, nil
 }
 
+func (a *replayActions) MCP(context.Context, string) ([]protocol.MCPServerSummary, error) {
+	return nil, nil
+}
+
+func (a *replayActions) MCPAction(context.Context, string, string, string, string, bool) error {
+	return nil
+}
+
 func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	mem, hub, server := startTestServer(t)
 	server.RegisterActions(&replayActions{hub: hub, transcript: []protocol.TranscriptItem{

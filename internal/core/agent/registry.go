@@ -41,6 +41,14 @@ type MCP interface {
 	Functions() []tools.Function
 	// Reload reconnects the servers from disk.
 	Reload()
+	// ServerSummaries reports one entry per configured server.
+	ServerSummaries() []protocol.MCPServerSummary
+	// Reconnect dials one server again.
+	Reconnect(name string)
+	// SetEnabled turns one server on or off.
+	SetEnabled(name string, on bool)
+	// SetDeferred sets whether a tool of one server is deferred.
+	SetDeferred(name, tool string, deferred bool)
 }
 
 // RegistryDeps wires one Registry.
@@ -430,6 +438,45 @@ func (r *Registry) Sessions(_ context.Context, sessionID string) ([]protocol.Ses
 		})
 	}
 	return out, nil
+}
+
+// MCP lists the daemon's configured MCP servers for the manager screen.
+func (r *Registry) MCP(_ context.Context, sessionID string) ([]protocol.MCPServerSummary, error) {
+	r.mu.RLock()
+	svc := r.agents[sessionID]
+	r.mu.RUnlock()
+	if svc == nil {
+		return nil, errors.New("agent: unknown session " + sessionID)
+	}
+	if r.mcp == nil {
+		return nil, nil
+	}
+	return r.mcp.ServerSummaries(), nil
+}
+
+// MCPAction applies one operator action to an MCP server: reconnect it, turn it
+// on or off, or change whether one of its tools is deferred.
+func (r *Registry) MCPAction(_ context.Context, sessionID, server, action, tool string, enabled bool) error {
+	r.mu.RLock()
+	svc := r.agents[sessionID]
+	r.mu.RUnlock()
+	if svc == nil {
+		return errors.New("agent: unknown session " + sessionID)
+	}
+	if r.mcp == nil {
+		return protocol.ErrorPayload{Code: protocol.CodeUnavailable, Message: "MCP is not configured"}
+	}
+	switch action {
+	case protocol.MCPActionReconnect:
+		r.mcp.Reconnect(server)
+	case protocol.MCPActionSetEnabled:
+		r.mcp.SetEnabled(server, enabled)
+	case protocol.MCPActionSetDeferred:
+		r.mcp.SetDeferred(server, tool, enabled)
+	default:
+		return protocol.ErrorPayload{Code: protocol.CodeInvalidArgument, Message: "unknown MCP action " + action}
+	}
+	return nil
 }
 
 // SetModel validates the session's model ref and effort level, saves the

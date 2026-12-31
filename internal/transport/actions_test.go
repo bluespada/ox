@@ -42,6 +42,9 @@ type fakeActions struct {
 	models              []protocol.ModelInfo
 	modelQuery          string
 	sessions            []protocol.SessionSummary
+	mcpServers          []protocol.MCPServerSummary
+	mcpAction           string
+	mcpServer           string
 	cwd                 string
 }
 
@@ -152,6 +155,21 @@ func (f *fakeActions) Sessions(_ context.Context, sessionID string) ([]protocol.
 		return nil, f.err
 	}
 	return f.sessions, nil
+}
+
+func (f *fakeActions) MCP(_ context.Context, sessionID string) ([]protocol.MCPServerSummary, error) {
+	f.sessionID = sessionID
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.mcpServers, nil
+}
+
+func (f *fakeActions) MCPAction(_ context.Context, sessionID, server, action, _ string, _ bool) error {
+	f.sessionID = sessionID
+	f.mcpServer = server
+	f.mcpAction = action
+	return f.err
 }
 
 func TestShouldSubmitInputThroughActionsRPC(t *testing.T) {

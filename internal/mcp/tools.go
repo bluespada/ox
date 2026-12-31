@@ -14,11 +14,12 @@ import (
 	"github.com/bluespada/ox/internal/tools"
 )
 
-// toolFn adapts one MCP server tool to a codemode Function.
+// toolFn adapts one MCP server tool to a codemode Function. It asks for a
+// session on every call, so a call after a drop dials the server again.
 type toolFn struct {
 	server   string
 	tool     string
-	session  *sdkmcp.ClientSession
+	acquire  func(context.Context) (*sdkmcp.ClientSession, error)
 	def      tools.FunctionDefinition
 	redactor *Redactor
 }
@@ -36,7 +37,12 @@ func (f *toolFn) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 		args = map[string]any{}
 	}
 	started := time.Now()
-	res, err := f.session.CallTool(ctx, &sdkmcp.CallToolParams{Name: f.tool, Arguments: args})
+	session, err := f.acquire(ctx)
+	if err != nil {
+		logScope.Warnf("call server=%q tool=%q elapsed=%s err=%q", f.server, f.tool, time.Since(started).Round(time.Millisecond), f.redactor.Text(err.Error()))
+		return nil, fmt.Errorf("mcp__%s__%s: %w", f.server, f.tool, err)
+	}
+	res, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: f.tool, Arguments: args})
 	if err != nil {
 		logScope.Warnf("call server=%q tool=%q elapsed=%s err=%q", f.server, f.tool, time.Since(started).Round(time.Millisecond), f.redactor.Text(err.Error()))
 		return nil, fmt.Errorf("mcp__%s__%s: %w", f.server, f.tool, err)
@@ -51,15 +57,32 @@ func (f *toolFn) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 }
 
 // FunctionsFor lists one session's tools and adapts each to a Function.
-// Collision suffixes are resolved by the caller via ResolveNames when the
-// manager registers across servers.
 func FunctionsFor(ctx context.Context, cfg *config.MCPServer, session *sdkmcp.ClientSession, redactor *Redactor) ([]tools.Function, error) {
+	fns, _, err := listTools(ctx, cfg, session, staticSession(session), redactor)
+	return fns, err
+}
+
+func staticSession(session *sdkmcp.ClientSession) func(context.Context) (*sdkmcp.ClientSession, error) {
+	return func(context.Context) (*sdkmcp.ClientSession, error) { return session, nil }
+}
+
+// listTools lists one server's tools over the session the acquirer returns. It
+// also reports whether the server advertises resources, and skips the tool
+// list when the server has no tools capability.
+func listTools(ctx context.Context, cfg *config.MCPServer, session *sdkmcp.ClientSession, acquire func(context.Context) (*sdkmcp.ClientSession, error), redactor *Redactor) ([]tools.Function, bool, error) {
 	if session == nil {
-		return nil, fmt.Errorf("mcp: server %q: no session", cfg.Name)
+		return nil, false, fmt.Errorf("mcp: server %q: no session", cfg.Name)
+	}
+	hasResources := false
+	if res := session.InitializeResult(); res != nil && res.Capabilities != nil {
+		hasResources = res.Capabilities.Resources != nil
+		if res.Capabilities.Tools == nil {
+			return nil, hasResources, nil
+		}
 	}
 	result, err := session.ListTools(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("mcp: server %q: list tools: %w", cfg.Name, err)
+		return nil, hasResources, fmt.Errorf("mcp: server %q: list tools: %w", cfg.Name, err)
 	}
 	if redactor == nil {
 		redactor = NewRedactor()
@@ -75,18 +98,18 @@ func FunctionsFor(ctx context.Context, cfg *config.MCPServer, session *sdkmcp.Cl
 			name = name + "_" + ShortHash(cfg.Name+"|"+tool.Name)
 		}
 		seen[name] = true
-		out = append(out, newToolFn(cfg, tool, name, session, redactor))
+		out = append(out, newToolFn(cfg, tool, name, acquire, redactor))
 	}
-	return out, nil
+	return out, hasResources, nil
 }
 
-func newToolFn(cfg *config.MCPServer, tool *sdkmcp.Tool, opcode string, session *sdkmcp.ClientSession, redactor *Redactor) tools.Function {
+func newToolFn(cfg *config.MCPServer, tool *sdkmcp.Tool, opcode string, acquire func(context.Context) (*sdkmcp.ClientSession, error), redactor *Redactor) tools.Function {
 	desc := strings.TrimSpace(tool.Description)
 	if desc == "" {
 		desc = "Tool " + tool.Name + " exposed by the " + cfg.Name + " MCP server."
 	}
 	return &toolFn{
-		server: cfg.Name, tool: tool.Name, session: session, redactor: redactor,
+		server: cfg.Name, tool: tool.Name, acquire: acquire, redactor: redactor,
 		def: tools.FunctionDefinition{
 			Name:         opcode,
 			Description:  desc,

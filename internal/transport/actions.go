@@ -35,6 +35,8 @@ type Actions interface {
 	Compact(ctx context.Context, sessionID, instructions string) (protocol.CompactionPayload, error)
 	DrainQueue(ctx context.Context, sessionID string) (string, error)
 	Sessions(ctx context.Context, sessionID string) ([]protocol.SessionSummary, error)
+	MCP(ctx context.Context, sessionID string) ([]protocol.MCPServerSummary, error)
+	MCPAction(ctx context.Context, sessionID, server, action, tool string, enabled bool) error
 }
 
 type actionsService struct {
@@ -225,6 +227,47 @@ func (s *actionsService) Sessions(ctx context.Context, req *pb.SessionsRequest) 
 		})
 	}
 	return &pb.SessionsResponse{Sessions: out}, nil
+}
+
+// MCP implements pb.ActionsService.
+func (s *actionsService) MCP(ctx context.Context, req *pb.MCPRequest) (*pb.MCPResponse, error) {
+	list, err := s.actions.MCP(ctx, req.GetSessionId())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*pb.MCPServerSummary, 0, len(list))
+	for i := range list {
+		srv := &list[i]
+		out = append(out, &pb.MCPServerSummary{
+			Name:         srv.Name,
+			Status:       srv.Status,
+			ToolCount:    int32(srv.ToolCount),
+			Error:        srv.Error,
+			Target:       srv.Target,
+			File:         srv.File,
+			Protocol:     srv.Protocol,
+			HasResources: srv.HasResources,
+			AuthMethod:   srv.AuthMethod,
+			SignedIn:     srv.SignedIn,
+			AuthSource:   srv.AuthSource,
+			AuthScope:    srv.AuthScope,
+			Transport:    srv.Transport,
+			Scope:        srv.Scope,
+			Description:  srv.Description,
+			Enabled:      srv.Enabled,
+			DeferredAll:  srv.DeferredAll,
+		})
+	}
+	return &pb.MCPResponse{Servers: out}, nil
+}
+
+// MCPAction implements pb.ActionsService.
+func (s *actionsService) MCPAction(ctx context.Context, req *pb.MCPActionRequest) (*pb.MCPActionResponse, error) {
+	err := s.actions.MCPAction(ctx, req.GetSessionId(), req.GetServer(), req.GetAction(), req.GetTool(), req.GetEnabled())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.MCPActionResponse{Ok: true}, nil
 }
 
 // RegisterActions attaches the unary Actions service to the server's ttrpc
@@ -462,6 +505,56 @@ func (c *Client) Sessions(ctx context.Context, sessionID string) ([]protocol.Ses
 		})
 	}
 	return out, nil
+}
+
+// MCP lists the daemon's MCP servers for the manager screen.
+func (c *Client) MCP(ctx context.Context, sessionID string) ([]protocol.MCPServerSummary, error) {
+	rpcLog.Infof("mcp session=%s", sessionID)
+	resp, err := c.actions.MCP(ctx, &pb.MCPRequest{SessionId: sessionID})
+	if err != nil {
+		rpcLog.Warnf("mcp: %v", err)
+		return nil, err
+	}
+	out := make([]protocol.MCPServerSummary, 0, len(resp.GetServers()))
+	for _, srv := range resp.GetServers() {
+		out = append(out, protocol.MCPServerSummary{
+			Name:         srv.GetName(),
+			Status:       srv.GetStatus(),
+			ToolCount:    int(srv.GetToolCount()),
+			Error:        srv.GetError(),
+			Target:       srv.GetTarget(),
+			File:         srv.GetFile(),
+			Protocol:     srv.GetProtocol(),
+			HasResources: srv.GetHasResources(),
+			AuthMethod:   srv.GetAuthMethod(),
+			SignedIn:     srv.GetSignedIn(),
+			AuthSource:   srv.GetAuthSource(),
+			AuthScope:    srv.GetAuthScope(),
+			Transport:    srv.GetTransport(),
+			Scope:        srv.GetScope(),
+			Description:  srv.GetDescription(),
+			Enabled:      srv.GetEnabled(),
+			DeferredAll:  srv.GetDeferredAll(),
+		})
+	}
+	return out, nil
+}
+
+// MCPAction asks the daemon to reconnect one server, enable or disable it, or
+// change whether one of its tools is deferred.
+func (c *Client) MCPAction(ctx context.Context, sessionID, server, action, tool string, enabled bool) error {
+	rpcLog.Infof("mcp action session=%s server=%s action=%s", sessionID, server, action)
+	if _, err := c.actions.MCPAction(ctx, &pb.MCPActionRequest{
+		SessionId: sessionID,
+		Server:    server,
+		Action:    action,
+		Tool:      tool,
+		Enabled:   enabled,
+	}); err != nil {
+		rpcLog.Warnf("mcp action: %v", err)
+		return err
+	}
+	return nil
 }
 
 // DrainQueue removes every queued prompt behind the running turn and returns

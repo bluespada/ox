@@ -23,6 +23,17 @@ const (
 // DefaultMCPTimeoutMs is the connect budget when none is declared.
 const DefaultMCPTimeoutMs = 30000
 
+// DefaultMCPRequestTimeoutMs is the per-request budget when none is declared.
+const DefaultMCPRequestTimeoutMs = 60000
+
+// ProtocolAuto negotiates the version: initialize first, server/discover only
+// when the server rejects it, which keeps older servers from hanging.
+const ProtocolAuto = "auto"
+
+// ProtocolStateless2026 is the stateless MCP revision without the initialize
+// handshake, selected with protocol: "2026-07-28".
+const ProtocolStateless2026 = "2026-07-28"
+
 // MCPServer is one normalized mcp.json entry. Env, Headers and APIKey hold
 // references, never resolved secrets: expansions stay literal until the MCP
 // layer expands them at connect time.
@@ -36,10 +47,18 @@ type MCPServer struct {
 	URL         string
 	Headers     map[string]string
 	OAuth       bool
+	OAuthConfig *MCPOAuth
 	APIKey      string
 	Enabled     bool
 	TimeoutMs   int
-	Description string
+	// RequestTimeoutMs bounds one request after the connection is open.
+	RequestTimeoutMs int
+	// Protocol is auto or the stateless 2026-07-28 revision.
+	Protocol string
+	// AuthProvider names the ox provider whose credential is sent as bearer
+	// for a remote server.
+	AuthProvider string
+	Description  string
 	// DeferredAll and DeferredTools encode the deferred field: absent and
 	// true mean all deferred, false means none, an object overrides per
 	// tool with unlisted tools staying deferred.
@@ -132,21 +151,24 @@ func DefaultMCPPaths(cwd string) ([]MCPPath, error) {
 }
 
 type rawMCPServer struct {
-	Type        string                     `json:"type"`
-	Command     json.RawMessage            `json:"command"`
-	Args        []json.RawMessage          `json:"args"`
-	Env         map[string]json.RawMessage `json:"env"`
-	Environment map[string]json.RawMessage `json:"environment"`
-	Cwd         string                     `json:"cwd"`
-	URL         string                     `json:"url"`
-	Headers     map[string]json.RawMessage `json:"headers"`
-	OAuth       json.RawMessage            `json:"oauth"`
-	APIKey      string                     `json:"api_key"`
-	Enabled     *bool                      `json:"enabled"`
-	Timeout     *int                       `json:"timeout"`
-	TimeoutMs   *int                       `json:"timeoutMs"`
-	Description string                     `json:"description"`
-	Deferred    json.RawMessage            `json:"deferred"`
+	Type             string                     `json:"type"`
+	Command          json.RawMessage            `json:"command"`
+	Args             []json.RawMessage          `json:"args"`
+	Env              map[string]json.RawMessage `json:"env"`
+	Environment      map[string]json.RawMessage `json:"environment"`
+	Cwd              string                     `json:"cwd"`
+	URL              string                     `json:"url"`
+	Headers          map[string]json.RawMessage `json:"headers"`
+	OAuth            json.RawMessage            `json:"oauth"`
+	APIKey           json.RawMessage            `json:"api_key"`
+	Auth             json.RawMessage            `json:"auth"`
+	Enabled          *bool                      `json:"enabled"`
+	Timeout          *int                       `json:"timeout"`
+	TimeoutMs        *int                       `json:"timeoutMs"`
+	RequestTimeoutMs *int                       `json:"requestTimeoutMs"`
+	Protocol         string                     `json:"protocol"`
+	Description      string                     `json:"description"`
+	Deferred         json.RawMessage            `json:"deferred"`
 }
 
 // LoadMCPFiles reads layers lowest to highest; a later entry replaces the
@@ -234,6 +256,18 @@ func normalizeMCPServer(name string, raw json.RawMessage, scope Scope, source st
 	if err != nil {
 		return MCPServer{}, err
 	}
+	oauthOn, oauthCfg, err := parseMCPOAuth(decl.OAuth)
+	if err != nil {
+		return MCPServer{}, err
+	}
+	authProvider, err := parseMCPAuthProvider(decl.Auth)
+	if err != nil {
+		return MCPServer{}, err
+	}
+	protocol, err := parseMCPProtocol(decl.Protocol)
+	if err != nil {
+		return MCPServer{}, err
+	}
 	env := stringMap(firstNonNilMap(decl.Env, decl.Environment))
 	headers := stringMap(decl.Headers)
 	command, cmdArgs := parseMCPCommand(decl.Command, decl.Args)
@@ -246,6 +280,13 @@ func normalizeMCPServer(name string, raw json.RawMessage, scope Scope, source st
 	if timeoutMs <= 0 {
 		return MCPServer{}, fmt.Errorf("timeout %d: want a positive millisecond budget", timeoutMs)
 	}
+	requestTimeoutMs := DefaultMCPRequestTimeoutMs
+	if decl.RequestTimeoutMs != nil {
+		requestTimeoutMs = *decl.RequestTimeoutMs
+	}
+	if requestTimeoutMs <= 0 {
+		return MCPServer{}, fmt.Errorf("requestTimeoutMs %d: want a positive millisecond budget", requestTimeoutMs)
+	}
 	transport, err := resolveMCPTransport(decl.Type, command, strings.TrimSpace(decl.URL))
 	if err != nil {
 		return MCPServer{}, err
@@ -253,21 +294,23 @@ func normalizeMCPServer(name string, raw json.RawMessage, scope Scope, source st
 	srv := MCPServer{
 		Name: name, Transport: transport, Command: command, Args: cmdArgs,
 		Cwd: strings.TrimSpace(decl.Cwd), Env: env, URL: strings.TrimSpace(decl.URL),
-		Headers: headers, APIKey: decl.APIKey,
-		OAuth:   decl.OAuth == nil || rawMCPBool(decl.OAuth),
-		Enabled: decl.Enabled == nil || *decl.Enabled, TimeoutMs: timeoutMs,
-		Description:   strings.TrimSpace(decl.Description),
-		DeferredAll:   deferredAll,
-		DeferredTools: deferredTools,
-		HasDeferred:   hasDeferred,
-		Scope:         scope,
-		Source:        source,
+		Headers: headers, APIKey: rawMCPString(decl.APIKey),
+		OAuth: oauthOn, OAuthConfig: oauthCfg,
+		AuthProvider: authProvider,
+		Enabled:      decl.Enabled == nil || *decl.Enabled,
+		TimeoutMs:    timeoutMs, RequestTimeoutMs: requestTimeoutMs,
+		Protocol:    protocol,
+		Description: strings.TrimSpace(decl.Description),
+		DeferredAll: deferredAll, DeferredTools: deferredTools,
+		HasDeferred: hasDeferred,
+		Scope:       scope,
+		Source:      source,
 	}
 	if err := validateMCPServer(&srv); err != nil {
 		return MCPServer{}, err
 	}
 	if transport == TransportStdio {
-		srv.URL, srv.Headers = "", nil
+		srv.URL, srv.Headers, srv.OAuthConfig, srv.AuthProvider = "", nil, nil, ""
 	} else {
 		srv.Command, srv.Args, srv.Env, srv.Cwd = "", nil, nil, ""
 	}
@@ -285,10 +328,13 @@ func validateMCPServer(srv *MCPServer) error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("url %q: want an absolute http or https url", srv.URL)
 		}
+		if srv.AuthProvider != "" && !isSecureOrLoopback(srv.URL) {
+			return fmt.Errorf("auth.provider %q: the credential is sent to url %q, which must be https or loopback http", srv.AuthProvider, srv.URL)
+		}
 	default:
 		return fmt.Errorf("transport %q is not supported: use stdio or http", srv.Transport)
 	}
-	return nil
+	return validateMCPOAuth(srv.OAuthConfig)
 }
 
 // ValidateMCPServerName accepts names that sanitize to a stable opcode
@@ -377,11 +423,6 @@ func rawMCPString(raw json.RawMessage) string {
 	return strings.TrimSpace(string(raw))
 }
 
-func rawMCPBool(raw json.RawMessage) bool {
-	var v bool
-	return json.Unmarshal(raw, &v) == nil && v
-}
-
 func firstNonNilMap(a, b map[string]json.RawMessage) map[string]json.RawMessage {
 	if a != nil {
 		return a
@@ -467,13 +508,55 @@ func mcpEntryJSON(srv *MCPServer) map[string]any {
 	if srv.APIKey != "" {
 		entry["api_key"] = srv.APIKey
 	}
-	if !srv.OAuth {
+	if srv.RequestTimeoutMs > 0 && srv.RequestTimeoutMs != DefaultMCPRequestTimeoutMs {
+		entry["requestTimeoutMs"] = srv.RequestTimeoutMs
+	}
+	if srv.Protocol != "" && srv.Protocol != ProtocolAuto {
+		entry["protocol"] = srv.Protocol
+	}
+	if srv.AuthProvider != "" {
+		entry["auth"] = map[string]any{"provider": srv.AuthProvider}
+	}
+	switch {
+	case !srv.OAuth:
 		entry["oauth"] = false
+	case srv.OAuthConfig != nil:
+		entry["oauth"] = mcpOAuthJSON(srv.OAuthConfig)
 	}
 	if len(srv.DeferredTools) > 0 {
 		entry["deferred"] = srv.DeferredTools
 	} else if srv.HasDeferred {
 		entry["deferred"] = srv.DeferredAll
+	}
+	return entry
+}
+
+// mcpOAuthJSON writes the oauth object back with only the options that are set.
+func mcpOAuthJSON(o *MCPOAuth) map[string]any {
+	entry := map[string]any{}
+	if o.ClientID != "" {
+		entry["clientId"] = o.ClientID
+	}
+	if o.ClientSecret != "" {
+		entry["clientSecret"] = o.ClientSecret
+	}
+	if o.CallbackPort > 0 {
+		entry["callbackPort"] = o.CallbackPort
+	}
+	if o.CallbackURL != "" {
+		entry["callbackUrl"] = o.CallbackURL
+	}
+	if o.Scope != "" {
+		entry["scope"] = o.Scope
+	}
+	if o.ClientName != "" {
+		entry["clientName"] = o.ClientName
+	}
+	if o.ClientRegistration != "" && o.ClientRegistration != OAuthRegistrationAuto {
+		entry["clientRegistration"] = o.ClientRegistration
+	}
+	if o.AuthServerMetadataURL != "" {
+		entry["authServerMetadataUrl"] = o.AuthServerMetadataURL
 	}
 	return entry
 }

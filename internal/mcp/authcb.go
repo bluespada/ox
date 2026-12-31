@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,7 +29,13 @@ type RedirectListener struct {
 
 // ListenForRedirect binds a loopback port (any free port) and starts serving.
 func ListenForRedirect() (*RedirectListener, error) {
-	ln, err := net.Listen("tcp", loopbackHost+":0")
+	return listenOnPort(0)
+}
+
+// listenOnPort binds the loopback callback on port, or a free one when port is
+// zero, and starts serving.
+func listenOnPort(port int) (*RedirectListener, error) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, strconv.Itoa(port)))
 	if err != nil {
 		return nil, fmt.Errorf("mcp: oauth: listen: %w", err)
 	}

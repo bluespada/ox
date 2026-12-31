@@ -2,10 +2,9 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -22,35 +21,100 @@ type TransportPair struct {
 	Session *sdkmcp.ClientSession
 }
 
-// Connector opens one transport. headers are already resolved.
-type Connector func(ctx context.Context, cfg *config.MCPServer, headers map[string]string) (TransportPair, error)
+// Connector opens one transport. headers are already resolved. onToolsChanged
+// fires when the server announces a changed tool list.
+type Connector func(ctx context.Context, cfg *config.MCPServer, headers map[string]string, onToolsChanged func()) (TransportPair, error)
 
 // Status is one server's connection state.
 type Status string
 
 const (
-	StatusConnecting Status = "connecting"
-	StatusConnected  Status = "connected"
-	StatusDisabled   Status = "disabled"
-	StatusFailed     Status = "failed"
-	StatusNeedsAuth  Status = "needs-auth"
+	StatusConnecting   Status = "connecting"
+	StatusConnected    Status = "connected"
+	StatusDisconnected Status = "disconnected"
+	StatusDisabled     Status = "disabled"
+	StatusFailed       Status = "failed"
+	StatusNeedsAuth    Status = "needs-auth"
 )
 
-// ServerState is one server's reported state.
+// AuthMethod names how a server authenticates.
+type AuthMethod string
+
+const (
+	AuthNone     AuthMethod = "none"
+	AuthKey      AuthMethod = "key"
+	AuthOAuth    AuthMethod = "oauth"
+	AuthProvider AuthMethod = "provider"
+)
+
+// AuthInfo says how one server authenticates and whether it holds a sign-in.
+type AuthInfo struct {
+	Method   AuthMethod
+	SignedIn bool
+	Source   string
+	Scope    string
+}
+
+// ServerState is one server's reported state plus the facts a manager screen
+// shows: what it connects to, the file it came from, and how it authenticates.
 type ServerState struct {
 	Name      string
 	Status    Status
 	ToolCount int
 	Err       string
 	Config    config.MCPServer
+	// Target is the url for a remote server or the command and its arguments.
+	Target string
+	// File is the mcp.json the entry came from.
+	File         string
+	Auth         AuthInfo
+	Protocol     string
+	HasResources bool
 }
 
+// arrivalKind tells the collector what changed.
+type arrivalKind int
+
+const (
+	arrivalConnect arrivalKind = iota
+	arrivalDisconnect
+	arrivalTools
+	arrivalEnable
+	arrivalDisable
+	arrivalDeferred
+	arrivalReconnect
+	arrivalStatus
+)
+
 type arrival struct {
-	cfg     config.MCPServer
-	session *sdkmcp.ClientSession
-	tools   []tools.Function
-	reason  string
-	status  Status
+	kind         arrivalKind
+	cfg          config.MCPServer
+	session      *sdkmcp.ClientSession
+	tools        []tools.Function
+	reason       string
+	hasResources bool
+	status       Status
+	protocol     string
+	// tool is the one tool a deferred change applies to; empty means the
+	// whole server.
+	tool     string
+	deferred bool
+	// attempt identifies the dial this arrival belongs to, so a superseded
+	// dial's result is dropped.
+	attempt uint64
+}
+
+// serverEntry is the collector's record of one server. Only the collector
+// goroutine writes it, so it carries no lock.
+type serverEntry struct {
+	cfg          config.MCPServer
+	session      *sdkmcp.ClientSession
+	status       Status
+	err          string
+	tools        []tools.Function
+	protocol     string
+	hasResources bool
+	attempt      uint64
 }
 
 const maxPendingConnects = 64
@@ -63,19 +127,34 @@ type Manager struct {
 	arrivals      chan *arrival
 	view          atomic.Pointer[viewState]
 	stop          context.CancelFunc
-	done          chan struct{}
 	batch         *batcher
 	collectWgDone chan struct{}
+	// library is one entry per server in config order, read only by the
+	// collector goroutine.
+	library []*serverEntry
+	// attempt numbers dials so a superseded one's arrival is dropped.
+	attempt atomic.Uint64
+	ctx     context.Context
+	slots   map[string]*serverSlot
+	cfgs    map[string]config.MCPServer
 }
 
 type viewState struct {
 	functions []tools.Function
 	states    []ServerState
+	sessions  map[string]*sdkmcp.ClientSession
+	cfgs      map[string]config.MCPServer
+	slots     map[string]*serverSlot
+	attempts  map[string]uint64
 }
 
 type Options struct {
+	// Cwd is the workspace directory stdio servers resolve a relative cwd from
+	// and that roots/list reports.
+	Cwd        string
 	Connector  Connector
 	Auth       AuthResolver
+	CredStore  CredentialStore
 	Redactor   *Redactor
 	OnTools    func()
 	BatchQuiet time.Duration
@@ -89,9 +168,12 @@ type AuthResolver interface {
 }
 
 // NewManager builds a manager. A nil Connector selects production dial.
-func NewManager(opts Options) *Manager {
+func NewManager(opts Options) *Manager { //nolint:gocritic // Options is a read-only value bag
 	if opts.Connector == nil {
-		opts.Connector = dialProduction
+		cwd := opts.Cwd
+		opts.Connector = func(ctx context.Context, cfg *config.MCPServer, headers map[string]string, onTools func()) (TransportPair, error) {
+			return dialProduction(ctx, cfg, headers, onTools, cwd)
+		}
 	}
 	if opts.Redactor == nil {
 		opts.Redactor = NewRedactor()
@@ -105,10 +187,12 @@ func NewManager(opts Options) *Manager {
 	if opts.LookupEnv == nil {
 		opts.LookupEnv = os.LookupEnv
 	}
+	if opts.CredStore == nil {
+		opts.CredStore = defaultCredentialStore()
+	}
 	m := &Manager{
 		opts:     opts,
 		arrivals: make(chan *arrival, maxPendingConnects),
-		done:     make(chan struct{}),
 	}
 	m.batch = newBatcher(opts.BatchQuiet, opts.BatchMax)
 	m.batch.onFlush = func(n int) {
@@ -116,7 +200,7 @@ func NewManager(opts Options) *Manager {
 			opts.OnTools()
 		}
 	}
-	m.view.Store(&viewState{})
+	m.view.Store(&viewState{sessions: map[string]*sdkmcp.ClientSession{}, cfgs: map[string]config.MCPServer{}, slots: map[string]*serverSlot{}, attempts: map[string]uint64{}})
 	return m
 }
 
@@ -132,26 +216,130 @@ func (m *Manager) Start(ctx context.Context, res config.MCPResult) {
 	}
 	bctx, cancel := context.WithCancel(ctx)
 	m.stop = cancel
+	m.ctx = bctx
 	m.collectWgDone = make(chan struct{})
-	go m.collect(bctx)
+	m.library = make([]*serverEntry, 0, len(res.Servers))
+	m.slots = map[string]*serverSlot{}
+	m.cfgs = map[string]config.MCPServer{}
 	for i := range res.Servers {
-		if !res.Servers[i].Enabled {
+		cfg := res.Servers[i]
+		entry := &serverEntry{cfg: cfg, status: StatusDisabled}
+		if cfg.Enabled {
+			entry.status = StatusConnecting
+		}
+		m.library = append(m.library, entry)
+		m.slots[cfg.Name] = &serverSlot{}
+		m.cfgs[cfg.Name] = cfg
+	}
+	m.publish()
+	go m.collect(bctx)
+	for i := range m.library {
+		entry := m.library[i]
+		if !entry.cfg.Enabled {
 			continue
 		}
-		go m.connectInBackground(bctx, &res.Servers[i])
+		m.startDial(entry)
 	}
-	m.publishNames(res.Enabled())
 }
 
-func (m *Manager) publishNames(enabled []*config.MCPServer) {
-	// States for enabled servers show connecting until arrivals land.
-	var states []ServerState
-	for _, cfg := range enabled {
-		states = append(states, ServerState{Name: cfg.Name, Status: StatusConnecting, Config: *cfg})
+// publish builds the immutable view from the library and stores it. Called
+// only by the collector goroutine, and once from Start before it runs.
+func (m *Manager) publish() {
+	states := make([]ServerState, 0, len(m.library))
+	var functions []tools.Function
+	seen := map[string]bool{}
+	sessions := map[string]*sdkmcp.ClientSession{}
+	cfgs := map[string]config.MCPServer{}
+	attempts := map[string]uint64{}
+	resourceServer := false
+	for _, entry := range m.library {
+		functions = append(functions, m.publishFunctions(entry, seen)...)
+		cfgs[entry.cfg.Name] = entry.cfg
+		attempts[entry.cfg.Name] = entry.attempt
+		if entry.session != nil {
+			sessions[entry.cfg.Name] = entry.session
+		}
+		if entry.status == StatusConnected && entry.hasResources {
+			resourceServer = true
+		}
+		states = append(states, ServerState{
+			Name:         entry.cfg.Name,
+			Status:       entry.status,
+			ToolCount:    len(entry.tools),
+			Err:          entry.err,
+			Config:       entry.cfg,
+			Target:       targetOf(&entry.cfg),
+			File:         entry.cfg.Source,
+			Auth:         authInfoOf(&entry.cfg, m.opts.CredStore),
+			Protocol:     entry.protocol,
+			HasResources: entry.hasResources,
+		})
 	}
-	v := m.view.Load()
-	next := &viewState{functions: append([]tools.Function(nil), v.functions...), states: states}
-	m.view.Store(next)
+	if resourceServer {
+		functions = append(functions, m.resourceFunctions()...)
+	}
+	m.view.Store(&viewState{functions: functions, states: states, sessions: sessions, cfgs: cfgs, slots: m.slots, attempts: attempts})
+}
+
+// publishFunctions adapts one entry's tools, giving an opcode that collides
+// across servers a hash suffix.
+func (m *Manager) publishFunctions(entry *serverEntry, seen map[string]bool) []tools.Function {
+	if entry.status != StatusConnected || len(entry.tools) == 0 {
+		return nil
+	}
+	out := make([]tools.Function, 0, len(entry.tools))
+	for _, fn := range entry.tools {
+		name := fn.Definition().Name
+		if seen[name] {
+			name = name + "_" + ShortHash(name)
+			fn = renameFunction(fn, name)
+		}
+		seen[name] = true
+		out = append(out, fn)
+	}
+	return out
+}
+
+// resourceFunctions are the three resource tools published once any connected
+// server advertises resources.
+func (m *Manager) resourceFunctions() []tools.Function {
+	return []tools.Function{
+		m.newListResources(false),
+		m.newListResources(true),
+		m.newReadResource(),
+	}
+}
+
+// targetOf is what a server connects to: the url, or the command and its
+// arguments.
+func targetOf(cfg *config.MCPServer) string {
+	if cfg.Transport == config.TransportHTTP {
+		return cfg.URL
+	}
+	parts := append([]string{cfg.Command}, cfg.Args...)
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
+
+// authInfoOf reads how one server authenticates and whether it holds a
+// sign-in, from its config and the credential store.
+func authInfoOf(cfg *config.MCPServer, store CredentialStore) AuthInfo {
+	switch {
+	case cfg.AuthProvider != "":
+		return AuthInfo{Method: AuthProvider}
+	case cfg.APIKey != "":
+		return AuthInfo{Method: AuthKey}
+	case !usesOAuth(cfg):
+		return AuthInfo{Method: AuthNone}
+	}
+	info := AuthInfo{Method: AuthOAuth}
+	if cfg.OAuthConfig != nil {
+		info.Scope = cfg.OAuthConfig.Scope
+	}
+	if cred, ok, err := resolveCredential(store, cfg); err == nil && ok && cred.Type == config.TypeOAuth {
+		info.SignedIn = true
+		info.Source = cred.Source
+	}
+	return info
 }
 
 // Functions returns the published tool set, safe from any goroutine.
@@ -185,54 +373,73 @@ func (m *Manager) Close() {
 	}
 }
 
-// connectInBackground dials one server off the owner goroutine.
-func (m *Manager) connectInBackground(ctx context.Context, cfg *config.MCPServer) {
+// startDial numbers an attempt from the collector and dials off the collector
+// goroutine, so the entry stays owned by the collector while the dial runs.
+func (m *Manager) startDial(entry *serverEntry) {
+	entry.attempt = m.attempt.Add(1)
+	attempt := entry.attempt
+	cfg := entry.cfg
+	go m.dial(&cfg, attempt)
+}
+
+// dial resolves headers, dials, and lists tools, then sends the arrivals. It
+// touches no manager state but the arrival channel.
+func (m *Manager) dial(cfg *config.MCPServer, attempt uint64) {
 	started := time.Now()
 	budget := time.Duration(cfg.TimeoutMs) * time.Millisecond
 	if budget <= 0 {
 		budget = 30 * time.Second
 	}
-	dctx, cancel := context.WithTimeout(ctx, budget)
+	ctx, cancel := context.WithTimeout(m.ctx, budget)
 	defer cancel()
 	logScope.Debugf("connect server=%q transport=%s scope=%s", cfg.Name, cfg.Transport, cfg.Scope)
 	headers, err := m.resolveHeaders(cfg)
 	if err != nil {
 		logScope.Warnf("headers server=%q elapsed=%s err=%q", cfg.Name, time.Since(started).Round(time.Millisecond), m.opts.Redactor.Text(err.Error()))
-		m.send(ctx, &arrival{cfg: *cfg, reason: m.opts.Redactor.Text(err.Error()), status: statusForErr(err)})
+		m.arrive(&arrival{kind: arrivalConnect, cfg: *cfg, attempt: attempt, reason: m.opts.Redactor.Text(err.Error()), status: statusForErr(err)})
 		return
 	}
-	pair, err := m.opts.Connector(dctx, cfg, headers)
+	pair, err := m.opts.Connector(ctx, cfg, headers, func() {
+		m.arrive(&arrival{kind: arrivalTools, cfg: *cfg, attempt: attempt})
+	})
 	if err != nil {
 		logScope.Warnf("connect server=%q elapsed=%s err=%q", cfg.Name, time.Since(started).Round(time.Millisecond), m.opts.Redactor.Text(err.Error()))
-		m.send(ctx, &arrival{cfg: *cfg, reason: m.opts.Redactor.Text(err.Error()), status: StatusFailed})
+		m.arrive(&arrival{kind: arrivalConnect, cfg: *cfg, attempt: attempt, reason: m.opts.Redactor.Text(err.Error()), status: statusForErr(err)})
 		return
 	}
-	fns, err := FunctionsFor(dctx, cfg, pair.Session, m.opts.Redactor)
+	fns, resources, err := listTools(ctx, cfg, pair.Session, m.acquireFor(cfg.Name), m.opts.Redactor)
 	if err != nil {
 		_ = pair.Session.Close()
 		logScope.Warnf("list-tools server=%q elapsed=%s err=%q", cfg.Name, time.Since(started).Round(time.Millisecond), m.opts.Redactor.Text(err.Error()))
-		m.send(ctx, &arrival{cfg: *cfg, reason: m.opts.Redactor.Text(err.Error()), status: StatusFailed})
+		m.arrive(&arrival{kind: arrivalConnect, cfg: *cfg, attempt: attempt, reason: m.opts.Redactor.Text(err.Error()), status: statusForErr(err)})
 		return
 	}
 	logScope.Infof("connected server=%q tools=%d elapsed=%s", cfg.Name, len(fns), time.Since(started).Round(time.Millisecond))
-	m.send(ctx, &arrival{cfg: *cfg, session: pair.Session, tools: fns, status: StatusConnected})
+	m.arrive(&arrival{kind: arrivalConnect, cfg: *cfg, attempt: attempt, session: pair.Session, tools: fns, hasResources: resources, status: StatusConnected})
+	go m.watchSession(cfg.Name, pair.Session, attempt)
 }
 
-func statusForErr(err error) Status {
-	if err != nil && strings.Contains(err.Error(), "needs authentication") {
-		return StatusNeedsAuth
+func (m *Manager) arrive(a *arrival) {
+	if m.arrivals == nil || m.ctx == nil {
+		return
 	}
-	return StatusFailed
-}
-
-func (m *Manager) send(ctx context.Context, a *arrival) {
 	select {
 	case m.arrivals <- a:
-	case <-ctx.Done():
+	case <-m.ctx.Done():
 		if a.session != nil {
 			_ = a.session.Close()
 		}
 	}
+}
+
+// watchSession waits for one session to end and reports the drop, so a server
+// that exits stops being reported as connected.
+func (m *Manager) watchSession(name string, session *sdkmcp.ClientSession, attempt uint64) {
+	if session == nil {
+		return
+	}
+	_ = session.Wait()
+	m.arrive(&arrival{kind: arrivalDisconnect, cfg: config.MCPServer{Name: name}, status: StatusDisconnected, attempt: attempt})
 }
 
 func (m *Manager) collect(ctx context.Context) {
@@ -248,49 +455,191 @@ func (m *Manager) collect(ctx context.Context) {
 	}
 }
 
+// apply folds one arrival into the library and republishes. Only the collector
+// goroutine calls it.
 func (m *Manager) apply(a *arrival) {
-	logScope.Debugf("arrival server=%q status=%s tools=%d err=%q", a.cfg.Name, a.status, len(a.tools), a.reason)
-	v := m.view.Load()
-	var next viewState
-	if v != nil {
-		next = *v
-	}
-	// Replace this server's functions wholesale.
-	var kept []tools.Function
-	for _, fn := range next.functions {
-		if f, ok := fn.(*toolFn); ok && f.server == a.cfg.Name {
-			continue
+	entry := m.find(a.cfg.Name)
+	if entry == nil {
+		if a.session != nil {
+			_ = a.session.Close()
 		}
-		kept = append(kept, fn)
+		return
+	}
+	switch a.kind {
+	case arrivalTools:
+		if a.attempt == entry.attempt {
+			m.relist(entry)
+		}
+	case arrivalStatus:
+		if a.attempt == entry.attempt && entry.session == nil {
+			entry.status = a.status
+		}
+	case arrivalDisconnect:
+		if a.attempt == entry.attempt && entry.status == StatusConnected {
+			logScope.Debugf("disconnected server=%q", entry.cfg.Name)
+			entry.status = StatusDisconnected
+			m.dropSession(entry)
+		}
+	case arrivalEnable:
+		if entry.status == StatusDisabled {
+			entry.cfg.Enabled = true
+			entry.status = StatusConnecting
+			entry.err = ""
+			m.startDial(entry)
+		}
+	case arrivalReconnect:
+		if entry.status == StatusDisabled {
+			return
+		}
+		m.dropSession(entry)
+		entry.status = StatusConnecting
+		entry.err = ""
+		m.startDial(entry)
+	case arrivalDisable:
+		if entry.status != StatusDisabled {
+			entry.cfg.Enabled = false
+			entry.status = StatusDisabled
+			entry.err = ""
+			entry.protocol = ""
+			entry.attempt = m.attempt.Add(1)
+			m.dropSession(entry)
+		}
+	case arrivalDeferred:
+		applyDeferred(&entry.cfg, a.tool, a.deferred)
+		m.relist(entry)
+	default:
+		if a.attempt != 0 && a.attempt != entry.attempt {
+			if a.session != nil {
+				_ = a.session.Close()
+			}
+			return
+		}
+		m.applyConnect(entry, a)
+	}
+	m.publish()
+}
+
+// applyConnect records the result of one dial.
+func (m *Manager) applyConnect(entry *serverEntry, a *arrival) {
+	status := a.status
+	if status == "" {
+		status = StatusFailed
+	}
+	logScope.Debugf("arrival server=%q status=%s tools=%d err=%q", entry.cfg.Name, status, len(a.tools), a.reason)
+	if status == StatusConnected {
+		m.dropSession(entry)
+		entry.session = a.session
+		entry.tools = a.tools
+		entry.protocol = a.protocol
+		entry.hasResources = a.hasResources
+		entry.err = ""
+		entry.status = StatusConnected
+		return
 	}
 	if a.session != nil {
-		kept = append(kept, a.tools...)
+		_ = a.session.Close()
 	}
-	next.functions = kept
-	var states []ServerState
-	found := false
-	for i := range next.states {
-		s := next.states[i]
-		if s.Name == a.cfg.Name {
-			st := a.status
-			if st == "" {
-				st = StatusFailed
-			}
-			states = append(states, ServerState{Name: a.cfg.Name, Status: st, ToolCount: len(a.tools), Err: a.reason, Config: a.cfg})
-			found = true
-		} else {
-			states = append(states, s)
+	entry.status = status
+	entry.err = a.reason
+}
+
+// dropSession closes and clears one server's live session and its tools.
+func (m *Manager) dropSession(entry *serverEntry) {
+	if entry.session != nil {
+		_ = entry.session.Close()
+		entry.session = nil
+	}
+	entry.tools = nil
+	entry.hasResources = false
+}
+
+// relist lists the live session's tools again and republishes them with the
+// current deferred settings.
+func (m *Manager) relist(entry *serverEntry) {
+	if entry.session == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
+	defer cancel()
+	fns, resources, err := listTools(ctx, &entry.cfg, entry.session, m.acquireFor(entry.cfg.Name), m.opts.Redactor)
+	if err != nil {
+		logScope.Warnf("relist server=%q err=%q", entry.cfg.Name, m.opts.Redactor.Text(err.Error()))
+		return
+	}
+	entry.tools = fns
+	entry.hasResources = resources
+	m.publish()
+}
+
+func (m *Manager) find(name string) *serverEntry {
+	for _, entry := range m.library {
+		if entry.cfg.Name == name {
+			return entry
 		}
 	}
-	if !found {
-		st := a.status
-		if st == "" {
-			st = StatusFailed
-		}
-		states = append(states, ServerState{Name: a.cfg.Name, Status: st, ToolCount: len(a.tools), Err: a.reason, Config: a.cfg})
+	return nil
+}
+
+// Reconnect dials one server again, replacing its session. A disabled server
+// stays disabled.
+func (m *Manager) Reconnect(name string) {
+	m.send(&arrival{kind: arrivalReconnect, cfg: config.MCPServer{Name: name}})
+}
+
+// SetEnabled turns one server on or off without a reload: disabling closes its
+// session and drops its tools, enabling dials it again.
+func (m *Manager) SetEnabled(name string, on bool) {
+	kind := arrivalDisable
+	if on {
+		kind = arrivalEnable
 	}
-	next.states = states
-	m.view.Store(&next)
+	m.send(&arrival{kind: kind, cfg: config.MCPServer{Name: name}})
+}
+
+// send posts one arrival, ignoring a manager that never started.
+func (m *Manager) send(a *arrival) {
+	if m.ctx == nil {
+		return
+	}
+	m.arrive(a)
+}
+
+// SetDeferred sets whether one server's tool is deferred, or the whole server
+// when tool is empty, and republishes its tools without reconnecting.
+func (m *Manager) SetDeferred(name, tool string, deferred bool) {
+	m.send(&arrival{kind: arrivalDeferred, cfg: config.MCPServer{Name: name}, tool: tool, deferred: deferred})
+}
+
+// applyDeferred records one deferred change in the config shape the file uses.
+func applyDeferred(cfg *config.MCPServer, tool string, deferred bool) {
+	cfg.HasDeferred = true
+	if tool == "" {
+		cfg.DeferredAll = deferred
+		cfg.DeferredTools = nil
+		return
+	}
+	next := make(map[string]bool, len(cfg.DeferredTools)+1)
+	for k, v := range cfg.DeferredTools {
+		next[k] = v
+	}
+	next[tool] = deferred
+	cfg.DeferredTools = next
+}
+
+// statusForErr classifies a connect error as needing sign-in or as a plain
+// failure, so a screen shows the right word.
+func statusForErr(err error) Status {
+	if err == nil {
+		return StatusFailed
+	}
+	var signIn signInRequiredError
+	if errors.As(err, &signIn) {
+		return StatusNeedsAuth
+	}
+	if needsAuth(err) {
+		return StatusNeedsAuth
+	}
+	return StatusFailed
 }
 
 // resolveHeaders expands env/header references and attaches the bearer.
@@ -313,7 +662,22 @@ func (m *Manager) resolveHeaders(cfg *config.MCPServer) (map[string]string, erro
 	return headers, nil
 }
 
+// bearer resolves the token a remote server authenticates with: the named
+// ox provider's credential when auth.provider is set, else the server's own.
 func (m *Manager) bearer(cfg *config.MCPServer) (string, error) {
+	if cfg.AuthProvider != "" {
+		if m.opts.Auth == nil {
+			return "", fmt.Errorf("mcp: server %q: auth.provider %q has no credential resolver", cfg.Name, cfg.AuthProvider)
+		}
+		v, err := m.opts.Auth.Resolve(cfg.AuthProvider, "")
+		if err != nil {
+			return "", err
+		}
+		if v != "" {
+			m.opts.Redactor.Add(v)
+			return v, nil
+		}
+	}
 	if m.opts.Auth != nil {
 		v, err := m.opts.Auth.Resolve(cfg.CredentialID(), cfg.APIKey)
 		if err != nil {
@@ -398,53 +762,10 @@ func expandWith(value string, lookup func(string) (string, bool)) string {
 	return b.String()
 }
 
-// dialProduction opens the real transport for one entry.
-func dialProduction(ctx context.Context, cfg *config.MCPServer, headers map[string]string) (TransportPair, error) {
-	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "ox", Version: "1.0"}, nil)
-	switch cfg.Transport {
-	case config.TransportStdio:
-		env := expandEnvMap(cfg.Env)
-		cmd := exec.Command(cfg.Command, cfg.Args...)
-		if len(env) > 0 {
-			cmd.Env = mergeEnv(env)
-		}
-		if cfg.Cwd != "" {
-			cmd.Dir = cfg.Cwd
-		}
-		session, err := client.Connect(ctx, &sdkmcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}, nil)
-		if err != nil {
-			return TransportPair{}, fmt.Errorf("mcp: server %q: connect: %w", cfg.Name, err)
-		}
-		return TransportPair{Session: session}, nil
-	case config.TransportHTTP:
-		transport := &sdkmcp.StreamableClientTransport{Endpoint: cfg.URL, MaxRetries: -1}
-		if len(headers) > 0 {
-			transport.HTTPClient = headerClient(nil, headers)
-		}
-		session, err := client.Connect(ctx, transport, nil)
-		if err != nil {
-			return TransportPair{}, fmt.Errorf("mcp: server %q: connect: %w", cfg.Name, err)
-		}
-		return TransportPair{Session: session}, nil
-	default:
-		return TransportPair{}, fmt.Errorf("mcp: server %q: transport %q is not implemented", cfg.Name, cfg.Transport)
-	}
-}
-
-func expandEnvMap(in map[string]string) map[string]string {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = expandRef(v)
-	}
-	return out
-}
-
+// mergeEnv appends extra variables to the current environment, replacing an
+// inherited variable of the same name.
 func mergeEnv(extra map[string]string) []string {
-	env := os.Environ()
-	merged := append([]string{}, env...)
+	merged := append([]string{}, os.Environ()...)
 	for k, v := range extra {
 		found := false
 		for i, e := range merged {
@@ -461,4 +782,17 @@ func mergeEnv(extra map[string]string) []string {
 	return merged
 }
 
-var _ = json.Marshal
+// renamedFunction wraps a Function so its definition reports a new name while
+// its call still runs the original tool.
+type renamedFunction struct {
+	tools.Function
+	def tools.FunctionDefinition
+}
+
+func (f *renamedFunction) Definition() tools.FunctionDefinition { return f.def }
+
+func renameFunction(fn tools.Function, name string) tools.Function {
+	def := fn.Definition()
+	def.Name = name
+	return &renamedFunction{Function: fn, def: def}
+}

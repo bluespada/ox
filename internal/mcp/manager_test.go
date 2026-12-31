@@ -12,7 +12,7 @@ import (
 func TestShouldPublishToolsWhenManagerStarts(t *testing.T) {
 	session, cancel := fakeServer(t)
 	defer cancel()
-	m := NewManager(Options{Connector: func(ctx context.Context, cfg *config.MCPServer, headers map[string]string) (TransportPair, error) {
+	m := NewManager(Options{Connector: func(ctx context.Context, cfg *config.MCPServer, headers map[string]string, onTools func()) (TransportPair, error) {
 		return TransportPair{Session: session}, nil
 	}})
 	m.Start(context.Background(), config.MCPResult{Servers: []config.MCPServer{{Name: "fake", Transport: config.TransportStdio, Command: "/bin/true", Enabled: true, DeferredAll: true}}})
@@ -28,7 +28,7 @@ func TestShouldPublishToolsWhenManagerStarts(t *testing.T) {
 }
 
 func TestShouldNotBlockWhenConnectHangs(t *testing.T) {
-	m := NewManager(Options{Connector: func(ctx context.Context, cfg *config.MCPServer, headers map[string]string) (TransportPair, error) {
+	m := NewManager(Options{Connector: func(ctx context.Context, cfg *config.MCPServer, headers map[string]string, onTools func()) (TransportPair, error) {
 		<-ctx.Done()
 		return TransportPair{}, ctx.Err()
 	}})
@@ -42,7 +42,7 @@ func TestShouldNotBlockWhenConnectHangs(t *testing.T) {
 
 func TestShouldSkipDisabledServerWhenStarting(t *testing.T) {
 	called := false
-	m := NewManager(Options{Connector: func(ctx context.Context, cfg *config.MCPServer, headers map[string]string) (TransportPair, error) {
+	m := NewManager(Options{Connector: func(ctx context.Context, cfg *config.MCPServer, headers map[string]string, onTools func()) (TransportPair, error) {
 		called = true
 		return TransportPair{}, nil
 	}})

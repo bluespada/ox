@@ -67,7 +67,8 @@ func SignInVerb(ctx context.Context, cfg *config.MCPServer, store CredentialStor
 	verifier := randomToken()
 	challenge := pkceChallenge(verifier)
 	state := randomToken()
-	authURL := meta.authorizeURL(meta.clientID, prompt.RedirectURI, challenge, state, ch.scope, cfg)
+	scope := oauthScopeFor(cfg, ch.scope)
+	authURL := meta.authorizeURL(meta.clientID, prompt.RedirectURI, challenge, state, scope, cfg)
 	raw, err := prompt.Redirect(ctx, authURL)
 	if err != nil {
 		return SignInResult{}, err
@@ -85,7 +86,7 @@ func SignInVerb(ctx context.Context, cfg *config.MCPServer, store CredentialStor
 		logScope.Warnf("oauth exchange server=%q err=%q", cfg.Name, err.Error())
 		return SignInResult{}, err
 	}
-	if err := store.SaveCredential(cfg.CredentialID(), &tok); err != nil {
+	if err := store.SaveCredential(credentialID(cfg), &tok); err != nil {
 		logScope.Warnf("oauth store server=%q err=%q", cfg.Name, err.Error())
 		return SignInResult{}, err
 	}
@@ -96,6 +97,7 @@ func SignInVerb(ctx context.Context, cfg *config.MCPServer, store CredentialStor
 // CredentialStore is the typed save seam (auth.Resolver satisfies it).
 type CredentialStore interface {
 	SaveCredential(providerID string, cred *config.Credential) error
+	ResolveCredential(providerID, cfgKey string) (config.Credential, bool, error)
 }
 
 type challengeInfo struct {
@@ -148,7 +150,53 @@ func firstParam(header, key string) string {
 	return ""
 }
 
+type authServerDoc struct {
+	AuthorizationEndpoint string `json:"authorization_endpoint"`
+	TokenEndpoint         string `json:"token_endpoint"`
+	RegistrationEndpoint  string `json:"registration_endpoint"`
+}
+
 func discoverOAuth(ctx context.Context, cfg *config.MCPServer, ch *challengeInfo, redirectURI string, client *http.Client) (*oauthMeta, error) {
+	doc, err := authServerDocument(ctx, cfg, ch, client)
+	if err != nil {
+		return nil, err
+	}
+	if doc.AuthorizationEndpoint == "" {
+		return nil, fmt.Errorf("mcp: oauth: discovery named no authorization endpoint")
+	}
+	meta := &oauthMeta{authorize: doc.AuthorizationEndpoint, token: doc.TokenEndpoint, registration: doc.RegistrationEndpoint, resource: cfg.URL}
+	// A configured client is used as is: no registration, which is what a
+	// server that does not support dynamic registration needs.
+	if o := cfg.OAuthConfig; o != nil && o.ClientID != "" {
+		meta.clientID, meta.clientSecret = o.ClientID, o.ClientSecret
+		return meta, nil
+	}
+	// Dynamic registration when the server offers it and the config allows it.
+	if doc.RegistrationEndpoint != "" && allowsRegistration(cfg) {
+		name := oauthClientName
+		if o := cfg.OAuthConfig; o != nil && o.ClientName != "" {
+			name = o.ClientName
+		}
+		id, secret, err := registerNamedClient(ctx, doc.RegistrationEndpoint, redirectURI, name, client)
+		if err != nil {
+			return nil, err
+		}
+		meta.clientID, meta.clientSecret = id, secret
+	}
+	return meta, nil
+}
+
+// authServerDocument finds the authorization server's document. A configured
+// authServerMetadataUrl is trusted instead of discovery; otherwise the
+// server's protected resource metadata names the issuer.
+func authServerDocument(ctx context.Context, cfg *config.MCPServer, ch *challengeInfo, client *http.Client) (*authServerDoc, error) {
+	if o := cfg.OAuthConfig; o != nil && o.AuthServerMetadataURL != "" {
+		var doc authServerDoc
+		if err := getJSON(ctx, o.AuthServerMetadataURL, client, &doc); err != nil {
+			return nil, fmt.Errorf("mcp: oauth: auth server metadata: %w", err)
+		}
+		return &doc, nil
+	}
 	metaURL := ch.resourceMetadata
 	if metaURL == "" {
 		metaURL = protectedResourceURL(cfg.URL)
@@ -164,39 +212,28 @@ func discoverOAuth(ctx context.Context, cfg *config.MCPServer, ch *challengeInfo
 		return nil, fmt.Errorf("mcp: oauth: metadata named no authorization server")
 	}
 	issuer := strings.TrimRight(resource.AuthorizationServers[0], "/")
-	var doc struct {
-		AuthorizationEndpoint string `json:"authorization_endpoint"`
-		TokenEndpoint         string `json:"token_endpoint"`
-		RegistrationEndpoint  string `json:"registration_endpoint"`
-	}
 	for _, suffix := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
+		var doc authServerDoc
 		if err := getJSON(ctx, issuer+suffix, client, &doc); err == nil && doc.AuthorizationEndpoint != "" {
-			break
+			return &doc, nil
 		}
-		doc = struct {
-			AuthorizationEndpoint string `json:"authorization_endpoint"`
-			TokenEndpoint         string `json:"token_endpoint"`
-			RegistrationEndpoint  string `json:"registration_endpoint"`
-		}{}
 	}
-	if doc.AuthorizationEndpoint == "" {
-		return nil, fmt.Errorf("mcp: oauth: discovery named no authorization endpoint")
-	}
-	meta := &oauthMeta{authorize: doc.AuthorizationEndpoint, token: doc.TokenEndpoint, registration: doc.RegistrationEndpoint, resource: cfg.URL}
-	// Dynamic registration when the server offers it.
-	if doc.RegistrationEndpoint != "" {
-		id, secret, err := registerClient(ctx, doc.RegistrationEndpoint, redirectURI, client)
-		if err != nil {
-			return nil, err
-		}
-		meta.clientID, meta.clientSecret = id, secret
-	}
-	return meta, nil
+	return nil, fmt.Errorf("mcp: oauth: discovery named no authorization endpoint")
 }
 
-func registerClient(ctx context.Context, endpoint, redirectURI string, client *http.Client) (id, secret string, err error) {
+// allowsRegistration reports whether dynamic client registration may run. A
+// configured cimd client and an explicit dcr mode both say no to registering.
+func allowsRegistration(cfg *config.MCPServer) bool {
+	o := cfg.OAuthConfig
+	if o == nil {
+		return true
+	}
+	return o.ClientRegistration != config.OAuthRegistrationCIMD
+}
+
+func registerNamedClient(ctx context.Context, endpoint, redirectURI, name string, client *http.Client) (id, secret string, err error) {
 	body, _ := json.Marshal(map[string]any{
-		"client_name": oauthClientName, "redirect_uris": []string{redirectURI},
+		"client_name": name, "redirect_uris": []string{redirectURI},
 		"grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"},
 		"token_endpoint_auth_method": "none",
 	})
@@ -229,12 +266,23 @@ func (m *oauthMeta) authorizeURL(clientID, redirectURI, challenge, state, scope 
 	q.Set("code_challenge_method", "S256")
 	q.Set("state", state)
 	q.Set("resource", cfg.URL)
-	scopes := scope
-	if scopes == "" {
-		scopes = "offline_access openid"
+	if scope != "" {
+		q.Set("scope", scope)
 	}
-	q.Set("scope", scopes)
 	return m.authorize + "?" + q.Encode()
+}
+
+// oauthScopeFor resolves the scope one sign-in asks for. A configured scope
+// replaces the advertised one; with neither, offline_access and openid are
+// asked for, which is what keeps a refresh token available.
+func oauthScopeFor(cfg *config.MCPServer, advertised string) string {
+	if o := cfg.OAuthConfig; o != nil && o.Scope != "" {
+		return o.Scope
+	}
+	if advertised != "" {
+		return advertised
+	}
+	return "offline_access openid"
 }
 
 func exchangeCode(ctx context.Context, meta *oauthMeta, code, redirectURI, verifier string, client *http.Client) (config.Credential, error) {

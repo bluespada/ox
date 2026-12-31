@@ -19,7 +19,7 @@ type MCPDeps struct {
 	Auth    oxmcp.AuthResolver
 	SignIn  func(ctx context.Context, cfg *config.MCPServer, store oxmcp.CredentialStore, prompt oxmcp.Prompt) (oxmcp.SignInResult, error)
 	Prompt  func() oxmcp.Prompt
-	Connect func(ctx context.Context, cfg *config.MCPServer, headers map[string]string) (oxmcp.TransportPair, error)
+	Connect oxmcp.Connector
 }
 
 // NewMCPCommand builds the "ox mcp" tree: add, list, remove, enable, disable, auth.
@@ -359,7 +359,7 @@ func newMCPAuthCmd(deps MCPDeps) *Command {
 			prompt := deps.Prompt()
 			// The redirect URI must be settled before discovery registers the
 			// client; bind the listener first via a one-shot prompt shim.
-			listener, err := oxmcp.ListenForRedirect()
+			listener, err := oxmcp.RedirectListenerFor(srv)
 			if err != nil {
 				return err
 			}
