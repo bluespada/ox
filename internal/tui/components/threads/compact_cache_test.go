@@ -16,7 +16,7 @@ func TestShouldRenderTheSurvivingRowsAfterCompactionDropsTheHead(t *testing.T) {
 	pane.SetViewport(20)
 	h := rentest.Render(t, pane, rentest.Size{Width: 40, Height: 20})
 	defer h.Close()
-	if !h.WaitText("Ran Read") {
+	if !h.WaitText("• Read") {
 		t.Fatalf("screen = %q, want the kept row", h.Text())
 	}
 
@@ -27,7 +27,7 @@ func TestShouldRenderTheSurvivingRowsAfterCompactionDropsTheHead(t *testing.T) {
 	if strings.Contains(screen, "dropped-one") || strings.Contains(screen, "dropped-two") {
 		t.Fatalf("screen = %q, want the dropped rows gone", screen)
 	}
-	if !strings.Contains(screen, "Ran Read") {
+	if !strings.Contains(screen, "• Read") {
 		t.Fatalf("screen = %q, want the kept row still drawn", screen)
 	}
 }

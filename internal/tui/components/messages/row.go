@@ -49,8 +49,14 @@ type Item struct {
 	Running bool
 	// Failed marks a tool row whose call ended with an error.
 	Failed bool
-	// DurationMs is how long a finished reasoning row streamed, shown in the
-	// collapsed "Thought for Ns" summary.
+	// Canceled marks a tool row whose call was canceled rather than failed.
+	Canceled bool
+	// Calls holds the tool calls of a grouped tool row. Nil for a single call.
+	// The pointer is replaced on every update so Item stays comparable for the
+	// row memo key.
+	Calls *CallGroup
+	// DurationMs is how long a finished reasoning row streamed, or a tool
+	// call run.
 	DurationMs int64
 	// Level is the tone of a notice row; ignored by other kinds.
 	Level NoticeKind
@@ -58,6 +64,23 @@ type Item struct {
 	// replaced and left behind, shown in its header.
 	TokensBefore int64
 	TokensAfter  int64
+}
+
+// Call is one tool call inside a grouped tool row.
+type Call struct {
+	Name       string
+	Args       string
+	Text       string
+	Running    bool
+	Failed     bool
+	Canceled   bool
+	DurationMs int64
+}
+
+// CallGroup holds the calls one tool row ran. Updates publish a fresh group,
+// so an unchanged row keeps the same pointer and re-renders nothing.
+type CallGroup struct {
+	Calls []Call
 }
 
 // NoticeKind is the tone of a notice row.

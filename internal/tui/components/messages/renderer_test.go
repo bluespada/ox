@@ -148,7 +148,7 @@ func TestShouldDispatchEachKindToItsRow(t *testing.T) {
 	h := rentest.Render(t, rowHost{el: el}, rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
 
-	if !h.WaitText("Ran Shell") {
+	if !h.WaitText("• Shell") {
 		t.Fatalf("screen = %q, want the tool row", h.Text())
 	}
 }

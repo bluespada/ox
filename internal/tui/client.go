@@ -243,6 +243,9 @@ func transcriptItems(rows []protocol.TranscriptItem) []threads.Item {
 		if kind == threads.KindReasoning {
 			item.DurationMs = row.ThinkingMs
 		}
+		if kind == threads.KindTool {
+			item.DurationMs = row.ToolMs
+		}
 		if kind == threads.KindNotice {
 			item.Level = noticeLevel(row.Level)
 		}
@@ -447,8 +450,15 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 		a.Threads.StartTool(tev.Name, string(tev.Arguments))
 		indicators.SetStatus(protocol.ToolStatus(tev.Name, tev.Arguments))
 	case protocol.TopicToolCallEnd:
-		a.Threads.FinishTool(tev.Name, tev.Result, tev.Error)
+		a.Threads.FinishTool(tev.Name, tev.Result, tev.Error, tev.DurationMs)
 	case protocol.TopicToolCallCanceled:
+		a.Threads.CancelTool(tev.Name)
+	case protocol.TopicToolStart:
+		a.Threads.StartCall(tev.Name, string(tev.Arguments))
+	case protocol.TopicToolEnd, protocol.TopicToolError:
+		a.Threads.FinishCall(tev.Name, tev.Result, tev.Error, tev.DurationMs)
+	case protocol.TopicToolCanceled:
+		a.Threads.CancelCall(tev.Name)
 	case protocol.TopicUsage:
 		if tev.UsageState != nil {
 			next := *tev.UsageState

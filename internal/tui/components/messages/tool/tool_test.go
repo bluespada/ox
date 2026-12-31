@@ -22,12 +22,17 @@ func testColors() *uikit.Colors {
 		Muted:      ranch.ColorHex("808080"),
 		Danger:     ranch.ColorHex("FF0000"),
 		Success:    ranch.ColorHex("00FF00"),
+		Warning:    ranch.ColorHex("FFA500"),
+		Dim:        ranch.ColorHex("404040"),
 	}
 }
 
 func TestShouldListUniqueCodemodeFunctionsFromCode(t *testing.T) {
 	code := "const s = \"read('x')\"; await edit_patch({}); await read('a'); await read('b'); x.write('c')"
-	got := codemodeCalls(code)
+	registry := NewRegistry()
+	registry.Register("read", Renderer{})
+	registry.Register("edit_patch", Renderer{})
+	got := codemodeCalls(code, registry)
 	want := []string{"edit_patch", "read"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("codemodeCalls = %v, want %v", got, want)
@@ -49,21 +54,21 @@ func TestShouldDisplayCodemodeFunctionNamesInCamelCase(t *testing.T) {
 }
 
 func TestShouldRenderToolHeaderWithCallsAndExpandHint(t *testing.T) {
-	el := Render(Input{Name: "shell", Args: "ls"}, testColors())
+	el := Render(Input{Name: "shell", Args: `{"command":"ls"}`}, testColors())
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
 
-	if !h.WaitText("Ran Shell (ctrl+o to expand)") {
+	if !h.WaitText("• Shell ls (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the collapsed tool header", h.Text())
 	}
 }
 
 func TestShouldRenderToolHeaderWithCollapseHintWhenExpanded(t *testing.T) {
-	el := Render(Input{Name: "shell", Args: "ls", Expanded: true}, testColors())
+	el := Render(Input{Name: "shell", Args: `{"command":"ls"}`, Expanded: true}, testColors())
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 4})
 	defer h.Close()
 
-	if !h.WaitText("Ran Shell (ctrl+o to collapse)") || !h.WaitText("ls") {
+	if !h.WaitText("• Shell ls (ctrl+o to collapse)") || !h.WaitText("ls") {
 		t.Fatalf("screen = %q, want the collapse hint and the raw arguments", h.Text())
 	}
 }
@@ -73,7 +78,7 @@ func TestShouldMarkFailedToolHeader(t *testing.T) {
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
 
-	if !h.WaitText("Ran Shell failed") {
+	if !h.WaitText("• Shell failed (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the failed suffix", h.Text())
 	}
 }
@@ -99,7 +104,7 @@ func TestShouldRenderCodemodeCallsInTheToolRow(t *testing.T) {
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
 
-	if !h.WaitText("Ran Read, Shell") {
+	if !h.WaitText("• Read, Shell (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the invoked codemode functions", h.Text())
 	}
 }

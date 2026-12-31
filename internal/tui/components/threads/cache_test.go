@@ -18,7 +18,7 @@ func TestShouldKeepTheSurvivingRowElementWhenCompactionDropsTheHead(t *testing.T
 	pane.SetViewport(10)
 	h := rentest.Render(t, pane, rentest.Size{Width: 40, Height: 10})
 	defer h.Close()
-	if !h.WaitText("Ran Read") {
+	if !h.WaitText("• Read") {
 		t.Fatalf("screen = %q, want the kept row", h.Text())
 	}
 
@@ -61,7 +61,7 @@ func TestShouldKeepTheRowElementWhenTwoCompactionsLandBeforeAFrame(t *testing.T)
 	pane.SetViewport(20)
 	h := rentest.Render(t, pane, rentest.Size{Width: 40, Height: 20})
 	defer h.Close()
-	if !h.WaitText("Ran Read") {
+	if !h.WaitText("• Read") {
 		t.Fatalf("screen = %q, want the kept row", h.Text())
 	}
 

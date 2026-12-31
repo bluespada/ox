@@ -420,7 +420,9 @@ func renderRow(doc *components.Markdown, item Item, colors *uikit.Colors, width 
 			Text:     item.Text,
 			Running:  item.Running,
 			Failed:   item.Failed,
+			Canceled: item.Canceled,
 			Expanded: opt.Expanded,
+			Calls:    toolCalls(item),
 		}, colors), nil
 	case KindNotice:
 		return notice.Render(item.Level, item.Text, colors), nil
@@ -449,6 +451,26 @@ func renderRow(doc *components.Markdown, item Item, colors *uikit.Colors, width 
 	default:
 		return nil, nil
 	}
+}
+
+// toolCalls converts a row's grouped calls for the tool renderer.
+func toolCalls(item Item) []tool.Call {
+	if item.Calls == nil {
+		return nil
+	}
+	calls := make([]tool.Call, 0, len(item.Calls.Calls))
+	for _, call := range item.Calls.Calls {
+		calls = append(calls, tool.Call{
+			Name:       call.Name,
+			Args:       call.Args,
+			Text:       call.Text,
+			Running:    call.Running,
+			Failed:     call.Failed,
+			Canceled:   call.Canceled,
+			DurationMs: call.DurationMs,
+		})
+	}
+	return calls
 }
 
 // sameBoxIdentity reports whether two markdown elements share the same line

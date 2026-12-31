@@ -38,6 +38,11 @@ const (
 
 type Item = messages.Item
 
+// Call and CallGroup are the grouped tool call model of the messages package.
+type Call = messages.Call
+
+type CallGroup = messages.CallGroup
+
 // NoticeKind is the tone of a notice row.
 type NoticeKind = messages.NoticeKind
 
@@ -218,6 +223,16 @@ func (t *Threads) SetViewport(rows int) {
 	t.clip.Store(int64(rows))
 }
 
+// Viewport reports the rows the transcript is clipped to.
+func (t *Threads) Viewport() int {
+	return int(t.clip.Load())
+}
+
+// Offset reports the transcript scroll offset.
+func (t *Threads) Offset() int {
+	return t.offset.Get()
+}
+
 // Overflows reports whether the transcript is taller than the viewport it is
 // clipped to, so its rows are scrolled. Unclipped, or content that fits, has
 // nothing to re-measure when row heights change.
@@ -347,7 +362,7 @@ func (t *Threads) StartTool(name, args string) {
 }
 
 // FinishTool updates the latest matching tool row with its result or error.
-func (t *Threads) FinishTool(name, result, errText string) {
+func (t *Threads) FinishTool(name, result, errText string, durationMs int64) {
 	text := result
 	if errText != "" {
 		text = errText
@@ -361,9 +376,147 @@ func (t *Threads) FinishTool(name, result, errText string) {
 			items[i].Text = text
 			items[i].Running = false
 			items[i].Failed = errText != ""
+			items[i].DurationMs = durationMs
 			return items
 		}
-		return append(items, Item{Kind: KindTool, Name: name, Text: text, Failed: errText != ""})
+		return append(items, Item{Kind: KindTool, Name: name, Text: text, Failed: errText != "", DurationMs: durationMs})
+	}, nil)
+}
+
+// StartCall adds a nested tool call to the trailing tool row, turning a plain
+// row into a group. A group keeps the outer call as its first member, so the
+// row's own name and arguments stay readable.
+func (t *Threads) StartCall(name, args string) {
+	t.setRows(func(s *state) []Item {
+		items := cloneItems(s.Rows)
+		if n := len(items); n > 0 && items[n-1].Kind == KindTool {
+			row := &items[n-1]
+			row.Calls = appendCall(row.Calls, callOf(*row), Call{Name: name, Args: args, Running: true})
+			row.Running = true
+			return items
+		}
+		return append(items, Item{Kind: KindTool, Name: name, Args: args, Running: true})
+	}, nil)
+}
+
+// FinishCall records a nested call's result on the trailing tool row.
+func (t *Threads) FinishCall(name, result, errText string, durationMs int64) {
+	text := result
+	if errText != "" {
+		text = errText
+	}
+	t.setRows(func(s *state) []Item {
+		items := cloneItems(s.Rows)
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Kind != KindTool || items[i].Calls == nil {
+				continue
+			}
+			if calls, ok := finishCall(items[i].Calls, name, text, errText != "", durationMs); ok {
+				items[i].Calls = calls
+				items[i].Running = anyRunning(calls)
+				return items
+			}
+		}
+		return items
+	}, nil)
+}
+
+// CancelCall marks a nested call canceled on the trailing tool row.
+func (t *Threads) CancelCall(name string) {
+	t.setRows(func(s *state) []Item {
+		items := cloneItems(s.Rows)
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Kind != KindTool || items[i].Calls == nil {
+				continue
+			}
+			if calls, ok := cancelCall(items[i].Calls, name); ok {
+				items[i].Calls = calls
+				items[i].Running = anyRunning(calls)
+				return items
+			}
+		}
+		return items
+	}, nil)
+}
+
+// callOf reads a plain tool row as the first member of a group.
+func callOf(item Item) Call {
+	return Call{Name: item.Name, Args: item.Args, Text: item.Text, Running: item.Running, Failed: item.Failed, Canceled: item.Canceled, DurationMs: item.DurationMs}
+}
+
+// appendCall publishes a fresh group with call appended, so a changed row never
+// shares a group pointer with the previous one.
+func appendCall(group *CallGroup, first, call Call) *CallGroup {
+	calls := make([]Call, 0, len(groupCalls(group))+2)
+	if group == nil {
+		calls = append(calls, first)
+	} else {
+		calls = append(calls, group.Calls...)
+	}
+	return &CallGroup{Calls: append(calls, call)}
+}
+
+func groupCalls(group *CallGroup) []Call {
+	if group == nil {
+		return nil
+	}
+	return group.Calls
+}
+
+// finishCall stamps result onto the latest running call named name.
+func finishCall(group *CallGroup, name, text string, failed bool, durationMs int64) (*CallGroup, bool) {
+	for i := len(group.Calls) - 1; i >= 0; i-- {
+		if group.Calls[i].Name != name || !group.Calls[i].Running {
+			continue
+		}
+		calls := append([]Call(nil), group.Calls...)
+		calls[i].Text = text
+		calls[i].Running = false
+		calls[i].Failed = failed
+		calls[i].DurationMs = durationMs
+		return &CallGroup{Calls: calls}, true
+	}
+	return group, false
+}
+
+// cancelCall marks the latest running call named name canceled.
+func cancelCall(group *CallGroup, name string) (*CallGroup, bool) {
+	for i := len(group.Calls) - 1; i >= 0; i-- {
+		if group.Calls[i].Name != name || !group.Calls[i].Running {
+			continue
+		}
+		calls := append([]Call(nil), group.Calls...)
+		calls[i].Running = false
+		calls[i].Canceled = true
+		return &CallGroup{Calls: calls}, true
+	}
+	return group, false
+}
+
+func anyRunning(group *CallGroup) bool {
+	for _, call := range group.Calls {
+		if call.Running {
+			return true
+		}
+	}
+	return false
+}
+
+// CancelTool updates the latest matching running tool row to canceled, so its
+// glyph stops pulsing and the row reads as canceled rather than failed. It
+// leaves the row untouched when no matching running row exists.
+func (t *Threads) CancelTool(name string) {
+	t.setRows(func(s *state) []Item {
+		items := cloneItems(s.Rows)
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Kind != KindTool || items[i].Name != name || !items[i].Running {
+				continue
+			}
+			items[i].Running = false
+			items[i].Canceled = true
+			return items
+		}
+		return items
 	}, nil)
 }
 

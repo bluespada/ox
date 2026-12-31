@@ -19,7 +19,7 @@ func TestShouldRenderUserMessageAssistantMarkdownAndToolRows(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 24})
 	defer h.Close()
 
-	if !h.WaitText("hi") || !h.WaitText("Ran Read") || !h.WaitText("response") {
+	if !h.WaitText("hi") || !h.WaitText("• Read") || !h.WaitText("response") {
 		t.Fatalf("screen = %q, want user, tool, and assistant rows", h.Text())
 	}
 }
@@ -29,7 +29,7 @@ func TestShouldRenderTheToolRowAsRanCallsWithExpandHint(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 10})
 	defer h.Close()
 
-	if !h.WaitText("Ran Read, Shell (ctrl+o to expand)") {
+	if !h.WaitText("• Read, Shell (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the functions the codemode call invokes", h.Text())
 	}
 }
@@ -39,7 +39,7 @@ func TestShouldMarkAFailedToolRow(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 10})
 	defer h.Close()
 
-	if !h.WaitText("Ran Shell failed") {
+	if !h.WaitText("• Shell failed") {
 		t.Fatalf("screen = %q, want the failed suffix on an errored tool row", h.Text())
 	}
 }
@@ -77,7 +77,7 @@ func TestShouldClipTheToolRowAndExpandItOnCtrlO(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 40, Height: 10})
 	defer h.Close()
 
-	if !h.WaitText("Ran Shell") {
+	if !h.WaitText("• Shell") {
 		t.Fatalf("screen = %q, want the tool row", h.Text())
 	}
 	if strings.Contains(h.Text(), "TAIL") {
@@ -178,7 +178,7 @@ func TestShouldPublishAFreshRowsArrayFromEveryWriter(t *testing.T) {
 	}
 	prev = pane.store.Get().Rows
 
-	pane.FinishTool("read", "result", "")
+	pane.FinishTool("read", "result", "", 0)
 	if next := pane.store.Get().Rows; &next[0] == &prev[0] {
 		t.Fatal("FinishTool reused the previous rows array")
 	}

@@ -12,12 +12,12 @@ func TestShouldKeepTheTranscriptExtentWhenATurnCommits(t *testing.T) {
 	pane.SetViewport(2)
 	h := rentest.Render(t, pane, rentest.Size{Width: 40, Height: 2})
 	defer h.Close()
-	if !h.WaitText("Ran Read") {
+	if !h.WaitText("• Read") {
 		t.Fatalf("screen = %q, want the stored row", h.Text())
 	}
 
 	pane.StartTool("shell", "ls")
-	if !h.WaitText("Ran Shell") {
+	if !h.WaitText("• Shell") {
 		t.Fatalf("screen = %q, want the streamed tool row", h.Text())
 	}
 	if !h.WaitFor(func() bool { return pane.extent.Load() > 2 }) {
@@ -42,18 +42,18 @@ func TestShouldKeepTheCommittedRowTextWhenATurnCommits(t *testing.T) {
 	pane.SetViewport(2)
 	h := rentest.Render(t, pane, rentest.Size{Width: 40, Height: 2})
 	defer h.Close()
-	if !h.WaitText("Ran Read") {
+	if !h.WaitText("• Read") {
 		t.Fatalf("screen = %q, want the stored row", h.Text())
 	}
 	pane.StartTool("shell", "ls")
-	if !h.WaitText("Ran Shell") {
+	if !h.WaitText("• Shell") {
 		t.Fatalf("screen = %q, want the streamed tool row", h.Text())
 	}
 
 	pane.Commit()
 	h.Wait()
 
-	if !strings.Contains(h.Text(), "Ran Shell") {
+	if !strings.Contains(h.Text(), "• Shell") {
 		t.Fatalf("screen after commit = %q, want the tool row still drawn", h.Text())
 	}
 }
