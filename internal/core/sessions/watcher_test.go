@@ -15,8 +15,9 @@ func waitCatalog(t *testing.T, c *Catalog, want string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		for _, summary := range summariesOf(c) {
-			if summary.ID == want {
+		summaries := summariesOf(c)
+		for i := range summaries {
+			if summaries[i].ID == want {
 				return
 			}
 		}

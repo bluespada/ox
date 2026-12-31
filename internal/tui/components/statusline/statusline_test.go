@@ -166,7 +166,7 @@ func TestShouldFoldHomeRelativePathsWhenFoldHomeCalled(t *testing.T) {
 		home string
 		want string
 	}{
-		{"inside home", filepath.Join("/home/me", "projects", "ox"), "/home/me", filepath.Join("~", "projects", "ox")},
+		{"inside home", filepath.Join(string(filepath.Separator), "home", "me", "projects", "ox"), "/home/me", filepath.Join("~", "projects", "ox")},
 		{"home itself", "/home/me", "/home/me", "~"},
 		{"outside home", "/srv/data", "/home/me", "/srv/data"},
 		{"sibling prefix", "/home/me-other/x", "/home/me", "/home/me-other/x"},

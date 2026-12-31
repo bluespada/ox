@@ -15,14 +15,16 @@ import (
 	"github.com/bluespada/ox/internal/tools/shell"
 	"github.com/bluespada/ox/internal/tools/skills"
 	"github.com/bluespada/ox/internal/tools/write"
+	"github.com/bluespada/ox/internal/util/format"
 )
 
 // registerBuiltin installs the renderers the built-in tool definitions carry.
 // A tool outside this list, such as an MCP or extension tool, renders its own
 // row through its FunctionDefinition, so nothing here names it.
 func registerBuiltin(registry *Registry) {
-	for _, definition := range builtinDefinitions() {
-		registry.Register(definition)
+	defs := builtinDefinitions()
+	for i := range defs {
+		registry.Register(defs[i])
 	}
 	registry.RegisterRenderer("tools_search", Renderer{
 		Call:   renderToolsSearchCall,
@@ -78,7 +80,7 @@ func renderToolsSearchCall(view tools.View, args json.RawMessage) []ranch.Span {
 	}
 	return []ranch.Span{
 		{Text: "ToolsSearch", Style: ranch.TextStyle{Color: view.Colors.Foreground, Bold: true}},
-		{Text: " " + oneLine(parsed.Query), Style: ranch.TextStyle{Color: view.Colors.Muted}},
+		{Text: " " + format.OneLine(parsed.Query), Style: ranch.TextStyle{Color: view.Colors.Muted}},
 	}
 }
 
@@ -95,7 +97,7 @@ func renderToolsSearchResult(view tools.View, _ json.RawMessage, text string) []
 	for _, hit := range shown {
 		spans := []ranch.Span{{Text: hit.Name, Style: ranch.TextStyle{Color: view.Colors.Foreground, Bold: true}}}
 		if hit.Call != "" {
-			spans = append(spans, ranch.Span{Text: " " + oneLine(hit.Call), Style: ranch.TextStyle{Color: view.Colors.Muted}})
+			spans = append(spans, ranch.Span{Text: " " + format.OneLine(hit.Call), Style: ranch.TextStyle{Color: view.Colors.Muted}})
 		}
 		out = append(out, ranch.Spans{Lines: [][]ranch.Span{spans}, Wrap: true})
 	}
@@ -120,10 +122,6 @@ func renderToolsSearchMeta(view tools.View, _ json.RawMessage, text string) []ra
 		label = "1 tool"
 	}
 	return []ranch.Span{{Text: " · " + label, Style: ranch.TextStyle{Color: view.Colors.Dim}}}
-}
-
-func oneLine(text string) string {
-	return strings.Join(strings.Fields(text), " ")
 }
 
 // renderCodemode draws the functions a codemode script invokes, each in bold
@@ -159,7 +157,7 @@ func renderCodemodeResult(view tools.View, _ json.RawMessage, result string) []r
 	}
 	out := make([]ranch.Element, 0, len(lines))
 	for _, line := range lines {
-		out = append(out, spanLine(ranch.Span{Text: expandTabs(line), Style: ranch.TextStyle{Color: view.Colors.Muted}}))
+		out = append(out, spanLine(ranch.Span{Text: format.ExpandTabs(line), Style: ranch.TextStyle{Color: view.Colors.Muted}}))
 	}
 	return out
 }
@@ -190,9 +188,4 @@ func textLines(text string) []string {
 		return nil
 	}
 	return strings.Split(text, "\n")
-}
-
-// expandTabs replaces tabs with three spaces so output aligns.
-func expandTabs(text string) string {
-	return strings.ReplaceAll(text, "	", "   ")
 }

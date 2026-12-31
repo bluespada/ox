@@ -19,7 +19,7 @@ func TestShouldCreateNewAgentByDefaultAndReuseOnResume(t *testing.T) {
 	hub := transport.New()
 	defer hub.Close()
 	rt := newTestManager()
-	defer func() { _ = rt.Close(nil) }()
+	defer func() { _ = rt.Close(context.TODO()) }()
 	pool := newTestRegistryPool(ctx, hub, rt, &RegistryDeps{})
 	defer pool.Close()
 
@@ -110,7 +110,7 @@ func TestShouldResolveExplicitResumeID(t *testing.T) {
 	hub := transport.New()
 	defer hub.Close()
 	rt := newTestManager()
-	defer func() { _ = rt.Close(nil) }()
+	defer func() { _ = rt.Close(context.TODO()) }()
 	pool := newTestRegistryPool(ctx, hub, rt, &RegistryDeps{})
 	defer pool.Close()
 
@@ -134,7 +134,7 @@ func TestShouldSeedTheSessionStoreWithTheMintedID(t *testing.T) {
 	hub := transport.New()
 	defer hub.Close()
 	rt := newTestManager()
-	defer func() { _ = rt.Close(nil) }()
+	defer func() { _ = rt.Close(context.TODO()) }()
 	pool := newTestRegistryPool(ctx, hub, rt, &RegistryDeps{})
 	defer pool.Close()
 
@@ -181,7 +181,7 @@ func TestShouldRequireExistingSessionWhenResuming(t *testing.T) {
 	hub := transport.New()
 	defer hub.Close()
 	rt := newTestManager()
-	defer func() { _ = rt.Close(nil) }()
+	defer func() { _ = rt.Close(context.TODO()) }()
 	pool := newTestRegistryPool(ctx, hub, rt, &RegistryDeps{})
 	defer pool.Close()
 
@@ -227,7 +227,7 @@ func TestShouldSkipEmptySessionWhenResumingLatest(t *testing.T) {
 	hub := transport.New()
 	defer hub.Close()
 	rt := newTestManager()
-	defer func() { _ = rt.Close(nil) }()
+	defer func() { _ = rt.Close(context.TODO()) }()
 	pool := newTestRegistryPool(ctx, hub, rt, &RegistryDeps{})
 	defer pool.Close()
 	ref, err := pool.NewAgent(ctx, "", fullID, cwd, true, false)
@@ -268,7 +268,7 @@ func TestShouldReplayDurableTranscriptForAgentBoundToSession(t *testing.T) {
 	hub := transport.New()
 	defer hub.Close()
 	rt := newTestManager()
-	defer func() { _ = rt.Close(nil) }()
+	defer func() { _ = rt.Close(context.TODO()) }()
 	pool := newTestRegistryPool(ctx, hub, rt, &RegistryDeps{})
 	defer pool.Close()
 	ref, err := pool.NewAgent(ctx, "", sessionID, cwd, false, false)

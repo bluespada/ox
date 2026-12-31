@@ -29,7 +29,7 @@ func startActionsServer(t *testing.T, actions Actions) func(context.Context) *Cl
 	go func() { _ = server.Serve(ctx) }()
 	t.Cleanup(func() {
 		cancel()
-		_ = server.Shutdown(nil) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
+		_ = server.Shutdown(context.TODO()) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 	})
 	return func(dialCtx context.Context) *Client {
 		conn, err := mem.Dial(dialCtx, "ox")

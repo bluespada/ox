@@ -186,17 +186,6 @@ const (
 	sepWidth       = 3 // " · "
 )
 
-// metaColumns is the metadata shown on a row after dropping what no longer
-// fits the available width. The drop order is effort first, then model, then
-// cwd shrunk to its basename and finally dropped; age stays longest because
-// it is the smallest column and the tiebreaker between equal titles.
-type metaColumns struct {
-	cwd    string
-	model  string
-	effort string
-	age    string
-}
-
 func pickColumns(item protocol.SessionSummary, showCWD bool, budget int) []string {
 	age := item.Age
 	effort := display(item.Effort)

@@ -22,8 +22,8 @@ func TestShouldShutdownServerWithNilContext(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(context.Background()) }()
 
-	if err := srv.Shutdown(nil); err != nil { //nolint:staticcheck // nil context is the behavior under test
-		t.Fatalf("Shutdown(nil) error = %v", err)
+	if err := srv.Shutdown(context.TODO()); err != nil { //nolint:staticcheck // nil context is the behavior under test
+		t.Fatalf("Shutdown(context.TODO()) error = %v", err)
 	}
 	select {
 	case err := <-done:

@@ -16,7 +16,7 @@ func newCleanupTestPool(t *testing.T, sweep, grace time.Duration) (*Registry, *t
 	hub := transport.New()
 	t.Cleanup(hub.Close)
 	rt := newTestManager()
-	t.Cleanup(func() { _ = rt.Close(nil) })
+	t.Cleanup(func() { _ = rt.Close(context.TODO()) })
 	pool := newTestRegistryWith(ctx, hub, rt, &RegistryDeps{}, sweep, grace)
 	t.Cleanup(pool.Close)
 	return pool, hub, ctx

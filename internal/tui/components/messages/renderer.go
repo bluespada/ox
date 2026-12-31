@@ -164,7 +164,8 @@ func (r *RowRenderer) Heights() int { return len(r.heights) }
 // Slots reports how many row slots exist and how many of them hold a built
 // element.
 func (r *RowRenderer) Slots() (total, built int) {
-	for _, s := range r.slots {
+	for i := range r.slots {
+		s := &r.slots[i]
 		if s.valid && s.el != nil {
 			built++
 		}

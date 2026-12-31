@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,7 +44,7 @@ func TestShouldResolveTurnSetupWithProviderAndPrompt(t *testing.T) {
 		Load:     config.Load,
 		Select:   config.Select,
 		NewStream: func(sel config.Selection) (StreamFunc, error) {
-			return func(context.Context, *protocol.Request) (protocol.Stream, error) { return nil, nil }, nil
+			return func(context.Context, *protocol.Request) (protocol.Stream, error) { return nil, errors.New("unused") }, nil
 		},
 		Borrow: func(ctx context.Context, out io.Writer) (ModelTool, func(), error) { return nil, func() {}, nil },
 		Prompt: func(sel *config.Selection, shell string, now time.Time) string {
@@ -61,7 +62,7 @@ func TestShouldResolveTurnSetupWithProviderAndPrompt(t *testing.T) {
 	if setup.ContextWindow != 12345 {
 		t.Fatalf("ContextWindow = %d, want 12345", setup.ContextWindow)
 	}
-	if setup.System != "sys:base:/bin/sh" && setup.System != "sys:base:sh" && len(setup.System) == 0 {
+	if setup.System != "sys:base:/bin/sh" && setup.System != "sys:base:sh" && setup.System == "" {
 		t.Fatalf("System = %q, want sys:base:<shell>", setup.System)
 	}
 	if setup.Borrow == nil {
@@ -87,7 +88,7 @@ func TestShouldUseSystemOverrideWithoutBorrowOrPrompt(t *testing.T) {
 		Select:         config.Select,
 		SystemOverride: "helper system",
 		NewStream: func(sel config.Selection) (StreamFunc, error) {
-			return func(context.Context, *protocol.Request) (protocol.Stream, error) { return nil, nil }, nil
+			return func(context.Context, *protocol.Request) (protocol.Stream, error) { return nil, errors.New("unused") }, nil
 		},
 		Borrow: func(ctx context.Context, out io.Writer) (ModelTool, func(), error) { return nil, func() {}, nil },
 		Prompt: func(sel *config.Selection, shell string, now time.Time) string { return "should not be used" },

@@ -14,10 +14,6 @@ import (
 // the newest runes fade in across DefaultWindow runes of stream time.
 const MarkdownSpeed = style.MarkdownSpeed
 
-// gutterWidth is the columns a role gutter takes from the row: the glyph and
-// the one-cell gap after it.
-const gutterWidth = style.GutterWidth
-
 // Kind selects how one transcript row renders.
 type Kind uint8
 

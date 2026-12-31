@@ -21,11 +21,11 @@ func TestShouldExposeSkillsFunctionsThroughRuntimeBorrow(t *testing.T) {
 		t.Fatalf("system_prompt.BuildSnapshot() error = %v", err)
 	}
 	mgr := newTestManager()
-	defer func() { _ = mgr.Close(nil) }()
+	defer func() { _ = mgr.Close(context.TODO()) }()
 	reg := NewRegistry(RegistryDeps{Hub: nil, Manager: mgr, NoSession: true})
 	defer reg.Close()
 
-	tool, release, err := reg.borrow(context.Background(), cwd, snapshot.Registry, nil, nil)
+	tool, release, err := reg.borrow(context.Background(), cwd, snapshot, nil, nil)
 	if err != nil {
 		t.Fatalf("borrow() error = %v", err)
 	}

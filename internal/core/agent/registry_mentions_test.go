@@ -16,7 +16,7 @@ func TestShouldSearchMentionFilesFromTheAgentWorkingDirectory(t *testing.T) {
 	hub := transport.New()
 	defer hub.Close()
 	rt := newTestManager()
-	defer func() { _ = rt.Close(nil) }()
+	defer func() { _ = rt.Close(context.TODO()) }()
 	pool := newTestRegistryPool(ctx, hub, rt, &RegistryDeps{})
 	defer pool.Close()
 	ref, err := pool.NewAgent(ctx, "", "", cwd, false, false)

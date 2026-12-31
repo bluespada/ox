@@ -145,7 +145,9 @@ func (s *Store) UsageTotals() UsageTotals {
 		}
 	}
 	totals.Turns = intFromMeta(meta, "turns")
-	for _, entry := range s.ActiveLiveEntries() {
+	entries := s.ActiveLiveEntries()
+	for i := range entries {
+		entry := &entries[i]
 		if entry.Type != KindMessage || entry.Usage == nil {
 			continue
 		}

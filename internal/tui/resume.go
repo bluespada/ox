@@ -11,6 +11,7 @@ import (
 	"github.com/bluespada/ox/internal/tui/commands"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
 	tuistate "github.com/bluespada/ox/internal/tui/state"
+	"github.com/bluespada/ox/internal/util/fuzzy"
 )
 
 const sessionsTimeout = 5 * time.Second
@@ -86,18 +87,19 @@ func (a *App) switchResumeTab(tab int) {
 // preview flattened to one line.
 func filterSessions(all []protocol.SessionSummary, tab int, cwd, query string) []protocol.SessionSummary {
 	scoped := make([]protocol.SessionSummary, 0, len(all))
-	for _, item := range all {
+	for i := range all {
+		item := all[i]
 		if tab != 1 && cwd != "" && item.CWD != cwd {
 			continue
 		}
 		scoped = append(scoped, item)
 	}
-	return rankFuzzy(scoped, query, func(item protocol.SessionSummary) []fuzzyField {
-		return []fuzzyField{
-			{text: item.Title, weight: 3},
-			{text: item.CWD, weight: 2},
-			{text: item.ID, weight: 1},
-			{text: oneLine(item.Preview), weight: 1},
+	return fuzzy.Rank(scoped, query, func(item protocol.SessionSummary) []fuzzy.Field {
+		return []fuzzy.Field{
+			{Text: item.Title, Weight: 3},
+			{Text: item.CWD, Weight: 2},
+			{Text: item.ID, Weight: 1},
+			{Text: oneLine(item.Preview), Weight: 1},
 		}
 	})
 }

@@ -127,7 +127,8 @@ func (c *Catalog) loop() {
 	)
 	publish := func() {
 		list := make([]Summary, 0, len(entries))
-		for _, summary := range entries {
+		for path := range entries {
+			summary := entries[path]
 			list = append(list, summary)
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i].CreatedAt < list[j].CreatedAt })
@@ -156,7 +157,8 @@ func (c *Catalog) loop() {
 			}
 			dirty = map[string]bool{}
 			fresh := readSummaries(files)
-			for path, summary := range fresh {
+			for path := range fresh {
+				summary := fresh[path]
 				entries[path] = summary
 			}
 			for _, path := range files {

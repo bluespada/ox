@@ -27,15 +27,16 @@ var treeCache sync.Map // map[string]*cachedTree
 // cachedTreeEntries returns the walked files and folders of dir covering at
 // least depth, reusing a fresh walk that already reaches it and otherwise
 // walking again. The slice is immutable after publishing, so readers share it.
-func cachedTreeEntries(dir string, depth int, load func(int) []treeEntry) ([]treeEntry, int) {
+func cachedTreeEntries(dir string, depth int, load func(int) []treeEntry) (entries []treeEntry, usedDepth int) {
 	entry, _ := treeCache.LoadOrStore(dir, &cachedTree{})
 	tree := entry.(*cachedTree)
 	if snap := tree.snap.Load(); snap != nil && time.Since(snap.at) < cacheTTL && snap.depth >= depth {
 		return snap.entries, snap.depth
 	}
-	entries := load(depth)
-	tree.snap.Store(&treeSnapshot{at: time.Now(), depth: depth, entries: entries})
-	return entries, depth
+	entries = load(depth)
+	usedDepth = depth
+	tree.snap.Store(&treeSnapshot{at: time.Now(), depth: usedDepth, entries: entries})
+	return entries, usedDepth
 }
 
 // resetTreeCache drops every cached walk; tests call it between trees.

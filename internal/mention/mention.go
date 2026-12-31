@@ -158,7 +158,7 @@ func rankScore(score int, p, foldedTerm, prefix string, dir bool) int {
 // hasSegment reports whether any slash-separated segment of p contains term,
 // ignoring ASCII case. It scans p in place, so scoring allocates nothing.
 func hasSegment(p, term string) bool {
-	for len(p) > 0 {
+	for p != "" {
 		seg := p
 		if i := strings.IndexByte(p, '/'); i >= 0 {
 			seg, p = p[:i], p[i+1:]
@@ -176,7 +176,7 @@ func hasSegment(p, term string) bool {
 }
 
 func containsFold(s, lowerTerm string) bool {
-	if len(lowerTerm) == 0 {
+	if lowerTerm == "" {
 		return true
 	}
 	for i := 0; i+len(lowerTerm) <= len(s); i++ {
@@ -357,16 +357,6 @@ func inheritedIgnoreRules(searchDir string) []ignoreRule {
 type treeEntry struct {
 	path string
 	dir  bool
-}
-
-// collect walks searchDir with butil's parallel walker and returns regular
-// files plus their parent folders, capped at MaxFiles. butil reports files only
-// and calls the callback from several workers, so one collector goroutine owns
-// the result slice, derives folder entries from the reported paths, and caches
-// ignore-file reads in a sync.Map. Empty folders appear in directory listings
-// but not in fuzzy results.
-func collect(searchDir string, inherited []ignoreRule) []treeEntry {
-	return collectAt(searchDir, inherited, walkerDepth)
 }
 
 func collectAt(searchDir string, inherited []ignoreRule, maxDepth int) []treeEntry {

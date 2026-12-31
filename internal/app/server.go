@@ -18,7 +18,7 @@ type hubAdapter struct{ hub *transport.Hub }
 
 func (a hubAdapter) Publish(env *protocol.Envelope) uint64 { return a.hub.Publish(env) }
 func (a hubAdapter) Seq(channel protocol.Channel) uint64   { return a.hub.Seq(channel) }
-func (a hubAdapter) Subscribe(req protocol.SubscribeRequest) (<-chan protocol.Envelope, func()) {
+func (a hubAdapter) Subscribe(req protocol.SubscribeRequest) (events <-chan protocol.Envelope, cancel func()) {
 	return a.hub.Subscribe(req)
 }
 func (a hubAdapter) Subscribers(channel protocol.Channel, sessionID string) int {
@@ -58,7 +58,7 @@ func newEventServer(ctx context.Context, listener net.Listener, opts *Options) (
 	if err != nil {
 		registry.Close()
 		hub.Close()
-		_ = mgr.Close(nil)
+		_ = mgr.Close(context.TODO())
 		return nil, err
 	}
 	server.RegisterActions(registry)
@@ -75,7 +75,7 @@ func (s *eventServer) Shutdown() error {
 	s.closeOne.Do(func() {
 		err = s.server.Shutdown(nil) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
 		s.registry.Close()
-		_ = s.manager.Close(nil)
+		_ = s.manager.Close(context.TODO())
 		s.stopLogs()
 		s.hub.Close()
 	})

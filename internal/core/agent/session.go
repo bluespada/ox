@@ -236,15 +236,15 @@ func (m *SessionManager) Resolve(query string) (string, error) {
 	if len(rows) == 0 {
 		return "", ErrSessionNotFound
 	}
-	for _, row := range rows {
-		if row.ID == query {
-			return row.ID, nil
+	for i := range rows {
+		if rows[i].ID == query {
+			return rows[i].ID, nil
 		}
 	}
 	var prefix []SessionRow
-	for _, row := range rows {
-		if strings.HasPrefix(row.ID, query) {
-			prefix = append(prefix, row)
+	for i := range rows {
+		if strings.HasPrefix(rows[i].ID, query) {
+			prefix = append(prefix, rows[i])
 		}
 	}
 	switch {

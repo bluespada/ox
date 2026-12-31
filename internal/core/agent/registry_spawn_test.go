@@ -15,7 +15,7 @@ func newSpawnTestPool(t *testing.T) (*Registry, *transport.Hub) {
 	hub := transport.New()
 	t.Cleanup(hub.Close)
 	rt := newTestManager()
-	t.Cleanup(func() { _ = rt.Close(nil) })
+	t.Cleanup(func() { _ = rt.Close(context.TODO()) })
 	pool := newTestRegistryPool(context.Background(), hub, rt, &RegistryDeps{})
 	t.Cleanup(pool.Close)
 	return pool, hub

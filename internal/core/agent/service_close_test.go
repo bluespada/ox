@@ -14,11 +14,6 @@ import (
 // Close drains the running turn instead of cancelling it, so a turn in flight
 // at shutdown commits both its prompt and its answer.
 
-func releaseOnce(closer func()) func() {
-	var once sync.Once
-	return func() { once.Do(closer) }
-}
-
 func TestShouldFinishAndCommitTheRunningTurnWhenServiceCloses(t *testing.T) {
 	root := t.TempDir()
 	cwd := t.TempDir()

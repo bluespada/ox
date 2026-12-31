@@ -13,7 +13,7 @@ import (
 type fakeServer struct{ server *transport.Server }
 
 func (s *fakeServer) Serve(ctx context.Context) error { return s.server.Serve(ctx) }
-func (s *fakeServer) Shutdown() error                 { return s.server.Shutdown(nil) }
+func (s *fakeServer) Shutdown() error                 { return s.server.Shutdown(context.TODO()) }
 
 func fakeFactory(_ context.Context, listener net.Listener) (Server, error) {
 	hub := transport.New()

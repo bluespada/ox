@@ -29,7 +29,7 @@ func ValidateArguments(definition *tools.FunctionDefinition, values map[string]a
 			return nil, fmt.Errorf("%w: unknown argument %s", tools.ErrInvalidArguments, key)
 		}
 		if err := validateArgument(value, &parameter.Value); err != nil {
-			return nil, fmt.Errorf("%w: %s: %v", tools.ErrInvalidArguments, key, err)
+			return nil, fmt.Errorf("%w: %s: %w", tools.ErrInvalidArguments, key, err)
 		}
 		valid[key] = value
 	}
