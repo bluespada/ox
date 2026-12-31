@@ -59,6 +59,24 @@ func (r *FunctionRegistry) Register(tool tools.Function) {
 	logScope.Debugf("register tool=%s", name)
 }
 
+// Unregister removes one tool by name. Absence is not an error.
+func (r *FunctionRegistry) Unregister(name string) {
+	if r == nil {
+		return
+	}
+	if _, ok := r.byName[name]; !ok {
+		return
+	}
+	delete(r.byName, name)
+	for i := range r.list {
+		if r.list[i].Definition().Name == name {
+			r.list = append(r.list[:i], r.list[i+1:]...)
+			break
+		}
+	}
+	r.index = nil
+}
+
 // List returns every registered tool in registration order.
 func (r *FunctionRegistry) List() []tools.Function {
 	if r == nil {

@@ -432,89 +432,99 @@ func (r *Runtime) bindTools(
 	onCall func(CallRecord),
 ) error {
 	for _, tool := range registry.List() {
-		definition := tool.Definition()
-		if err := ValidateFunction(&definition); err != nil {
+		if err := bindOneTool(r, tool, callCtx, middleware, onStart, budget, onCall); err != nil {
 			return err
 		}
-		if strings.Contains(definition.Name, ".") {
-			return newError(ErrInvalidTool, msgOpcodeDot, definition.Name)
+	}
+	return nil
+}
+
+func bindOneTool(r *Runtime, tool tools.Function, callCtx func() context.Context, middleware *ToolMiddleware, onStart func(name string), budget func() *OutputBudget, onCall func(CallRecord)) error {
+	definition := tool.Definition()
+	if err := ValidateFunction(&definition); err != nil {
+		return err
+	}
+	if strings.Contains(definition.Name, ".") {
+		return newError(ErrInvalidTool, msgOpcodeDot, definition.Name)
+	}
+	bound := tool
+	r.rt.Context().SetAsyncFunc(definition.Name, func(this *qjs.This) {
+		jsArgs := this.Args()
+		arguments, err := opcodeArguments(&definition, jsArgs)
+		for _, arg := range jsArgs {
+			if arg != nil {
+				arg.Free()
+			}
 		}
-		bound := tool
-		r.rt.Context().SetAsyncFunc(definition.Name, func(this *qjs.This) {
-			jsArgs := this.Args()
-			arguments, err := opcodeArguments(&definition, jsArgs)
-			for _, arg := range jsArgs {
-				if arg != nil {
-					arg.Free()
-				}
-			}
-			if err != nil {
-				rejectPromise(this, err)
-				return
-			}
-			call := &ToolCall{Name: definition.Name, Arguments: arguments}
-			if onStart != nil {
-				onStart(definition.Name)
-			}
-			started := time.Now()
-			ctx := callCtx()
-			// Run the tool on its own goroutine so a blocked tool cannot hold
-			// the VM call open: when ctx ends the promise rejects and Eval
-			// unwinds while the tool finishes on its own.
-			type outcome struct {
-				result any
-				err    error
-			}
-			done := make(chan outcome, 1)
-			go func() {
-				var out outcome
-				out.err = middleware.Run(ctx, call, func(callCtx context.Context) error {
-					value, err := bound.Call(callCtx, arguments)
-					if err != nil {
-						return err
-					}
-					if b := budget(); b != nil {
-						value = b.Limit(value)
-					}
-					out.result = value
-					call.Result = value
-					return nil
-				})
-				done <- out
-			}()
+		if err != nil {
+			rejectPromise(this, err)
+			return
+		}
+		call := &ToolCall{Name: definition.Name, Arguments: arguments}
+		if onStart != nil {
+			onStart(definition.Name)
+		}
+		started := time.Now()
+		ctx := callCtx()
+		// Run the tool on its own goroutine so a blocked tool cannot hold
+		// the VM call open: when ctx ends the promise rejects and Eval
+		// unwinds while the tool finishes on its own.
+		type outcome struct {
+			result any
+			err    error
+		}
+		done := make(chan outcome, 1)
+		go func() {
 			var out outcome
-			select {
-			case out = <-done:
-			case <-ctx.Done():
-				out.err = ctx.Err()
-			}
-			if onCall != nil {
-				record := CallRecord{
-					Name:       definition.Name,
-					Arguments:  arguments,
-					DurationMs: time.Since(started).Milliseconds(),
+			out.err = middleware.Run(ctx, call, func(callCtx context.Context) error {
+				value, err := bound.Call(callCtx, arguments)
+				if err != nil {
+					return err
 				}
-				if out.err != nil {
-					record.Error = out.err.Error()
-					record.Canceled = call.Canceled
-				} else {
-					record.Result = recordResultText(out.result)
+				if b := budget(); b != nil {
+					value = b.Limit(value)
 				}
-				onCall(record)
+				out.result = value
+				call.Result = value
+				return nil
+			})
+			done <- out
+		}()
+		var out outcome
+		select {
+		case out = <-done:
+		case <-ctx.Done():
+			out.err = ctx.Err()
+		}
+		if onCall != nil {
+			record := CallRecord{
+				Name:       definition.Name,
+				Arguments:  arguments,
+				DurationMs: time.Since(started).Milliseconds(),
 			}
 			if out.err != nil {
-				rejectPromise(this, out.err)
-				return
+				record.Error = out.err.Error()
+				// Derive canceled from ctx/err, not call.Canceled: on the
+				// ctx.Done arm the tool goroutine still owns call and writes
+				// Canceled concurrently (data race, stale read).
+				record.Canceled = errors.Is(out.err, context.Canceled) || errors.Is(out.err, context.DeadlineExceeded)
+			} else {
+				record.Result = recordResultText(out.result)
 			}
-			value, err := opcodeResult(this.Context(), out.result)
-			if err != nil {
-				rejectPromise(this, err)
-				return
-			}
-			_ = this.Promise().Resolve(value)
-			value.Free()
-		})
-	}
+			onCall(record)
+		}
+		if out.err != nil {
+			rejectPromise(this, out.err)
+			return
+		}
+		value, err := opcodeResult(this.Context(), out.result)
+		if err != nil {
+			rejectPromise(this, err)
+			return
+		}
+		_ = this.Promise().Resolve(value)
+		value.Free()
+	})
 	return nil
 }
 

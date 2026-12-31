@@ -80,6 +80,18 @@ func BuildSnapshot(home, cwd string) (*Snapshot, error) {
 	}, nil
 }
 
+// WithFunctions returns a copy of s with Functions replaced by extra
+// appended after the builtins. The original is untouched, so an in-flight
+// turn keeps its snapshot.
+func (s *Snapshot) WithFunctions(extra []tools.Function) *Snapshot {
+	if s == nil {
+		return nil
+	}
+	next := *s
+	next.Functions = append(append([]tools.Function(nil), s.Functions...), extra...)
+	return &next
+}
+
 // advertisedFunctions returns the prompt entries for functions: every
 // non-deferred function from list, then tools_search, which is always
 // advertised so deferred functions stay discoverable.

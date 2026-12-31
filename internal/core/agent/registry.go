@@ -10,15 +10,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bluespada/ox/internal/auth"
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/core/sessions"
-	"github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/core/system_prompt"
 	"github.com/bluespada/ox/internal/logger"
+	oxmcp "github.com/bluespada/ox/internal/mcp"
 	"github.com/bluespada/ox/internal/mention"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/providers"
 	oxruntime "github.com/bluespada/ox/internal/runtime"
+	"github.com/bluespada/ox/internal/tools"
 )
 
 var registryLog = logger.NewScope("agent/registry")
@@ -47,6 +49,9 @@ type RegistryDeps struct {
 	IdleGrace time.Duration
 	// Summarize replaces the spawned-child summarizer; nil uses the real one.
 	Summarize func(ctx context.Context, parentID, system, prompt string) (string, *protocol.Usage, error)
+	// Auth is the credential resolver every turn resolves through. Nil
+	// builds the production keyring/env/file resolver.
+	Auth config.CredentialResolver
 }
 
 const (
@@ -73,6 +78,7 @@ type agentService struct {
 	cancel         context.CancelFunc
 	closeOne       sync.Once
 	systemOverride string
+	mcp            *oxmcp.Manager
 	registry       *Registry
 	compactor      *Compactor
 }
@@ -120,6 +126,7 @@ type Registry struct {
 	// summarizeFunc is the summarizer seam tests replace; nil uses the real
 	// spawned child summarizer.
 	summarizeFunc func(ctx context.Context, parentID, system, prompt string) (string, *protocol.Usage, error)
+	auth          config.CredentialResolver
 	// catalog caches the stored sessions for the resume picker and watches
 	// the session root, opened on first use.
 	catalogOnce sync.Once
@@ -158,6 +165,10 @@ func NewRegistry(deps RegistryDeps) *Registry {
 		done:          make(chan struct{}),
 		sweepDone:     make(chan struct{}),
 		summarizeFunc: deps.Summarize,
+		auth:          deps.Auth,
+	}
+	if r.auth == nil {
+		r.auth = auth.DefaultResolver()
 	}
 	go r.sweepIdleAgents()
 	return r
@@ -482,6 +493,7 @@ func (r *Registry) Reload(_ context.Context) (int, error) {
 	}
 	for i, svc := range live {
 		svc.prompts.Store(snapshots[i])
+		svc.restartMCP()
 		svc.markReady()
 		if r.hub != nil {
 			envelope := protocol.Envelope{
@@ -647,7 +659,7 @@ func (r *Registry) Close() {
 	}
 	<-r.sweepDone
 	if r.ownsMgr {
-		_ = r.manager.Close(nil)
+		_ = r.manager.Close(context.TODO())
 	}
 }
 
@@ -671,7 +683,7 @@ func (r *Registry) startAgent(parentID ID, sessionID, cwd string, reopen, noSess
 		}
 		cwd = sessionsMgr.SessionCWD(cwd)
 	}
-	s := &agentService{session: sessionID, cwd: cwd, sessions: sessionsMgr, hub: r.hub, ready: make(chan struct{}), cancel: cancel, systemOverride: systemOverride}
+	s := &agentService{session: sessionID, cwd: cwd, sessions: sessionsMgr, hub: r.hub, ready: make(chan struct{}), cancel: cancel, systemOverride: systemOverride, registry: r}
 	go func() {
 		prompt, err := system_prompt.BuildSnapshot(system_prompt.UserHome(), cwd)
 		if err == nil {
@@ -679,6 +691,7 @@ func (r *Registry) startAgent(parentID ID, sessionID, cwd string, reopen, noSess
 		}
 		s.markReady()
 	}()
+	s.startMCP(bctx)
 	emitter := toolEmitter(r.hub, sessionID)
 	setup := NewTurnSetup(TurnSetupDeps{
 		CWD:            cwd,
@@ -687,7 +700,7 @@ func (r *Registry) startAgent(parentID ID, sessionID, cwd string, reopen, noSess
 		Load:           config.Load,
 		Select:         config.Select,
 		NewStream: func(sel config.Selection) (StreamFunc, error) {
-			clientConfig, err := sel.ClientConfig()
+			clientConfig, err := sel.ClientConfigWith(r.auth)
 			if err != nil {
 				return nil, err
 			}
@@ -698,11 +711,8 @@ func (r *Registry) startAgent(parentID ID, sessionID, cwd string, reopen, noSess
 			return provider.Stream, nil
 		},
 		Borrow: func(ctx context.Context, out io.Writer) (ModelTool, func(), error) {
-			var registry *skills.Registry
-			if prompt := s.awaitPrompt(ctx); prompt != nil {
-				registry = prompt.Registry
-			}
-			return r.borrow(ctx, cwd, registry, out, emitter)
+			prompt := s.awaitPrompt(ctx)
+			return r.borrow(ctx, cwd, prompt, out, emitter)
 		},
 		Prompt: func(sel *config.Selection, shell string, now time.Time) string {
 			if prompt := s.awaitPrompt(context.Background()); prompt != nil {
@@ -732,8 +742,13 @@ func (r *Registry) startAgent(parentID ID, sessionID, cwd string, reopen, noSess
 	return s, nil
 }
 
-func (r *Registry) borrow(ctx context.Context, cwd string, registry *skills.Registry, out io.Writer, emitter oxruntime.EventEmitter) (ModelTool, func(), error) {
-	functions := oxruntime.DefaultFunctions(cwd, registry)
+func (r *Registry) borrow(ctx context.Context, cwd string, prompt *system_prompt.Snapshot, out io.Writer, emitter oxruntime.EventEmitter) (ModelTool, func(), error) {
+	var functions []tools.Function
+	if prompt != nil {
+		functions = prompt.Functions
+	} else {
+		functions = oxruntime.DefaultFunctions(cwd, nil)
+	}
 	lease, release, err := r.manager.Borrow(ctx, func() *oxruntime.CodemodeTool {
 		options := oxruntime.DefaultOptions()
 		options.CWD = cwd
@@ -863,6 +878,9 @@ func (s *agentService) runCompaction(ctx context.Context, store *sessions.Store,
 func (s *agentService) Close() {
 	s.closeOne.Do(func() {
 		s.cancel()
+		if s.mcp != nil {
+			s.mcp.Close()
+		}
 		s.service.Close()
 	})
 }
@@ -992,4 +1010,71 @@ func (r *Registry) summarizeWith(ctx context.Context, parentID, model, effort, s
 			}
 		}
 	}
+}
+
+// startMCP loads mcp.json for this agent's cwd and starts background
+// connects. Tool arrivals batch (800ms quiet / 1200ms cap) and then rebuild
+// the prompt snapshot off the runtime path; the next turn binds the new
+// tools. It never blocks startup.
+func (s *agentService) startMCP(ctx context.Context) {
+	paths, err := config.DefaultMCPPaths(s.cwd)
+	if err != nil {
+		registryLog.Warnf("mcp: paths cwd=%q err=%q", s.cwd, err.Error())
+		return
+	}
+	res := config.LoadMCPFiles(paths)
+	for _, warning := range res.Warnings {
+		registryLog.Warnf("mcp load: %s", warning)
+	}
+	for _, sk := range res.Skipped {
+		registryLog.Warnf("mcp skip server=%q reason=%q source=%q", sk.Name, sk.Reason, sk.Source)
+	}
+	if len(res.Enabled()) == 0 {
+		registryLog.Debugf("mcp: no enabled servers cwd=%q", s.cwd)
+		return
+	}
+	registryLog.Infof("mcp: start cwd=%q servers=%d layers=%d", s.cwd, len(res.Enabled()), len(paths))
+	mgr := oxmcp.NewManager(oxmcp.Options{
+		Auth: s.registry.authResolver(),
+		OnTools: func() {
+			s.rebuildWithMCP()
+		},
+	})
+	s.mcp = mgr
+	mgr.Start(ctx, res)
+}
+
+func (s *agentService) rebuildWithMCP() {
+	if s.mcp == nil {
+		return
+	}
+	cur := s.prompts.Load()
+	if cur == nil {
+		return
+	}
+	fns := s.mcp.Functions()
+	registryLog.Debugf("mcp: rebuild snapshot session=%q tools=%d", s.session, len(fns))
+	s.prompts.Store(cur.WithFunctions(fns))
+}
+
+func (r *Registry) authResolver() oxmcp.AuthResolver {
+	if r == nil || r.auth == nil {
+		return nil
+	}
+	if a, ok := r.auth.(oxmcp.AuthResolver); ok {
+		return a
+	}
+	return nil
+}
+
+func (s *agentService) restartMCP() {
+	if s.mcp != nil {
+		s.mcp.Close()
+		s.mcp = nil
+	}
+	ctx := context.Background()
+	if s.cancel != nil {
+		ctx = context.WithoutCancel(ctx)
+	}
+	s.startMCP(ctx)
 }

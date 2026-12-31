@@ -46,6 +46,7 @@ type Command struct {
 	parent   *Command
 	children []*Command
 	flags    *FlagSet
+	in       io.Reader
 	out      io.Writer
 	errOut   io.Writer
 	args     []string
@@ -145,6 +146,11 @@ func (v portValue) Set(s string) error {
 func (portValue) IsBoolFlag() bool { return true }
 
 // PortVar registers an optional-value port flag.
+// Var registers a custom flag.Value (repeatable flags use this).
+func (f *FlagSet) Var(v flag.Value, name, usage string) {
+	f.fs.Var(v, name, usage)
+}
+
 func (f *FlagSet) PortVar(p *int, name string, bareValue int, usage string) {
 	f.fs.Var(portValue{p: p, bareValue: bareValue}, name, usage)
 }
@@ -291,6 +297,17 @@ func (c *Command) AddCommand(cmds ...*Command) {
 func (c *Command) SetArgs(args []string) {
 	c.args = args
 	c.argsSet = true
+}
+
+func (c *Command) SetIn(r io.Reader) {
+	c.in = r
+}
+
+func (c *Command) In() io.Reader {
+	if r := c.root(); r.in != nil {
+		return r.in
+	}
+	return os.Stdin
 }
 
 func (c *Command) SetOut(w io.Writer) {
@@ -468,6 +485,8 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.PortVar(&opts.DebugPprof, "debug-pprof", DefaultDebugPprofPort, "serve net/http/pprof on 127.0.0.1:<port> (default 6060)")
 	flags.BoolVarP(&opts.NoDaemon, "no-daemon", "d", false, "run in-process without the daemon")
 	flags.ResumeVar(&opts.ResumeID, "resume")
+	cmd.AddCommand(NewAuthCommand(AuthDeps{}))
+	cmd.AddCommand(NewMCPCommand(MCPDeps{}))
 	cmd.AddCommand(NewDaemonCommand(func(ctx context.Context, action string, daemon DaemonOptions) error {
 		return app.Daemon(ctx, action, &daemonpkg.Options{Mode: daemon.Mode, Port: daemon.Port, Follow: daemon.Follow, LogLevel: daemon.LogLevel, DebugPprof: daemon.DebugPprof, FollowLogs: followDaemonLogs, PrintLogs: printDaemonLogs})
 	}))
