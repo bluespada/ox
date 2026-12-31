@@ -43,13 +43,14 @@ func (r *runtimeService) functions(cwd string, registry *skills.Registry) []tool
 	return list
 }
 
-func (r *runtimeService) borrow(cwd string, registry *skills.Registry, ctx context.Context, out io.Writer) (agent.ModelTool, func(), error) {
+func (r *runtimeService) borrow(cwd string, registry *skills.Registry, ctx context.Context, out io.Writer, emitter runtime.EventEmitter) (agent.ModelTool, func(), error) {
 	functions := r.functions(cwd, registry)
 	lease, release, err := r.manager.Borrow(ctx, func() *runtime.CodemodeTool {
 		options := runtime.DefaultOptions()
 		options.CWD = cwd
 		options.Stdout = out
 		options.Stderr = out
+		options.Emitter = emitter
 		return runtime.NewCodemodeTool(&options, out, functions...)
 	})
 	if err != nil {

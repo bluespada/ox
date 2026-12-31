@@ -13,6 +13,7 @@ import (
 	"github.com/bluespada/ox/internal/core/skills"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/providers"
+	"github.com/bluespada/ox/internal/runtime"
 	"github.com/bluespada/ox/internal/transport"
 )
 
@@ -81,7 +82,7 @@ func startAgentService(ctx context.Context, hub *transport.Hub, rt *runtimeServi
 			}).Marshal(ev)
 			hub.Publish(&message)
 		},
-		Setup: turnSetup(rt, cwd, sessionsMgr, &s.prompts, systemOverride),
+		Setup: turnSetup(rt, cwd, sessionsMgr, &s.prompts, systemOverride, toolEmitter(hub, sessionID)),
 	})
 	return s, nil
 }
@@ -101,7 +102,7 @@ func (s *agentService) wireCompaction(pool *agentPool) {
 // turnSetup resolves each turn's model, effort, system prompt, provider, and
 // cost. The session's saved selection wins when set; otherwise config defaults
 // apply. Config is reloaded every turn, so edits land on the next turn.
-func turnSetup(rt *runtimeService, cwd string, sessions *agent.SessionManager, prompts *atomic.Pointer[promptSnapshot], systemOverride string) func() (agent.TurnSetup, error) {
+func turnSetup(rt *runtimeService, cwd string, sessions *agent.SessionManager, prompts *atomic.Pointer[promptSnapshot], systemOverride string, emitter runtime.EventEmitter) func() (agent.TurnSetup, error) {
 	return func() (agent.TurnSetup, error) {
 		snapshot, err := config.Load(cwd)
 		if err != nil {
@@ -129,7 +130,7 @@ func turnSetup(rt *runtimeService, cwd string, sessions *agent.SessionManager, p
 				if prompt := prompts.Load(); prompt != nil {
 					registry = prompt.registry
 				}
-				return rt.borrow(cwd, registry, ctx, out)
+				return rt.borrow(cwd, registry, ctx, out, emitter)
 			}
 		}
 		system := systemOverride
@@ -156,6 +157,32 @@ func turnSetup(rt *runtimeService, cwd string, sessions *agent.SessionManager, p
 		}, nil
 	}
 }
+
+// toolEmitter publishes the runtime's inner tool lifecycle events on the
+// session's agent channel, so a client sees each function a codemode script
+// runs start and finish.
+func toolEmitter(hub *transport.Hub, sessionID string) runtime.EventEmitter {
+	if hub == nil {
+		return nil
+	}
+	return emitterFunc(func(topic protocol.Topic, event any) {
+		payload, ok := event.(protocol.ToolPayload)
+		if !ok {
+			return
+		}
+		message := (&protocol.Envelope{
+			Channel:   protocol.ChannelAgent,
+			SessionID: sessionID,
+			Topic:     topic,
+		}).Marshal(payload)
+		hub.Publish(&message)
+	})
+}
+
+// emitterFunc adapts a function to the runtime's EventEmitter seam.
+type emitterFunc func(topic protocol.Topic, event any)
+
+func (f emitterFunc) Emit(topic protocol.Topic, event any) { f(topic, event) }
 
 func (s *agentService) Close() {
 	s.closeOne.Do(func() {

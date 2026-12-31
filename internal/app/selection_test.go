@@ -162,7 +162,7 @@ func TestShouldRestoreSavedSelectionWhenResumingSession(t *testing.T) {
 		t.Fatalf("resumed ref selection = %q/%q, want openai/gpt high", got.Model, got.Effort)
 	}
 	svc := resumed.agents[got.SessionID]
-	setup, err := turnSetup(rt, svc.cwd, svc.sessions, &svc.prompts, "")()
+	setup, err := turnSetup(rt, svc.cwd, svc.sessions, &svc.prompts, "", nil)()
 	if err != nil {
 		t.Fatalf("turnSetup() error = %v", err)
 	}

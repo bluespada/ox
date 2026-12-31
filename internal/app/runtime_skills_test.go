@@ -20,7 +20,7 @@ func TestShouldExposeSkillsFunctionsThroughRuntimeBorrow(t *testing.T) {
 	rt := newRuntimeService()
 	defer rt.shutdown()
 
-	tool, release, err := rt.borrow(cwd, snapshot.registry, context.Background(), nil)
+	tool, release, err := rt.borrow(cwd, snapshot.registry, context.Background(), nil, nil)
 	if err != nil {
 		t.Fatalf("borrow() error = %v", err)
 	}
