@@ -554,6 +554,7 @@ func (t *Threads) applyEdit(edit cacheEdit) {
 	}
 	t.editSeen = edit.Epoch
 	if edit.Reset {
+		releaseDocs(t.docs)
 		clear(t.docs)
 		t.docs = t.docs[:0]
 		t.rows.Reset()
@@ -570,9 +571,11 @@ func (t *Threads) shiftCaches(n int) {
 		return
 	}
 	if n >= len(t.docs) {
+		releaseDocs(t.docs)
 		t.docs = t.docs[:0]
 		return
 	}
+	releaseDocs(t.docs[:n])
 	copy(t.docs, t.docs[n:])
 	clear(t.docs[len(t.docs)-n:])
 	t.docs = t.docs[:len(t.docs)-n]
@@ -771,6 +774,17 @@ func syncDocs(docs *[]*components.Markdown, retainedFrom, count int) {
 	}
 	if retainedFrom > 0 && len(*docs) > retainedFrom {
 		clear((*docs)[:retainedFrom])
+	}
+}
+
+// releaseDocs drops each non-nil renderer's retained document before the
+// caller drops the pointer, so a row leaving the window does not pin its
+// rendered spans in the ui-kit caches.
+func releaseDocs(docs []*components.Markdown) {
+	for _, doc := range docs {
+		if doc != nil {
+			doc.Release()
+		}
 	}
 }
 
