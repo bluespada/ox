@@ -56,7 +56,7 @@ func callValue(t *testing.T, tool *CodemodeTool, code string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rawValue := fieldOf(t, got, "value")
+	rawValue := fieldOf(t, got)
 	var text string
 	if json.Unmarshal([]byte(rawValue), &text) == nil {
 		return text, nil
@@ -64,8 +64,13 @@ func callValue(t *testing.T, tool *CodemodeTool, code string) (string, error) {
 	return rawValue, nil
 }
 
-// fieldOf decodes the named field of a codemode result envelope.
-func fieldOf(t *testing.T, got, field string) string {
+// fieldOf decodes the "value" field of a codemode result envelope.
+// A script that ends in a statement (wrapped emits `;({})`) returns no
+// value; fieldOf then yields "" and callers must not read a value from it.
+// That is exactly what the statement-seeding tests do: they assert VM
+// state or runtime identity next, never the returned value. Fataling here
+// only hides that legitimate shape.
+func fieldOf(t *testing.T, got string) string {
 	t.Helper()
 	var parsed struct {
 		Result map[string]json.RawMessage `json:"result"`
@@ -73,7 +78,7 @@ func fieldOf(t *testing.T, got, field string) string {
 	if err := json.Unmarshal([]byte(got), &parsed); err != nil {
 		t.Fatalf("result %q is not a codemode envelope: %v", got, err)
 	}
-	return string(parsed.Result[field])
+	return string(parsed.Result["value"])
 }
 
 // callsOf decodes the nested calls of a codemode result envelope.

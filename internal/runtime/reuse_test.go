@@ -27,7 +27,7 @@ func callCodemode(t *testing.T, tool *CodemodeTool, ctx context.Context, code st
 	if err != nil {
 		return "", err
 	}
-	rawValue := fieldOf(t, got, "value")
+	rawValue := fieldOf(t, got)
 	var text string
 	if json.Unmarshal([]byte(rawValue), &text) == nil {
 		return text, nil

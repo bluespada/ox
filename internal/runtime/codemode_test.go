@@ -82,7 +82,7 @@ func TestShouldPrintCallAndReturnCompletionValueWhenCodemodeCalled(t *testing.T)
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if got := fieldOf(t, result, "value"); got != "2" {
+	if got := fieldOf(t, result); got != "2" {
 		t.Errorf("result value = %q, want 2", got)
 	}
 	if got, want := out.String(), "codemode: {\"code\":\"return {value: 1 + 1}\",\"status\":\"adding\",\"timeoutMs\":250}\n"; got != want {
@@ -97,7 +97,7 @@ func TestShouldReturnStringFieldWhenCodemodeReturnsString(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if got := fieldOf(t, result, "value"); got != `"hello"` {
+	if got := fieldOf(t, result); got != `"hello"` {
 		t.Errorf("result value = %q, want \"hello\"", got)
 	}
 }
@@ -250,7 +250,7 @@ func TestShouldEvaluateCodeWhenCodemodeWriterNil(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
 	}
-	if got := fieldOf(t, result, "value"); got != "1" {
+	if got := fieldOf(t, result); got != "1" {
 		t.Errorf("result value = %q, want 1", got)
 	}
 }

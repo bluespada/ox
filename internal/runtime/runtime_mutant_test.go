@@ -54,7 +54,7 @@ func TestShouldAcceptZeroTimeoutMsWhenParentIsAlive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call(timeoutMs=0) error = %v, want success; changing timeoutMs>0 to timeoutMs>=0 fails here", err)
 	}
-	if value := fieldOf(t, got, "value"); value != "2" {
+	if value := fieldOf(t, got); value != "2" {
 		t.Errorf("Call(timeoutMs=0) value = %q, want 2", value)
 	}
 }
