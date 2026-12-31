@@ -23,7 +23,7 @@ func Load(cwd string) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	return LoadLayers(paths)
+	return loadLayersCached(paths)
 }
 
 // Select resolves ref and effort against snapshot. Empty ref and effort fall
