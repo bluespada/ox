@@ -2,6 +2,7 @@ package skills
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/bluespada/ranch"
@@ -18,19 +19,32 @@ func RenderSearchCall(view tools.View, args json.RawMessage) []ranch.Span {
 	return title(view, "SkillsSearch", oneLine(parsed.Query))
 }
 
-// RenderSearchResult draws each match as a bold name and muted description.
+// maxResultLines bounds the lines a result renderer draws.
+const maxResultLines = 4
+
+// RenderSearchResult draws up to maxResultLines matches as a bold name and
+// muted description. Matches past the limit collapse to one
+// "... N skills" line.
 func RenderSearchResult(view tools.View, _ json.RawMessage, text string) []ranch.Element {
 	var matches []SearchResult
 	if err := json.Unmarshal([]byte(text), &matches); err != nil || len(matches) == 0 {
 		return nil
 	}
-	out := make([]ranch.Element, 0, len(matches))
-	for _, match := range matches {
+	shown := matches[:min(len(matches), maxResultLines)]
+	out := make([]ranch.Element, 0, len(shown)+1)
+	for _, match := range shown {
 		spans := []ranch.Span{{Text: match.Name, Style: ranch.TextStyle{Color: view.Colors.Foreground, Bold: true}}}
 		if match.Description != "" {
 			spans = append(spans, ranch.Span{Text: " " + match.Description, Style: ranch.TextStyle{Color: view.Colors.Muted}})
 		}
 		out = append(out, ranch.Spans{Lines: [][]ranch.Span{spans}, Wrap: true})
+	}
+	if len(matches) > maxResultLines {
+		label := strconv.Itoa(len(matches)-maxResultLines) + " skills"
+		if len(matches)-maxResultLines == 1 {
+			label = "1 skill"
+		}
+		out = append(out, ranch.Spans{Lines: [][]ranch.Span{{{Text: "... " + label, Style: ranch.TextStyle{Color: view.Colors.Dim}}}}, Wrap: true})
 	}
 	return out
 }
@@ -44,15 +58,25 @@ func RenderReadCall(view tools.View, args json.RawMessage) []ranch.Span {
 	return title(view, "SkillsRead", parsed.Name)
 }
 
-// RenderReadResult draws the skill's markdown body as muted lines.
+// RenderReadResult draws up to maxResultLines lines of the skill's markdown
+// body as muted lines. Lines past the limit collapse to one
+// "... N lines" line.
 func RenderReadResult(view tools.View, _ json.RawMessage, text string) []ranch.Element {
 	if text == "" {
 		return nil
 	}
 	lines := splitLines(text)
-	out := make([]ranch.Element, 0, len(lines))
-	for _, line := range lines {
+	shown := lines[:min(len(lines), maxResultLines)]
+	out := make([]ranch.Element, 0, len(shown)+1)
+	for _, line := range shown {
 		out = append(out, ranch.Spans{Lines: [][]ranch.Span{{{Text: expandTabs(line), Style: ranch.TextStyle{Color: view.Colors.Muted}}}}, Wrap: true})
+	}
+	if len(lines) > maxResultLines {
+		label := strconv.Itoa(len(lines)-maxResultLines) + " lines"
+		if len(lines)-maxResultLines == 1 {
+			label = "1 line"
+		}
+		out = append(out, ranch.Spans{Lines: [][]ranch.Span{{{Text: "... " + label, Style: ranch.TextStyle{Color: view.Colors.Dim}}}}, Wrap: true})
 	}
 	return out
 }
