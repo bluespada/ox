@@ -305,9 +305,9 @@ func TestShouldRebuildTheRowWhenItsMarkdownSnapshotChanges(t *testing.T) {
 	}
 }
 
-func TestShouldUseMarkdownForAUserRow(t *testing.T) {
-	if !UsesMarkdown(Item{Kind: KindUser, Text: "x"}, Options{}) {
-		t.Fatal("UsesMarkdown(user) = false, want true")
+func TestShouldNotUseMarkdownForAUserRow(t *testing.T) {
+	if UsesMarkdown(Item{Kind: KindUser, Text: "x"}, Options{}) {
+		t.Fatal("UsesMarkdown(user) = true, want false: user rows render as plain text")
 	}
 }
 

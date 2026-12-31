@@ -74,6 +74,68 @@ func TestShouldCapComposerRowsFromTerminalHeight(t *testing.T) {
 	}
 }
 
+// pasteDraft feeds text through the Input PasteHandler the way the engine
+// does, then submits and returns what OnSubmit received.
+func pasteDraft(t *testing.T, composer *Component, text string) string {
+	t.Helper()
+	submitted := ""
+	composer.OnSubmit = func(s string) { submitted = s }
+	h := rentest.Render(t, cursorApp{composer: composer}, rentest.Size{Width: 40, Height: 10})
+	defer h.Close()
+	got := composer.collapsePaste(text)
+	if got == "" {
+		t.Fatalf("collapsePaste = %q", got)
+	}
+	composer.Replace(0, len(composer.Draft()), got)
+	h.Wait()
+	return submitted
+}
+
+func TestShouldInsertASmallPasteAsIs(t *testing.T) {
+	composer := New()
+	pasteDraft(t, composer, "hello\nworld")
+	if got := composer.Draft(); got != "hello\nworld" {
+		t.Fatalf("Draft = %q, want the paste as-is", got)
+	}
+}
+
+func TestShouldCollapseALongPasteAndExpandItOnSubmit(t *testing.T) {
+	composer := New()
+	submitted := ""
+	composer.OnSubmit = func(s string) { submitted = s }
+	h := rentest.Render(t, cursorApp{composer: composer}, rentest.Size{Width: 40, Height: 10})
+	defer h.Close()
+
+	big := strings.Repeat("x", 1001)
+	marker := composer.collapsePaste(big)
+	if marker != "[paste #1 1001 chars]" {
+		t.Fatalf("marker = %q, want [paste #1 1001 chars]", marker)
+	}
+	composer.Replace(0, 0, "hi ")
+	composer.Replace(len(composer.Draft()), len(composer.Draft()), marker)
+	h.Wait()
+	if got := composer.Draft(); got != "hi "+marker {
+		t.Fatalf("Draft = %q, want the marker inline", got)
+	}
+	h.Key(ranch.KeyEnter)
+	h.Wait()
+	if !strings.HasPrefix(submitted, "hi ") || !strings.HasSuffix(submitted, big) {
+		t.Fatalf("submitted = %q..., want the full paste expanded", submitted[:min(40, len(submitted))])
+	}
+	if len(composer.pastes) != 0 {
+		t.Fatalf("pastes = %v, want the registry cleared after submit", composer.pastes)
+	}
+}
+
+func TestShouldCollapseAManyLinePasteByLineCount(t *testing.T) {
+	composer := New()
+	big := strings.Join(make([]string, 11), "\n")
+	marker := composer.collapsePaste(big)
+	if marker != "[paste #1 +11 lines]" {
+		t.Fatalf("marker = %q, want [paste #1 +11 lines]", marker)
+	}
+}
+
 func TestShouldHighlightDollarAndMentionTokens(t *testing.T) {
 	color := ranch.ColorHex("7AA2F7")
 	spans := highlightSigils("see $teach-me and @cmd/ox/main.go!", color)

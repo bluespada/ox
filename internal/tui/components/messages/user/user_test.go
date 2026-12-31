@@ -1,6 +1,7 @@
 package user
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bluespada/ranch"
@@ -22,8 +23,7 @@ func testColors() *uikit.Colors {
 }
 
 func TestShouldPaintTheUserPromptBehindTheGutterBar(t *testing.T) {
-	raw := ranch.Text{Child: "hello"}
-	el := Render(raw, ranch.ColorHex("E5E5E5"), testColors())
+	el := Render("hello", ranch.ColorHex("E5E5E5"), testColors())
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 40, Height: 2})
 	defer h.Close()
 
@@ -32,15 +32,47 @@ func TestShouldPaintTheUserPromptBehindTheGutterBar(t *testing.T) {
 	}
 }
 
+func TestShouldKeepEveryTypedLineOnItsOwnRow(t *testing.T) {
+	el := Render("one\ntwo\n\nfour", ranch.ColorHex("E5E5E5"), testColors())
+	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 40, Height: 6})
+	defer h.Close()
+	h.Wait()
+
+	text := h.Text()
+	if strings.Count(text, "┃") != 4 {
+		t.Fatalf("screen = %q, want the gutter bar on all four typed lines", text)
+	}
+	for _, want := range []string{"┃ one", "┃ two", "┃ four"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("screen = %q, want %q", text, want)
+		}
+	}
+}
+
 func TestShouldHighlightSigilsInTheUserPrompt(t *testing.T) {
-	raw := ranch.Box{Children: []ranch.Element{
-		ranch.Spans{Lines: [][]ranch.Span{{{Text: "use $teach-me", Style: ranch.TextStyle{Color: ranch.ColorHex("E5E5E5")}}}}},
-	}}
-	el := Render(raw, ranch.ColorHex("E5E5E5"), testColors())
-	box := el.(ranch.Box)
-	inner := box.Children[0].(ranch.Box)
-	line := inner.Children[0].(ranch.Spans).Lines[0]
-	if len(line) != 2 || line[1].Text != "$teach-me" || line[1].Style.Color != ranch.ColorHex("7AA2F7") {
-		t.Fatalf("line = %+v, want the sigil token in accent", line)
+	el := Render("use $teach-me and @cmd/ox/main.go!", ranch.ColorHex("E5E5E5"), testColors())
+	spansEl := el.(ranch.Box).Children[0].(ranch.Spans)
+	line := spansEl.Lines[0]
+	accent := ranch.ColorHex("7AA2F7")
+	want := []struct {
+		text string
+		bold bool
+	}{
+		{"use ", false},
+		{"$teach-me", true},
+		{" and ", false},
+		{"@cmd/ox/main.go", true},
+		{"!", false},
+	}
+	if len(line) != len(want) {
+		t.Fatalf("line = %+v, want %d runs", line, len(want))
+	}
+	for i, span := range line {
+		if span.Text != want[i].text || span.Style.Bold != want[i].bold {
+			t.Fatalf("span %d = %+v, want %q bold %t", i, span, want[i].text, want[i].bold)
+		}
+		if want[i].bold && span.Style.Color != accent {
+			t.Fatalf("span %d color = %v, want the accent color", i, span.Style.Color)
+		}
 	}
 }

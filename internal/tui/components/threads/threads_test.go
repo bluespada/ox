@@ -44,19 +44,16 @@ func TestShouldMarkAFailedToolRow(t *testing.T) {
 	}
 }
 
-func TestShouldRenderUserMessageAsMarkdownBehindTheGutterBar(t *testing.T) {
+func TestShouldRenderUserMessageAsTypedBehindTheGutterBar(t *testing.T) {
 	pane := New(Item{Kind: KindUser, Text: "**bold** `code`"})
 	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 24})
 	defer h.Close()
 
 	if !h.WaitText("bold") || !h.WaitText("code") {
-		t.Fatalf("screen = %q, want user markdown text", h.Text())
+		t.Fatalf("screen = %q, want user text as typed", h.Text())
 	}
-	if strings.Contains(h.Text(), "**bold**") || strings.Contains(h.Text(), "`code`") {
-		t.Fatalf("screen = %q, want the markdown markers rendered away", h.Text())
-	}
-	if !strings.Contains(h.Text(), "┃ bold code") {
-		t.Fatalf("screen = %q, want the gutter bar before the message", h.Text())
+	if !strings.Contains(h.Text(), "┃ **bold**") {
+		t.Fatalf("screen = %q, want the prompt exactly as typed behind the gutter bar", h.Text())
 	}
 }
 

@@ -246,7 +246,7 @@ func UsesMarkdown(item Item, opt Options) bool {
 		return false
 	}
 	switch item.Kind {
-	case KindUser, KindAssistant:
+	case KindAssistant:
 		return item.Text != ""
 	case KindReasoning:
 		return item.Text != "" && opt.ShowReasoning
@@ -260,7 +260,7 @@ func UsesMarkdown(item Item, opt Options) bool {
 // that can draw it but currently does not can release its renderer.
 func CanUseMarkdown(item Item) bool {
 	switch item.Kind {
-	case KindUser, KindAssistant, KindReasoning, KindCompaction:
+	case KindAssistant, KindReasoning, KindCompaction:
 		return true
 	}
 	return false
@@ -338,13 +338,6 @@ func (l LazyRow) Paint(p *ranch.Painter) {
 // for rows without a static markdown element.
 func rawMarkdown(doc *components.Markdown, item Item, colors *uikit.Colors, width int, opt Options) (ranch.Element, bool) {
 	switch item.Kind {
-	case KindUser:
-		if item.Text == "" {
-			return nil, false
-		}
-		doc.Style = colors.MarkdownStyle()
-		doc.Content = item.Text
-		return doc.Static(max(width-style.GutterWidth, 1)), true
 	case KindAssistant:
 		if item.Text == "" || opt.Streaming {
 			return nil, false
@@ -443,11 +436,7 @@ func renderRow(doc *components.Markdown, item Item, colors *uikit.Colors, width 
 		if item.Text == "" {
 			return nil, nil
 		}
-		docStyle := colors.MarkdownStyle()
-		doc.Style = docStyle
-		doc.Content = item.Text
-		raw := doc.Static(max(width-style.GutterWidth, 1))
-		return user.Render(raw, docStyle.Palette.Text, colors), raw
+		return user.Render(item.Text, colors.MarkdownStyle().Palette.Text, colors), nil
 	default:
 		return nil, nil
 	}

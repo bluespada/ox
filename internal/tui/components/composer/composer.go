@@ -3,7 +3,9 @@ package composer
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bluespada/ranch"
 	uikit "github.com/bluespada/ranch-ui-kit"
@@ -22,6 +24,13 @@ func maxLines(rows int) int {
 	return max(5, rows*3/10)
 }
 
+const (
+	// largePasteLines and largePasteRunes bound a paste inserted as-is;
+	// pastes past either bound collapse to a marker, like pi's editor.
+	largePasteLines = 10
+	largePasteRunes = 1000
+)
+
 type state struct {
 	Draft  string
 	Cursor ranch.InputCursor
@@ -33,9 +42,13 @@ type state struct {
 // frames the way ranch's nvim-keybind example keeps it. OnKey asks the app
 // before built-in editing, so an open menu can take navigation and accept
 // keys. OnQuery reports every draft or caret change so completions update.
+// A paste past the large-paste bounds collapses to a [paste #N ...] marker
+// in the draft whose full text lives in pastes and expands on submit.
 type Component struct {
 	store       *ranch.Store[state]
 	cursor      ranch.InputCursor
+	pastes      map[string]string
+	pasteSeq    int
 	Placeholder string
 	OnSubmit    func(string)
 	OnKey       func(ranch.Key) bool
@@ -96,6 +109,9 @@ func (c *Component) Render() ranch.Element {
 		Value:       draft,
 		Cursor:      &c.cursor,
 		Focused:     true,
+		PasteHandler: func(paste ranch.PasteContext) (string, error) {
+			return c.collapsePaste(paste.Text), nil
+		},
 		OnChange: func(value string) {
 			c.store.Update(func(s *state) { s.Draft = value })
 			c.notifyQuery()
@@ -171,8 +187,40 @@ func cursorAtOffset(draft string, offset int) ranch.InputCursor {
 	}
 }
 
+// collapsePaste returns the text a paste inserts: the paste as-is within
+// the bounds, otherwise a marker standing in for it in the draft.
+func (c *Component) collapsePaste(text string) string {
+	lines := strings.Count(text, "\n") + 1
+	runes := utf8.RuneCountInString(text)
+	if lines <= largePasteLines && runes <= largePasteRunes {
+		return text
+	}
+	c.pasteSeq++
+	var marker string
+	if lines > largePasteLines {
+		marker = fmt.Sprintf("[paste #%d +%d lines]", c.pasteSeq, lines)
+	} else {
+		marker = fmt.Sprintf("[paste #%d %d chars]", c.pasteSeq, runes)
+	}
+	if c.pastes == nil {
+		c.pastes = map[string]string{}
+	}
+	c.pastes[marker] = text
+	return marker
+}
+
+// expandPastes swaps each marker still in draft for its pasted text and
+// drops the registry, so a marker the user deleted submits literally.
+func (c *Component) expandPastes(draft string) string {
+	for marker, text := range c.pastes {
+		draft = strings.ReplaceAll(draft, marker, text)
+	}
+	clear(c.pastes)
+	return draft
+}
+
 func (c *Component) submit() {
-	text := strings.TrimSpace(c.store.Get().Draft)
+	text := strings.TrimSpace(c.expandPastes(c.store.Get().Draft))
 	if text == "" {
 		return
 	}
