@@ -479,7 +479,11 @@ func opcodeArguments(definition *tools.FunctionDefinition, jsArgs []*qjs.Value) 
 		}
 		values[parameter.Name] = decoded
 	}
-	return json.Marshal(values)
+	validated, err := ValidateArguments(definition, values)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(validated)
 }
 
 // mergeNamedArguments copies object keys that match parameter names into the
