@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bluespada/butil"
-
 	"github.com/bluespada/ox/internal/util/bm25"
+	"github.com/bluespada/ox/internal/util/fuzzy"
+	"github.com/bluespada/ox/internal/util/resolve"
 )
 
 const (
@@ -193,34 +193,21 @@ func (r *Registry) Search(query string, limit int) []Skill {
 	if len(out) >= limit {
 		return out
 	}
-	fq, err := butil.CompileFuzzy(query, true)
-	if err != nil {
-		return out
-	}
-	type scored struct {
-		skill Skill
-		score int
-	}
-	var fuzzy []scored
+	var candidates []Skill
 	for _, skill := range r.List() {
 		if seen[skill.Name] {
 			continue
 		}
-		if score, ok := fq.ScoreMatch([]byte(skill.Name + " " + skill.Description)); ok {
-			fuzzy = append(fuzzy, scored{skill: skill, score: score})
-		}
+		candidates = append(candidates, skill)
 	}
-	sort.SliceStable(fuzzy, func(i, j int) bool {
-		if fuzzy[i].score != fuzzy[j].score {
-			return fuzzy[i].score > fuzzy[j].score
-		}
-		return fuzzy[i].skill.Name < fuzzy[j].skill.Name
+	ranked := fuzzy.Rank(candidates, query, func(skill Skill) []fuzzy.Field {
+		return []fuzzy.Field{{Text: skill.Name + " " + skill.Description, Weight: 1}}
 	})
-	for _, match := range fuzzy {
+	for _, skill := range ranked {
 		if len(out) >= limit {
 			break
 		}
-		out = append(out, match.skill)
+		out = append(out, skill)
 	}
 	if len(out) == 0 {
 		return nil
@@ -267,38 +254,10 @@ func (r *Registry) Lookup(name string) (Skill, bool) {
 }
 
 // GitRoot returns the nearest ancestor of cwd containing .git, or "".
-func GitRoot(cwd string) string {
-	if cwd == "" {
-		return ""
-	}
-	abs, err := filepath.Abs(cwd)
-	if err != nil {
-		return ""
-	}
-	for dir := abs; ; dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			return dir
-		}
-		if parent := filepath.Dir(dir); parent == dir {
-			return ""
-		}
-	}
-}
+func GitRoot(cwd string) string { return resolve.GitRoot(cwd) }
 
 // ProjectRoot returns GitRoot(cwd) or cwd when outside a repository.
-func ProjectRoot(cwd string) string {
-	if root := GitRoot(cwd); root != "" {
-		return root
-	}
-	if cwd == "" {
-		return ""
-	}
-	abs, err := filepath.Abs(cwd)
-	if err != nil {
-		return cwd
-	}
-	return abs
-}
+func ProjectRoot(cwd string) string { return resolve.ProjectRoot(cwd) }
 
 // Dirs returns the skill search directories: the home's and repository's
 // .agents/skills and .ox/skills, then cwd's, deduplicated in order.

@@ -1,0 +1,355 @@
+package mcp
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/bluespada/ox/internal/config"
+)
+
+const oauthClientName = "ox"
+const oauthTimeout = 20 * time.Second
+
+// SignInResult reports what one sign-in did.
+type SignInResult struct {
+	Needed  bool
+	Message string
+}
+
+// Prompt carries the browser interaction the flow needs.
+type Prompt struct {
+	RedirectURI string
+	ShowURL     func(url string)
+	Redirect    func(ctx context.Context, authURL string) (string, error)
+}
+
+// SignInVerb runs the authorization-code flow for one server and stores
+// the token through auth. It discovers endpoints from the challenge, so no
+// endpoint is hardcoded. A server that never challenges needs no sign-in.
+func SignInVerb(ctx context.Context, cfg *config.MCPServer, store CredentialStore, prompt Prompt) (SignInResult, error) {
+	if cfg.Transport != config.TransportHTTP {
+		return SignInResult{}, fmt.Errorf("mcp: server %q is not remote, so it has no OAuth sign-in", cfg.Name)
+	}
+	if prompt.ShowURL == nil || prompt.Redirect == nil || prompt.RedirectURI == "" {
+		return SignInResult{}, fmt.Errorf("mcp: server %q sign-in needs a prompt and redirect URI", cfg.Name)
+	}
+	if !cfg.OAuth {
+		return SignInResult{}, fmt.Errorf("mcp: server %q has oauth disabled", cfg.Name)
+	}
+	client := &http.Client{Timeout: oauthTimeout}
+	ch, asked, err := probeChallenge(ctx, cfg.URL, client)
+	if err != nil {
+		logScope.Warnf("oauth probe server=%q err=%q", cfg.Name, err.Error())
+		return SignInResult{}, err
+	}
+	if !asked {
+		logScope.Infof("oauth server=%q no authorization asked", cfg.Name)
+		return SignInResult{Needed: false, Message: "the server did not ask for authorization"}, nil
+	}
+	logScope.Debugf("oauth challenge server=%q scope=%q has-resource-metadata=%t", cfg.Name, ch.scope, ch.resourceMetadata != "")
+	meta, err := discoverOAuth(ctx, cfg, ch, prompt.RedirectURI, client)
+	if err != nil {
+		logScope.Warnf("oauth discover server=%q err=%q", cfg.Name, err.Error())
+		return SignInResult{}, err
+	}
+	verifier := randomToken()
+	challenge := pkceChallenge(verifier)
+	state := randomToken()
+	authURL := meta.authorizeURL(meta.clientID, prompt.RedirectURI, challenge, state, ch.scope, cfg)
+	raw, err := prompt.Redirect(ctx, authURL)
+	if err != nil {
+		return SignInResult{}, err
+	}
+	code, gotState, err := CodeFromRedirect(raw)
+	if err != nil {
+		return SignInResult{}, err
+	}
+	if gotState != state {
+		logScope.Warnf("oauth state mismatch server=%q", cfg.Name)
+		return SignInResult{}, fmt.Errorf("mcp: oauth: state mismatch")
+	}
+	tok, err := exchangeCode(ctx, meta, code, prompt.RedirectURI, verifier, client)
+	if err != nil {
+		logScope.Warnf("oauth exchange server=%q err=%q", cfg.Name, err.Error())
+		return SignInResult{}, err
+	}
+	if err := store.SaveCredential(cfg.CredentialID(), &tok); err != nil {
+		logScope.Warnf("oauth store server=%q err=%q", cfg.Name, err.Error())
+		return SignInResult{}, err
+	}
+	logScope.Infof("oauth signed-in server=%q expires=%d", cfg.Name, tok.Expires)
+	return SignInResult{Needed: true, Message: "signed in to " + cfg.Name}, nil
+}
+
+// CredentialStore is the typed save seam (auth.Resolver satisfies it).
+type CredentialStore interface {
+	SaveCredential(providerID string, cred *config.Credential) error
+}
+
+type challengeInfo struct {
+	resourceMetadata string
+	scope            string
+}
+
+type oauthMeta struct {
+	authorize    string
+	token        string
+	registration string
+	clientID     string
+	clientSecret string
+	resource     string
+}
+
+func probeChallenge(ctx context.Context, endpoint string, client *http.Client) (ch *challengeInfo, asked bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
+	if err != nil {
+		return nil, false, fmt.Errorf("mcp: oauth probe: %w", err)
+	}
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, false, fmt.Errorf("mcp: server %q: oauth probe: %w", endpoint, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+		return nil, false, nil
+	}
+	ch = &challengeInfo{}
+	asked = true
+	for _, v := range resp.Header.Values("WWW-Authenticate") {
+		ch.resourceMetadata = firstParam(v, "resource_metadata")
+		if s := firstParam(v, "scope"); s != "" {
+			ch.scope = s
+		}
+	}
+	return ch, asked, nil
+}
+
+func firstParam(header, key string) string {
+	for _, part := range strings.Split(header, ",") {
+		k, val, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if ok && strings.EqualFold(k, key) {
+			return strings.Trim(strings.TrimSpace(val), "\"")
+		}
+	}
+	return ""
+}
+
+func discoverOAuth(ctx context.Context, cfg *config.MCPServer, ch *challengeInfo, redirectURI string, client *http.Client) (*oauthMeta, error) {
+	metaURL := ch.resourceMetadata
+	if metaURL == "" {
+		metaURL = protectedResourceURL(cfg.URL)
+	}
+	var resource struct {
+		AuthorizationServers []string `json:"authorization_servers"`
+		ScopesSupported      []string `json:"scopes_supported"`
+	}
+	if err := getJSON(ctx, metaURL, client, &resource); err != nil {
+		return nil, fmt.Errorf("mcp: oauth: protected resource metadata: %w", err)
+	}
+	if len(resource.AuthorizationServers) == 0 {
+		return nil, fmt.Errorf("mcp: oauth: metadata named no authorization server")
+	}
+	issuer := strings.TrimRight(resource.AuthorizationServers[0], "/")
+	var doc struct {
+		AuthorizationEndpoint string `json:"authorization_endpoint"`
+		TokenEndpoint         string `json:"token_endpoint"`
+		RegistrationEndpoint  string `json:"registration_endpoint"`
+	}
+	for _, suffix := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
+		if err := getJSON(ctx, issuer+suffix, client, &doc); err == nil && doc.AuthorizationEndpoint != "" {
+			break
+		}
+		doc = struct {
+			AuthorizationEndpoint string `json:"authorization_endpoint"`
+			TokenEndpoint         string `json:"token_endpoint"`
+			RegistrationEndpoint  string `json:"registration_endpoint"`
+		}{}
+	}
+	if doc.AuthorizationEndpoint == "" {
+		return nil, fmt.Errorf("mcp: oauth: discovery named no authorization endpoint")
+	}
+	meta := &oauthMeta{authorize: doc.AuthorizationEndpoint, token: doc.TokenEndpoint, registration: doc.RegistrationEndpoint, resource: cfg.URL}
+	// Dynamic registration when the server offers it.
+	if doc.RegistrationEndpoint != "" {
+		id, secret, err := registerClient(ctx, doc.RegistrationEndpoint, redirectURI, client)
+		if err != nil {
+			return nil, err
+		}
+		meta.clientID, meta.clientSecret = id, secret
+	}
+	return meta, nil
+}
+
+func registerClient(ctx context.Context, endpoint, redirectURI string, client *http.Client) (id, secret string, err error) {
+	body, _ := json.Marshal(map[string]any{
+		"client_name": oauthClientName, "redirect_uris": []string{redirectURI},
+		"grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"},
+		"token_endpoint_auth_method": "none",
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", fmt.Errorf("mcp: oauth: register: %w", err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.ClientID == "" {
+		return "", "", fmt.Errorf("mcp: oauth: registration failed")
+	}
+	return out.ClientID, out.ClientSecret, nil
+}
+
+func (m *oauthMeta) authorizeURL(clientID, redirectURI, challenge, state, scope string, cfg *config.MCPServer) string {
+	q := url.Values{}
+	q.Set("response_type", "code")
+	q.Set("client_id", clientID)
+	q.Set("redirect_uri", redirectURI)
+	q.Set("code_challenge", challenge)
+	q.Set("code_challenge_method", "S256")
+	q.Set("state", state)
+	q.Set("resource", cfg.URL)
+	scopes := scope
+	if scopes == "" {
+		scopes = "offline_access openid"
+	}
+	q.Set("scope", scopes)
+	return m.authorize + "?" + q.Encode()
+}
+
+func exchangeCode(ctx context.Context, meta *oauthMeta, code, redirectURI, verifier string, client *http.Client) (config.Credential, error) {
+	form := url.Values{}
+	form.Set("grant_type", "authorization_code")
+	form.Set("code", code)
+	form.Set("redirect_uri", redirectURI)
+	form.Set("code_verifier", verifier)
+	form.Set("client_id", meta.clientID)
+	if meta.resource != "" {
+		form.Set("resource", meta.resource)
+	}
+	tok, err := postToken(ctx, meta.token, form, meta.clientID, meta.clientSecret, client)
+	if err != nil {
+		return config.Credential{}, err
+	}
+	return tok, nil
+}
+
+func postToken(ctx context.Context, endpoint string, form url.Values, clientID, secret string, client *http.Client) (config.Credential, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return config.Credential{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if secret != "" {
+		req.SetBasicAuth(clientID, secret)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return config.Credential{}, fmt.Errorf("mcp: oauth: token: %w", err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int64  `json:"expires_in"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.AccessToken == "" {
+		return config.Credential{}, fmt.Errorf("mcp: oauth: token exchange failed")
+	}
+	cred := config.Credential{Type: config.TypeOAuth, Access: out.AccessToken, Refresh: out.RefreshToken}
+	if out.ExpiresIn > 0 {
+		cred.Expires = time.Now().Add(time.Duration(out.ExpiresIn) * time.Second).Unix()
+	}
+	return cred, nil
+}
+
+func getJSON(ctx context.Context, rawURL string, client *http.Client, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+func protectedResourceURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	u.Path = "/.well-known/oauth-protected-resource" + strings.TrimSuffix(u.Path, "/")
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+func randomToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func pkceChallenge(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// OpenBrowser opens url with the platform opener; best effort.
+func OpenBrowser(rawURL string) {
+	var cmd string
+	var args []string
+	switch runtime.GOOS {
+	case "darwin":
+		cmd, args = "open", []string{rawURL}
+	case "windows":
+		cmd, args = "rundll32", []string{"url.dll,FileProtocolHandler", rawURL}
+	default:
+		cmd, args = "xdg-open", []string{rawURL}
+	}
+	_ = exec.Command(cmd, args...).Start()
+}
+
+// DefaultPrompt builds the terminal prompt: show URL, open browser, await
+// the loopback callback.
+func DefaultPrompt() Prompt {
+	var p Prompt
+	p.ShowURL = func(u string) {
+		fmt.Println("Open this URL to sign in:")
+		fmt.Println(u)
+		OpenBrowser(u)
+	}
+	p.Redirect = func(ctx context.Context, authURL string) (string, error) {
+		l, err := ListenForRedirect()
+		if err != nil {
+			return "", err
+		}
+		p.RedirectURI = l.URL()
+		_ = authURL
+		return l.Await(ctx)
+	}
+	return p
+}
