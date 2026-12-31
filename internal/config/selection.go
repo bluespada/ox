@@ -57,11 +57,35 @@ func Select(snapshot *Snapshot, ref, effort string) (Selection, error) {
 }
 
 // ClientConfig resolves the provider's key and headers into a wire client
-// configuration. Values starting with "$" name an environment variable.
+// configuration. With no resolver it applies today's behavior only:
+// a $VAR names an env var, anything else is literal, and an unset env
+// var resolves to an empty key so anonymous providers keep working.
 func (s *Selection) ClientConfig() (protocol.ClientConfig, error) {
-	key, err := ResolveEnvValue(s.Provider.Key)
-	if err != nil {
-		return protocol.ClientConfig{}, fmt.Errorf("%w: provider %s key: %w", ErrInvalidModels, s.ProviderID, err)
+	return s.ClientConfigWith(nil)
+}
+
+// ClientConfigWith resolves the API key through r when r is set
+// (keyring, env, file tiers via internal/auth). An empty resolver
+// result falls through to the configured key; an unset $VAR falls
+// through to an empty key. Headers always resolve $VAR from the env.
+func (s *Selection) ClientConfigWith(r CredentialResolver) (protocol.ClientConfig, error) {
+	key := ""
+	if r != nil {
+		v, err := r.Resolve(s.ProviderID, s.Provider.Key)
+		if err != nil {
+			return protocol.ClientConfig{}, fmt.Errorf("%w: provider %s key: %w", ErrInvalidModels, s.ProviderID, err)
+		}
+		key = v
+	}
+	if key == "" {
+		v, err := ResolveEnvValue(s.Provider.Key)
+		if err != nil {
+			if !strings.HasPrefix(s.Provider.Key, "$") {
+				return protocol.ClientConfig{}, fmt.Errorf("%w: provider %s key: %w", ErrInvalidModels, s.ProviderID, err)
+			}
+		} else {
+			key = v
+		}
 	}
 	headers := make(map[string]string, len(s.Provider.Headers))
 	for name, value := range s.Provider.Headers {

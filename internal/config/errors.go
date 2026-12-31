@@ -7,6 +7,8 @@ var (
 	ErrInvalidSettings = errors.New("config: invalid settings")
 	// ErrInvalidModels reports a models.json value that fails validation.
 	ErrInvalidModels = errors.New("config: invalid models")
+	// ErrInvalidCredentials reports a malformed credential in auth.json.
+	ErrInvalidCredentials = errors.New("config: invalid credentials")
 	// ErrInvalidKey reports a malformed dotted setting key.
 	ErrInvalidKey = errors.New("config: invalid key")
 )
