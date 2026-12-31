@@ -24,7 +24,11 @@ func Call(view tools.View, args json.RawMessage) []ranch.Span {
 	return title
 }
 
-// Result draws the selected lines with dim line numbers.
+// maxResultLines bounds the lines Result draws.
+const maxResultLines = 4
+
+// Result draws up to maxResultLines selected lines with dim line numbers.
+// Lines past the limit collapse to one "... N lines" line, like shell output.
 func Result(view tools.View, args json.RawMessage, result string) []ranch.Element {
 	if result == "" {
 		return nil
@@ -33,13 +37,17 @@ func Result(view tools.View, args json.RawMessage, result string) []ranch.Elemen
 	_ = json.Unmarshal(args, &parsed)
 	start := max(parsed.Offset, 1)
 	lines := splitLines(result)
-	width := len(strconv.Itoa(start + len(lines) - 1))
-	out := make([]ranch.Element, 0, len(lines))
-	for i, line := range lines {
+	shown := min(len(lines), maxResultLines)
+	width := len(strconv.Itoa(start + shown - 1))
+	out := make([]ranch.Element, 0, shown)
+	for i, line := range lines[:shown] {
 		out = append(out, ranch.Spans{Lines: [][]ranch.Span{{
 			{Text: fmt.Sprintf("%*d ", width, start+i), Style: ranch.TextStyle{Color: view.Colors.Dim}},
 			{Text: expandTabs(line), Style: ranch.TextStyle{Color: view.Colors.Muted}},
 		}}, Wrap: true})
+	}
+	if len(lines) > maxResultLines {
+		out = append(out, ranch.Spans{Lines: [][]ranch.Span{{{Text: "... " + strconv.Itoa(len(lines)-maxResultLines) + " lines", Style: ranch.TextStyle{Color: view.Colors.Dim}}}}, Wrap: true})
 	}
 	return out
 }

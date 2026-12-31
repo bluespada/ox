@@ -27,6 +27,18 @@ func spanTexts(spans []ranch.Span) string {
 	return strings.Join(parts, "")
 }
 
+func elementTexts(elements []ranch.Element) []string {
+	out := make([]string, 0, len(elements))
+	for _, element := range elements {
+		spans, ok := element.(ranch.Spans)
+		if !ok || len(spans.Lines) == 0 {
+			continue
+		}
+		out = append(out, spanTexts(spans.Lines[0]))
+	}
+	return out
+}
+
 func TestShouldDrawReadCallWithPathAndRange(t *testing.T) {
 	got := spanTexts(Call(testView(), json.RawMessage(`{"path":"main.go","offset":10,"limit":5}`)))
 	if got != "Read main.go:10-14" {
@@ -58,6 +70,18 @@ func TestShouldCountReturnedLinesInReadMeta(t *testing.T) {
 	got := spanTexts(Meta(testView(), nil, "a\nb\nc"))
 	if got != " · 3 lines" {
 		t.Fatalf("Meta = %q, want · 3 lines", got)
+	}
+}
+
+func TestShouldLimitReadResultToFourLines(t *testing.T) {
+	got := elementTexts(Result(testView(), nil, "a\nb\nc\nd\ne\nf"))
+	want := []string{"1 a", "2 b", "3 c", "4 d", "... 2 lines"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("Result = %v, want %v", got, want)
+	}
+	got = elementTexts(Result(testView(), nil, "a\nb\nc\nd"))
+	if len(got) != 4 {
+		t.Fatalf("Result(four lines) = %v, want four lines and no hidden-lines marker", got)
 	}
 }
 
