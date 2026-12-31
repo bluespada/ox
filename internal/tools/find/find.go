@@ -35,7 +35,6 @@ func New(cwd string) []tools.Function { return []tools.Function{&Function{cwd: c
 func (t *Function) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
-		Deferred:    true,
 		Description: "Find files by name. mode fuzzy (default) matches query bytes in order and ranks by score; glob matches the pattern against the file name; fixed matches a substring. Results are sorted, grouped by directory, and capped at limit (default 50) with a truncation note. path defaults to cwd.",
 		Parameters: []protocol.Property{
 			protocol.Required("query", "Fuzzy subsequence, glob pattern, or fixed substring.", protocol.String()),

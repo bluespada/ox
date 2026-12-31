@@ -37,7 +37,6 @@ func New(cwd string) []tools.Function { return []tools.Function{&Function{cwd: c
 func (t *Function) Definition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        Name,
-		Deferred:    true,
 		Description: "Search file contents. mode matches (default) groups windowed snippets by file with totals; mode files lists per-file match counts only. Matches are sorted by path and capped at limit (default 100) with a truncation note. Binary files are skipped. path defaults to cwd.",
 		Parameters: []protocol.Property{
 			protocol.Required("pattern", "Text or regex to search for.", protocol.String()),

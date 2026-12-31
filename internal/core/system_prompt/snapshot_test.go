@@ -82,9 +82,9 @@ func TestShouldBuildSystemPromptWithContextSkillsAndEnvironment(t *testing.T) {
 	}
 }
 
-// Every built-in in internal/tools is deferred, so none of their names may
-// appear as available-function-call entries; only tools_search is advertised.
-func TestShouldAdvertiseOnlyToolsSearchFromBuiltinFunctions(t *testing.T) {
+// Every built-in in internal/tools is advertised, so their names appear as
+// available-function-call entries alongside tools_search.
+func TestShouldAdvertiseBuiltinFunctionsInSystemPrompt(t *testing.T) {
 	snapshot, err := BuildSnapshot(t.TempDir(), t.TempDir())
 	if err != nil {
 		t.Fatalf("BuildSnapshot() error = %v", err)
@@ -94,8 +94,10 @@ func TestShouldAdvertiseOnlyToolsSearchFromBuiltinFunctions(t *testing.T) {
 	if !strings.Contains(got, "tools_search") {
 		t.Fatalf("prompt missing tools_search\n%s", got)
 	}
-	if strings.Contains(got, "available-function-call name=\"read\"") {
-		t.Fatalf("prompt advertises deferred read\n%s", got)
+	for _, name := range []string{"read", "write", "edit", "edit_patch", "find", "grep", "shell", "shell_output", "shell_kill", "skills_search", "skills_read"} {
+		if !strings.Contains(got, "available-function-call name=\""+name+"\"") {
+			t.Fatalf("prompt missing advertised %s\n%s", name, got)
+		}
 	}
 }
 
