@@ -51,8 +51,19 @@ type Call struct {
 func Render(in Input, colors *uikit.Colors) ranch.Element {
 	header := headerSpans(in, colors)
 	header = append(header, stateSpans(in, colors)...)
-	header = append(header, ranch.Span{Text: hint(in.Expanded), Style: ranch.TextStyle{Color: colors.Dim}})
-	content := []ranch.Element{ranch.Spans{Lines: [][]ranch.Span{header}, Wrap: true}}
+	content := []ranch.Element{ranch.Box{
+		Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1},
+		Children: []ranch.Element{
+			ranch.Box{
+				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Shrink: 1},
+				Children: []ranch.Element{lineOf(header)},
+			},
+			ranch.Box{
+				Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Shrink: 0},
+				Children: []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: colors.Dim}, Child: strings.TrimSpace(hint(in.Expanded))}},
+			},
+		},
+	}}
 	if in.Expanded {
 		if body := in.body(colors); body != nil {
 			content = append(content, body)
@@ -82,11 +93,11 @@ func (in Input) registry() *Registry {
 // headerSpans returns the runs shown after the bullet: the registered
 // renderer's output when the tool has one, otherwise the generic display name.
 func headerSpans(in Input, colors *uikit.Colors) []ranch.Span {
-	if len(in.Calls) > 0 {
+	if len(in.Calls) > 0 || in.Name == CodemodeName {
 		return callGroupSpans(in, colors)
 	}
 	if renderer, ok := in.registry().Lookup(in.Name); ok && renderer.Call != nil {
-		if spans := renderer.Call(in.renderContext(colors), json.RawMessage(in.Args)); len(spans) > 0 {
+		if spans := renderer.Call(View(colors), json.RawMessage(in.Args)); len(spans) > 0 {
 			return spans
 		}
 	}
@@ -100,38 +111,38 @@ func callGroupSpans(in Input, colors *uikit.Colors) []ranch.Span {
 	if in.Running {
 		word = "Running"
 	}
-	calls := visibleCalls(in.Calls)
-	spans := []ranch.Span{{Text: word, Style: ranch.TextStyle{Color: colors.Muted}}}
-	if len(calls) == 1 {
-		call := calls[0]
-		spans = append(spans, ranch.Span{Text: " ", Style: ranch.TextStyle{Color: colors.Muted}})
-		spans = append(spans, callSpansFor(in.registry(), in.renderContext(colors), call.Name, call.Args)...)
-		return spans
+	calls := groupCalls(in)
+	spans := []ranch.Span{
+		{Text: word, Style: ranch.TextStyle{Color: colors.Muted}},
+		{Text: " " + strings.Join(callNames(calls), ", "), Style: ranch.TextStyle{Color: colors.Foreground, Bold: true}},
 	}
-	spans = append(spans, ranch.Span{Text: " " + strings.Join(callNames(calls), ", "), Style: ranch.TextStyle{Color: colors.Foreground, Bold: true}})
-	if added, removed, ok := diffTotals(calls); ok {
-		if added > 0 {
-			spans = append(spans, ranch.Span{Text: " +" + strconv.Itoa(added), Style: ranch.TextStyle{Color: colors.Success}})
-		}
-		if removed > 0 {
-			spans = append(spans, ranch.Span{Text: " -" + strconv.Itoa(removed), Style: ranch.TextStyle{Color: colors.Danger}})
-		}
+	if len(calls) > 1 {
+		spans = append(spans, ranch.Span{Text: fmt.Sprintf(" · %d calls", len(calls)), Style: ranch.TextStyle{Color: colors.Dim}})
 	}
 	return spans
 }
 
-// callSpansFor draws one call's title and argument through its renderer,
-// falling back to the generic display name.
-func callSpansFor(registry *Registry, rc RenderContext, name, args string) []ranch.Span {
-	if renderer, ok := registry.Lookup(name); ok && renderer.Call != nil {
-		if spans := renderer.Call(rc, json.RawMessage(args)); len(spans) > 0 {
-			return spans
+// groupCalls returns the calls the header names: the grouped calls when the
+// row carries a group, otherwise the functions the codemode script invokes as
+// bare calls, so a replayed row names them without their arguments. A row with
+// no calls of its own still names its tool.
+func groupCalls(in Input) []Call {
+	if len(in.Calls) > 0 {
+		return visibleCalls(in.Calls)
+	}
+	if in.Name == CodemodeName {
+		if calls := recordedCalls(in.Text); len(calls) > 0 {
+			return calls
+		}
+		var calls []Call
+		for _, name := range codemodeCalls(codemodeCode(in.Args), in.registry()) {
+			calls = append(calls, Call{Name: name})
+		}
+		if len(calls) > 0 {
+			return calls
 		}
 	}
-	if name == "" {
-		return []ranch.Span{{Text: "Tool", Style: ranch.TextStyle{Color: rc.Colors.Foreground, Bold: true}}}
-	}
-	return []ranch.Span{{Text: DisplayCall(name), Style: ranch.TextStyle{Color: rc.Colors.Foreground, Bold: true}}}
+	return []Call{{Name: in.Name}}
 }
 
 // visibleCalls drops the codemode wrapper call from a group, so the header
@@ -165,21 +176,6 @@ func callNames(calls []Call) []string {
 	return names
 }
 
-// diffTotals sums the lines the row's calls added and removed, ok false when
-// no call changes a file.
-func diffTotals(calls []Call) (added, removed int, ok bool) {
-	for _, call := range calls {
-		a, r, changed := callDiff(call.Name, call.Args)
-		if !changed {
-			continue
-		}
-		ok = true
-		added += a
-		removed += r
-	}
-	return added, removed, ok
-}
-
 // stateSpans returns the suffix that marks a failed or canceled call, or nil
 // while the call is healthy.
 func stateSpans(in Input, colors *uikit.Colors) []ranch.Span {
@@ -198,11 +194,6 @@ func hint(expanded bool) string {
 		return " (ctrl+o to collapse)"
 	}
 	return " (ctrl+o to expand)"
-}
-
-// renderContext builds the context handed to a registered renderer.
-func (in Input) renderContext(colors *uikit.Colors) RenderContext {
-	return RenderContext{Colors: colors, Registry: in.registry()}
 }
 
 // Gutter returns the row's bullet: red after a failure, warning after a
@@ -357,7 +348,11 @@ func DisplayCall(name string) string {
 // for a grouped row, otherwise the registered renderer's body, otherwise the
 // raw arguments and result.
 func (in Input) body(colors *uikit.Colors) ranch.Element {
-	children := in.callBody(colors)
+	calls := visibleCalls(in.Calls)
+	if len(calls) == 0 && in.Name == CodemodeName {
+		calls = replayCalls(in, colors)
+	}
+	children := childrenOf(in, colors, calls)
 	if children == nil {
 		children = in.bodyElements(colors)
 	}
@@ -365,51 +360,144 @@ func (in Input) body(colors *uikit.Colors) ranch.Element {
 		return nil
 	}
 	return ranch.Box{
-		Style: ranch.BoxStyle{
-			Flex:    ranch.StyleFlexCol,
-			Padding: ranch.Padding{Left: 1},
-		},
+		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol},
 		Children: children,
 	}
 }
 
-// callBody draws one tree line per call, "├" for every call but the last and
-// "└" for it, with the call's stats and duration.
-func (in Input) callBody(colors *uikit.Colors) []ranch.Element {
-	if len(in.Calls) == 0 {
+// replayCalls returns the nested calls a codemode row ran. A live row carries
+// them in Calls; a stored transcript carries them in the result JSON, and an
+// older transcript without them falls back to the names the script invokes.
+func replayCalls(in Input, colors *uikit.Colors) []Call {
+	if calls := recordedCalls(in.Text); len(calls) > 0 {
+		return calls
+	}
+	names := codemodeCalls(codemodeCode(in.Args), in.registry())
+	if len(names) < 2 {
 		return nil
 	}
-	out := make([]ranch.Element, 0, len(in.Calls))
-	for i, call := range in.Calls {
+	calls := make([]Call, 0, len(names))
+	for _, name := range names {
+		calls = append(calls, Call{Name: name})
+	}
+	return calls
+}
+
+// recordedCalls reads the nested calls codemode returns alongside its result.
+func recordedCalls(text string) []Call {
+	var parsed struct {
+		Calls []struct {
+			Name       string          `json:"name"`
+			Arguments  json.RawMessage `json:"arguments"`
+			Result     string          `json:"result"`
+			Error      string          `json:"error"`
+			Canceled   bool            `json:"canceled"`
+			DurationMs int64           `json:"durationMs"`
+		} `json:"calls"`
+	}
+	if json.Unmarshal([]byte(text), &parsed) != nil || len(parsed.Calls) == 0 {
+		return nil
+	}
+	calls := make([]Call, 0, len(parsed.Calls))
+	for _, call := range parsed.Calls {
+		calls = append(calls, Call{
+			Name:       call.Name,
+			Args:       string(call.Arguments),
+			Text:       call.Result,
+			Failed:     call.Error != "",
+			Canceled:   call.Canceled,
+			DurationMs: call.DurationMs,
+		})
+		if call.Error != "" {
+			calls[len(calls)-1].Text = call.Error
+		}
+	}
+	return calls
+}
+
+// codemodeObject returns the result object a codemode call returned, or "" when
+// the result is not the codemode envelope.
+func codemodeObject(text string) string {
+	var parsed struct {
+		Result json.RawMessage `json:"result"`
+		Calls  json.RawMessage `json:"calls"`
+	}
+	if json.Unmarshal([]byte(text), &parsed) != nil || len(parsed.Result) == 0 {
+		return ""
+	}
+	return string(parsed.Result)
+}
+
+// childrenOf returns the expanded body of the row's visible calls, one tree
+// line each with its result indented under it. A single call draws its summary
+// line and result too, so the expanded row always shows the same call line the
+// group does.
+func childrenOf(in Input, colors *uikit.Colors, calls []Call) []ranch.Element {
+	if len(calls) == 0 {
+		return nil
+	}
+	out := make([]ranch.Element, 0, len(calls)*2)
+	for i, call := range calls {
 		glyph := "├"
-		if i == len(in.Calls)-1 {
+		if i == len(calls)-1 {
 			glyph = "└"
 		}
 		spans := []ranch.Span{{Text: glyph + " ", Style: ranch.TextStyle{Color: colors.Dim}}}
-		spans = append(spans, callSpansFor(in.registry(), in.renderContext(colors), call.Name, call.Args)...)
-		spans = append(spans, callMetaSpans(call, colors)...)
-		out = append(out, ranch.Spans{Lines: [][]ranch.Span{spans}, Wrap: true})
+		spans = append(spans, callSpansFor(in.registry(), colors, call.Name, call.Args)...)
+		spans = append(spans, callMetaSpans(in.registry(), call, colors)...)
+		out = append(out, lineOf(spans))
+		if result := callResult(in, call, colors); len(result) > 0 {
+			out = append(out, ranch.Box{
+				Style:    resultBoxStyle(colors, i < len(calls)-1),
+				Children: result,
+			})
+		}
 	}
 	return out
 }
 
-// callMetaSpans draws a call's diff stats or error and its duration in dim
-// text.
-func callMetaSpans(call Call, colors *uikit.Colors) []ranch.Span {
+// resultBoxStyle indents a call's result under the call name. A call that
+// more calls follow draws a dim left bar so its result reads as still open;
+// the last call closes the branch, so its result sits plain.
+func resultBoxStyle(colors *uikit.Colors, more bool) ranch.BoxStyle {
+	style := ranch.BoxStyle{Flex: ranch.StyleFlexCol, Padding: ranch.Padding{Left: treeIndent}}
+	if more {
+		style.Border = ranch.BorderStyleCustom{Left: true, Vertical: '│'}
+		style.Color = colors.BorderSubtle
+	}
+	return style
+}
+
+// treeIndent is the columns a call's result sits in, lining it up under the
+// call name after the two-cell tree glyph.
+const treeIndent = 2
+
+// callResult draws one call's body, using its renderer when the tool has one
+// and the raw result otherwise.
+func callResult(in Input, call Call, colors *uikit.Colors) []ranch.Element {
+	if renderer, ok := in.registry().Lookup(call.Name); ok && renderer.Result != nil {
+		if body := renderer.Result(View(colors), json.RawMessage(call.Args), call.Text); len(body) > 0 {
+			return body
+		}
+	}
+	if call.Text == "" {
+		return nil
+	}
+	return []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: call.Text}}
+}
+
+// callMetaSpans draws a call's summary in the parent group's header: whatever
+// the tool's own RenderMeta draws, then its failure or cancel and duration.
+func callMetaSpans(registry *Registry, call Call, colors *uikit.Colors) []ranch.Span {
 	var spans []ranch.Span
-	if added, removed, ok := callDiff(call.Name, call.Args); ok {
-		if added > 0 {
-			spans = append(spans, ranch.Span{Text: " +" + strconv.Itoa(added), Style: ranch.TextStyle{Color: colors.Success}})
-		}
-		if removed > 0 {
-			spans = append(spans, ranch.Span{Text: " -" + strconv.Itoa(removed), Style: ranch.TextStyle{Color: colors.Danger}})
-		}
+	if renderer, ok := registry.Lookup(call.Name); ok && renderer.Meta != nil {
+		spans = append(spans, renderer.Meta(View(colors), json.RawMessage(call.Args), call.Text)...)
 	}
 	switch {
 	case call.Failed && call.Text != "":
-		spans = append(spans, ranch.Span{Text: " " + oneLine(call.Text), Style: ranch.TextStyle{Color: colors.Danger}})
+		spans = append(spans, ranch.Span{Text: " · " + strings.Join(strings.Fields(call.Text), " "), Style: ranch.TextStyle{Color: colors.Danger}})
 	case call.Canceled:
-		spans = append(spans, ranch.Span{Text: " canceled", Style: ranch.TextStyle{Color: colors.Warning}})
+		spans = append(spans, ranch.Span{Text: " · canceled", Style: ranch.TextStyle{Color: colors.Warning}})
 	}
 	if call.DurationMs > 0 {
 		spans = append(spans, ranch.Span{Text: " · " + FormatDuration(call.DurationMs), Style: ranch.TextStyle{Color: colors.Dim}})
@@ -430,7 +518,7 @@ func FormatDuration(ms int64) string {
 // the raw arguments and result text when the tool has none.
 func (in Input) bodyElements(colors *uikit.Colors) []ranch.Element {
 	if renderer, ok := in.registry().Lookup(in.Name); ok && renderer.Result != nil {
-		if body := renderer.Result(in.renderContext(colors), json.RawMessage(in.Args), in.Text); len(body) > 0 {
+		if body := renderer.Result(View(colors), json.RawMessage(in.Args), in.Text); len(body) > 0 {
 			return body
 		}
 	}

@@ -142,7 +142,10 @@ func (t *shellFunction) Definition() tools.FunctionDefinition {
 			protocol.Optional("timeout", "Timeout in seconds. Omit for no timeout.", protocol.Integer()),
 			protocol.Optional("background", "Start the command in the background and return an id for shell_output.", protocol.Boolean()),
 		},
-		Returns: resultValue(),
+		Returns:      resultValue(),
+		RenderCall:   RenderCall,
+		RenderResult: RenderResult,
+		RenderMeta:   RenderMeta,
 	}
 }
 
@@ -154,7 +157,10 @@ func (t *outputFunction) Definition() tools.FunctionDefinition {
 		Parameters: []protocol.Property{
 			protocol.Required("id", "Id returned by shell when the command was started in the background.", protocol.String()),
 		},
-		Returns: resultValue(),
+		Returns:      resultValue(),
+		RenderCall:   RenderOutputCall,
+		RenderResult: RenderResult,
+		RenderMeta:   RenderMeta,
 	}
 }
 
@@ -166,7 +172,10 @@ func (t *killFunction) Definition() tools.FunctionDefinition {
 		Parameters: []protocol.Property{
 			protocol.Required("id", "Id returned by shell when the command was started in the background.", protocol.String()),
 		},
-		Returns: resultValue(),
+		Returns:      resultValue(),
+		RenderCall:   RenderKillCall,
+		RenderResult: RenderResult,
+		RenderMeta:   RenderMeta,
 	}
 }
 

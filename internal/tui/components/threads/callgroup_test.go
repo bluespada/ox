@@ -47,7 +47,7 @@ func TestShouldRenderRunningHeaderWhenACallIsStillRunning(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 6})
 	defer h.Close()
 
-	if !h.WaitText("• Running Shell ls (ctrl+o to expand)") {
+	if !waitHeader(h, "• Running Shell (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the running header with the command", h.Text())
 	}
 }
@@ -60,7 +60,7 @@ func TestShouldRenderDoneGroupHeaderWithDiffTotals(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 6})
 	defer h.Close()
 
-	if !h.WaitText("• Ran Read, Edit +2 -1 (ctrl+o to expand)") {
+	if !waitHeader(h, "• Ran Read, Edit · 2 calls (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the ran header with diff totals", h.Text())
 	}
 }
@@ -80,7 +80,7 @@ func TestShouldDrawTreeLinesForEachCallWhenGroupExpanded(t *testing.T) {
 	if !h.WaitText("├ Shell ls · 30ms") {
 		t.Fatalf("screen = %q, want the first call on a tree branch", screen)
 	}
-	if !h.WaitText("└ Read a.go missing · 1.5s") {
+	if !h.WaitText("└ Read a.go · 1 line · missing · 1.5s") {
 		t.Fatalf("screen = %q, want the last call on the closing branch", screen)
 	}
 }
@@ -93,7 +93,7 @@ func TestShouldHideTheCodemodeWrapperInAGroupHeader(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 6})
 	defer h.Close()
 
-	if !h.WaitText("• Ran Shell ls (ctrl+o to expand)") {
+	if !waitHeader(h, "• Ran Shell (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want only the invoked function in the header", h.Text())
 	}
 }

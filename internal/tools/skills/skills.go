@@ -67,6 +67,8 @@ func (t *searchFunction) Definition() tools.FunctionDefinition {
 			protocol.Optional("description", "Skill description.", protocol.String()),
 			protocol.Required("path", "Path to the skill file.", protocol.String()),
 		)),
+		RenderCall:   RenderSearchCall,
+		RenderResult: RenderSearchResult,
 	}
 }
 
@@ -78,7 +80,9 @@ func (t *readFunction) Definition() tools.FunctionDefinition {
 		Parameters: []protocol.Property{
 			protocol.Required("name", "Skill name returned by skills_search.", protocol.String()),
 		},
-		Returns: protocol.String(),
+		Returns:      protocol.String(),
+		RenderCall:   RenderReadCall,
+		RenderResult: RenderReadResult,
 	}
 }
 

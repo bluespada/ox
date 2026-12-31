@@ -69,7 +69,10 @@ func TestShouldDrawSkillNamesAndDescriptionsWhenSearchResultExpanded(t *testing.
 
 func TestShouldDrawScriptSourceAndOutputWhenCodemodeResultExpanded(t *testing.T) {
 	screen := expandedScreen(t, "codemode", `{"code":"1 + 1","status":"calc"}`, "2")
-	if !strings.Contains(screen, " 1 + 1") || !strings.Contains(screen, " 2") {
-		t.Fatalf("screen = %q, want the script source and its output", screen)
+	if strings.Contains(screen, " 1 + 1") {
+		t.Fatalf("screen = %q, want the script source left out of the body", screen)
+	}
+	if !strings.Contains(screen, " 2") {
+		t.Fatalf("screen = %q, want the script output", screen)
 	}
 }

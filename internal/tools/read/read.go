@@ -42,7 +42,10 @@ func (t *ReadFunction) Definition() tools.FunctionDefinition {
 			protocol.Optional("offset", "Line number to start reading from (1-indexed).", protocol.Integer()),
 			protocol.Optional("limit", "Maximum number of lines to read.", protocol.Integer()),
 		},
-		Returns: protocol.String(),
+		Returns:      protocol.String(),
+		RenderCall:   Call,
+		RenderResult: Result,
+		RenderMeta:   Meta,
 	}
 }
 

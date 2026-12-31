@@ -29,7 +29,7 @@ func TestShouldRenderTheToolRowAsRanCallsWithExpandHint(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 80, Height: 10})
 	defer h.Close()
 
-	if !h.WaitText("• Read, Shell (ctrl+o to expand)") {
+	if !waitHeader(h, "• Ran Read, Shell · 2 calls (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the functions the codemode call invokes", h.Text())
 	}
 }
@@ -77,7 +77,7 @@ func TestShouldClipTheToolRowAndExpandItOnCtrlO(t *testing.T) {
 	h := rentest.Render(t, pane, rentest.Size{Width: 40, Height: 10})
 	defer h.Close()
 
-	if !h.WaitText("• Shell") {
+	if !h.WaitText("• Ran Shell") {
 		t.Fatalf("screen = %q, want the tool row", h.Text())
 	}
 	if strings.Contains(h.Text(), "TAIL") {

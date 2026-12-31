@@ -1,6 +1,12 @@
 package tools
 
-import "github.com/bluespada/ox/internal/protocol"
+import (
+	"encoding/json"
+
+	"github.com/bluespada/ranch"
+
+	"github.com/bluespada/ox/internal/protocol"
+)
 
 // FunctionDefinition is one callable function exposed to an agent inside the
 // codemode VM.
@@ -20,6 +26,14 @@ type FunctionDefinition struct {
 	Returns protocol.Value `json:"returns"`
 	// Examples are agent-facing usage examples.
 	Examples []Example `json:"examples,omitempty"`
+	// RenderCall draws the runs shown for one call after the row's bullet.
+	RenderCall func(View, json.RawMessage) []ranch.Span `json:"-"`
+	// RenderResult draws the expanded body of one call from its arguments and
+	// result text.
+	RenderResult func(View, json.RawMessage, string) []ranch.Element `json:"-"`
+	// RenderMeta draws the summary of one call shown in the parent group's
+	// header, such as its diff stats, line count, or timeout.
+	RenderMeta func(View, json.RawMessage, string) []ranch.Span `json:"-"`
 }
 
 // Example is one agent-facing usage example.

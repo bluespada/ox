@@ -57,7 +57,10 @@ func (t *EditFunction) Definition() tools.FunctionDefinition {
 			protocol.Required("oldText", "Exact text to replace. It must occur exactly once in the file.", protocol.String()),
 			protocol.Required("newText", "Replacement text.", protocol.String()),
 		},
-		Returns: protocol.String(),
+		Returns:      protocol.String(),
+		RenderCall:   Call,
+		RenderResult: Result,
+		RenderMeta:   Meta,
 	}
 }
 
@@ -70,7 +73,10 @@ func (t *PatchFunction) Definition() tools.FunctionDefinition {
 			protocol.Required("path", "Path to the file to patch (relative or absolute).", protocol.String()),
 			protocol.Required("patch", "Unified diff text with @@ -start,count +start,count @@ hunk headers.", protocol.String()),
 		},
-		Returns: protocol.String(),
+		Returns:      protocol.String(),
+		RenderCall:   PatchCall,
+		RenderResult: PatchResult,
+		RenderMeta:   PatchMeta,
 	}
 }
 

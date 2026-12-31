@@ -11,10 +11,10 @@ func renderedHeader(t *testing.T, name, args string) string {
 	el := Render(Input{Name: name, Args: args}, testColors())
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
-	if !h.WaitText("(ctrl+o to expand)") {
+	if !waitText(t, h, "(ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want a tool header", h.Text())
 	}
-	return h.Text()
+	return collapseSpaces(h.Text())
 }
 
 func TestShouldRenderReadWithPathWhenCallHasNoRange(t *testing.T) {

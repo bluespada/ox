@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bluespada/ranch"
@@ -8,6 +9,23 @@ import (
 	"github.com/bluespada/ranch-ui-kit/components"
 	"github.com/bluespada/ranch/pkg/rentest"
 )
+
+// collapseSpaces keeps each line and joins its runs of spaces into one, so a
+// header expectation reads without counting the padding the right-aligned hint
+// adds.
+func collapseSpaces(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = strings.Join(strings.Fields(line), " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// waitText waits for want on screen with spaces collapsed.
+func waitText(t *testing.T, h *rentest.Handle, want string) bool {
+	t.Helper()
+	return h.WaitFor(func() bool { return strings.Contains(collapseSpaces(h.Text()), collapseSpaces(want)) })
+}
 
 type testHost struct {
 	el ranch.Element
@@ -30,8 +48,8 @@ func testColors() *uikit.Colors {
 func TestShouldListUniqueCodemodeFunctionsFromCode(t *testing.T) {
 	code := "const s = \"read('x')\"; await edit_patch({}); await read('a'); await read('b'); x.write('c')"
 	registry := NewRegistry()
-	registry.Register("read", Renderer{})
-	registry.Register("edit_patch", Renderer{})
+	registry.RegisterRenderer("read", Renderer{})
+	registry.RegisterRenderer("edit_patch", Renderer{})
 	got := codemodeCalls(code, registry)
 	want := []string{"edit_patch", "read"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
@@ -58,7 +76,7 @@ func TestShouldRenderToolHeaderWithCallsAndExpandHint(t *testing.T) {
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
 
-	if !h.WaitText("• Shell ls (ctrl+o to expand)") {
+	if !waitText(t, h, "• Shell ls (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the collapsed tool header", h.Text())
 	}
 }
@@ -68,7 +86,7 @@ func TestShouldRenderToolHeaderWithCollapseHintWhenExpanded(t *testing.T) {
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 4})
 	defer h.Close()
 
-	if !h.WaitText("• Shell ls (ctrl+o to collapse)") || !h.WaitText("ls") {
+	if !waitText(t, h, "• Shell ls (ctrl+o to collapse)") || !waitText(t, h, "ls") {
 		t.Fatalf("screen = %q, want the collapse hint and the raw arguments", h.Text())
 	}
 }
@@ -78,7 +96,7 @@ func TestShouldMarkFailedToolHeader(t *testing.T) {
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
 
-	if !h.WaitText("• Shell failed (ctrl+o to expand)") {
+	if !waitText(t, h, "• Shell failed (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the failed suffix", h.Text())
 	}
 }
@@ -104,7 +122,7 @@ func TestShouldRenderCodemodeCallsInTheToolRow(t *testing.T) {
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 2})
 	defer h.Close()
 
-	if !h.WaitText("• Read, Shell (ctrl+o to expand)") {
+	if !waitText(t, h, "• Ran Read, Shell · 2 calls (ctrl+o to expand)") {
 		t.Fatalf("screen = %q, want the invoked codemode functions", h.Text())
 	}
 }

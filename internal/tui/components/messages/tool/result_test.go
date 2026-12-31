@@ -6,13 +6,15 @@ import (
 
 	"github.com/bluespada/ranch"
 	"github.com/bluespada/ranch/pkg/rentest"
+
+	"github.com/bluespada/ox/internal/tools"
 )
 
 func TestShouldRenderResultBodyFromRendererWhenExpanded(t *testing.T) {
 	registry := NewRegistry()
-	registry.Register("body_probe", Renderer{
-		Call: func(RenderContext, json.RawMessage) []ranch.Span { return nil },
-		Result: func(RenderContext, json.RawMessage, string) []ranch.Element {
+	registry.RegisterRenderer("body_probe", Renderer{
+		Call: func(tools.View, json.RawMessage) []ranch.Span { return nil },
+		Result: func(tools.View, json.RawMessage, string) []ranch.Element {
 			return []ranch.Element{ranch.Text{Child: "BodyFromRenderer"}}
 		},
 	})
@@ -30,8 +32,8 @@ func TestShouldRenderResultBodyFromRendererWhenExpanded(t *testing.T) {
 
 func TestShouldFallBackToRawDetailsWhenResultRendererIsNil(t *testing.T) {
 	registry := NewRegistry()
-	registry.Register("body_probe", Renderer{
-		Call: func(RenderContext, json.RawMessage) []ranch.Span { return nil },
+	registry.RegisterRenderer("body_probe", Renderer{
+		Call: func(tools.View, json.RawMessage) []ranch.Span { return nil },
 	})
 	el := Render(Input{Name: "body_probe", Args: "{}", Text: "raw", Expanded: true, Renderers: registry}, testColors())
 	h := rentest.Render(t, testHost{el: el}, rentest.Size{Width: 60, Height: 6})
@@ -44,9 +46,9 @@ func TestShouldFallBackToRawDetailsWhenResultRendererIsNil(t *testing.T) {
 
 func TestShouldNotRenderResultBodyWhenCollapsed(t *testing.T) {
 	registry := NewRegistry()
-	registry.Register("body_probe", Renderer{
-		Call: func(RenderContext, json.RawMessage) []ranch.Span { return nil },
-		Result: func(RenderContext, json.RawMessage, string) []ranch.Element {
+	registry.RegisterRenderer("body_probe", Renderer{
+		Call: func(tools.View, json.RawMessage) []ranch.Span { return nil },
+		Result: func(tools.View, json.RawMessage, string) []ranch.Element {
 			return []ranch.Element{ranch.Text{Child: "BodyFromRenderer"}}
 		},
 	})

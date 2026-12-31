@@ -40,7 +40,10 @@ func (t *WriteFunction) Definition() tools.FunctionDefinition {
 			protocol.Required("path", "Path to the file to write (relative or absolute).", protocol.String()),
 			protocol.Required("content", "Content to write to the file.", protocol.String()),
 		},
-		Returns: protocol.String(),
+		Returns:      protocol.String(),
+		RenderCall:   Call,
+		RenderResult: Result,
+		RenderMeta:   Meta,
 	}
 }
 
