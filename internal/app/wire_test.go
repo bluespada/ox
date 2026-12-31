@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/network/daemon"
 )
 
 func TestShouldWireLocalConnectionWhenSettingsDisableDaemon(t *testing.T) {
@@ -44,9 +45,11 @@ func TestShouldMapDaemonSettingsIntoStartOptions(t *testing.T) {
 	snapshot := &config.Snapshot{Settings: &config.Settings{Daemon: &config.Daemon{Type: config.DaemonIPC, Port: 9100}}}
 	app := NewApp(&Options{})
 	got := app.daemonOptions(snapshot)
-	want := DaemonOptions{Mode: config.DaemonIPC, Port: 9100}
-	if got != want {
-		t.Fatalf("daemonOptions() = %+v, want %+v", got, want)
+	if got.Mode != config.DaemonIPC || got.Port != 9100 {
+		t.Fatalf("daemonOptions() = %+v, want ipc/9100", got)
+	}
+	if got.Factory == nil {
+		t.Fatal("daemonOptions() Factory = nil, want event server factory")
 	}
 	fallback := app.daemonOptions(nil)
 	if fallback.Mode != config.DaemonIPC || fallback.Port != config.DefaultDaemonPort {
@@ -55,8 +58,8 @@ func TestShouldMapDaemonSettingsIntoStartOptions(t *testing.T) {
 }
 
 func TestShouldRejectUDPBeforeSpawningDaemon(t *testing.T) {
-	err := startDaemon(context.Background(), &DaemonOptions{Mode: config.DaemonUDP})
-	if !errors.Is(err, ErrDaemonUDPUnimplemented) {
+	err := Daemon(context.Background(), daemon.Start, &daemon.Options{Mode: config.DaemonUDP})
+	if !errors.Is(err, daemon.ErrUDPUnimplemented) {
 		t.Fatalf("startDaemon(udp) error = %v, want ErrDaemonUDPUnimplemented", err)
 	}
 }

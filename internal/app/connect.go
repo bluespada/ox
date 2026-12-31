@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"net"
 
 	"github.com/bluespada/ox/internal/logger"
+	"github.com/bluespada/ox/internal/network/daemon"
 	"github.com/bluespada/ox/internal/network/ipc"
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/util/resolve"
@@ -25,7 +27,7 @@ type connection struct {
 // dialDaemon attaches to the ipc daemon. When allowStart is set it starts the
 // daemon in its own detached foreground serve process if none is listening;
 // reconnect dials pass false.
-func dialDaemon(ctx context.Context, opts *DaemonOptions, allowStart bool) (*transport.Client, error) {
+func dialDaemon(ctx context.Context, opts *daemon.Options, allowStart bool) (*transport.Client, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -33,12 +35,12 @@ func dialDaemon(ctx context.Context, opts *DaemonOptions, allowStart bool) (*tra
 	if err != nil {
 		return nil, err
 	}
-	if pingDaemon(ctx, resolver) != nil {
+	if daemon.Ping(ctx, resolver) != nil {
 		if !allowStart {
-			return nil, ErrDaemonNotRunning
+			return nil, daemon.ErrNotRunning
 		}
 		connectLog.Infof("daemon not listening, starting mode=%s port=%d", opts.Mode, opts.Port)
-		if err := startDaemon(ctx, opts); err != nil && !errors.Is(err, ErrDaemonRunning) {
+		if err := daemon.Daemon(ctx, daemon.Start, opts); err != nil && !errors.Is(err, daemon.ErrRunning) {
 			connectLog.Warnf("start daemon: %v", err)
 			return nil, err
 		}
@@ -50,4 +52,9 @@ func dialDaemon(ctx context.Context, opts *DaemonOptions, allowStart bool) (*tra
 	}
 	connectLog.Infof("connected socket=%s", resolver.Socket())
 	return transport.NewClient(conn), nil
+}
+
+// eventServerFactory builds the foreground daemon server on listener.
+func eventServerFactory(ctx context.Context, listener net.Listener) (daemon.Server, error) {
+	return newEventServer(ctx, listener, &Options{})
 }

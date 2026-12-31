@@ -4,39 +4,65 @@ import (
 	"context"
 	"net"
 	"sync"
+	"time"
 
+	"github.com/bluespada/ox/internal/core/agent"
+	"github.com/bluespada/ox/internal/logger"
+	"github.com/bluespada/ox/internal/protocol"
+	oxruntime "github.com/bluespada/ox/internal/runtime"
 	"github.com/bluespada/ox/internal/transport"
 )
 
-// eventServer is the process's event service: one hub, one agent pool over the
-// runtime service, and the ttrpc server exposing them. The daemon and the
-// embedded run both build it; only the listener, the dialer, and the caller
-// that shuts it down differ.
+// hubAdapter adapts *transport.Hub to agent.Hub.
+type hubAdapter struct{ hub *transport.Hub }
+
+func (a hubAdapter) Publish(env *protocol.Envelope) uint64 { return a.hub.Publish(env) }
+func (a hubAdapter) Seq(channel protocol.Channel) uint64   { return a.hub.Seq(channel) }
+func (a hubAdapter) Subscribe(req protocol.SubscribeRequest) (<-chan protocol.Envelope, func()) {
+	return a.hub.Subscribe(req)
+}
+func (a hubAdapter) Subscribers(channel protocol.Channel, sessionID string) int {
+	return a.hub.Subscribers(channel, sessionID)
+}
+
+// eventServer is the process's event service: one hub, one agent registry,
+// and the ttrpc server exposing them. The daemon and the embedded run both
+// build it; only the listener, the dialer, and the caller that shuts it
+// down differ.
 type eventServer struct {
-	rt       *runtimeService
+	registry *agent.Registry
+	manager  *oxruntime.Manager
 	hub      *transport.Hub
-	pool     *agentPool
 	server   *transport.Server
 	stopLogs func()
 	closeOne sync.Once
 }
 
 // newEventServer builds and registers the event service on listener. It owns
-// no working directory: each session carries the cwd its client sent.
-// The caller owns the listener and calls Shutdown once.
+// no working directory: each session carries the cwd its client sent. The
+// caller owns the listener and calls Shutdown once.
 func newEventServer(ctx context.Context, listener net.Listener, opts *Options) (*eventServer, error) {
-	rt := newRuntimeService()
+	mgr := oxruntime.NewManager(0)
 	hub := transport.New()
-	pool := newAgentPool(ctx, hub, rt, opts)
+	noSession := false
+	if opts != nil {
+		noSession = opts.NoSession
+	}
+	registry := agent.NewRegistry(agent.RegistryDeps{
+		Ctx:       ctx,
+		Hub:       hubAdapter{hub},
+		NoSession: noSession,
+		Manager:   mgr,
+	})
 	server, err := transport.NewServer(listener, hub)
 	if err != nil {
-		pool.Close()
+		registry.Close()
 		hub.Close()
-		rt.shutdown()
+		_ = mgr.Close(nil)
 		return nil, err
 	}
-	server.RegisterActions(pool)
-	return &eventServer{rt: rt, hub: hub, pool: pool, server: server, stopLogs: streamLogsToHub(hub)}, nil
+	server.RegisterActions(registry)
+	return &eventServer{registry: registry, manager: mgr, hub: hub, server: server, stopLogs: streamLogsToHub(hub)}, nil
 }
 
 // Serve accepts connections until Shutdown or ctx ends.
@@ -48,10 +74,25 @@ func (s *eventServer) Shutdown() error {
 	var err error
 	s.closeOne.Do(func() {
 		err = s.server.Shutdown(nil) //nolint:staticcheck // nil waits on the server's bounded shutdown timeout
-		s.pool.Close()
-		s.rt.shutdown()
+		s.registry.Close()
+		_ = s.manager.Close(nil)
 		s.stopLogs()
 		s.hub.Close()
 	})
 	return err
+}
+
+// streamLogsToHub installs a logger observer that publishes every daemon log
+// record on the logs channel. The returned function removes the observer.
+func streamLogsToHub(hub *transport.Hub) func() {
+	return logger.Observe(func(level, scope, message string) {
+		ev := protocol.Envelope{Channel: protocol.ChannelLogs, Topic: protocol.TopicLogLine}
+		marshaled := ev.Marshal(protocol.LogLine{
+			Time:    time.Now(),
+			Level:   level,
+			Scope:   scope,
+			Message: message,
+		})
+		hub.Publish(&marshaled)
+	})
 }

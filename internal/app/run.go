@@ -11,6 +11,8 @@ import (
 	"github.com/bluespada/ox/internal/config"
 	"github.com/bluespada/ox/internal/logger"
 	"github.com/bluespada/ox/internal/network"
+	"github.com/bluespada/ox/internal/network/daemon"
+	"github.com/bluespada/ox/internal/pprof"
 	"github.com/bluespada/ox/internal/protocol"
 	"github.com/bluespada/ox/internal/transport"
 	"github.com/bluespada/ox/internal/tui"
@@ -28,6 +30,13 @@ func resolveCWD(cwd string) (string, error) {
 		return "", fmt.Errorf("app: working directory: %w", err)
 	}
 	return dir, nil
+}
+
+func startPprof(port int) (func(), error) {
+	if port == 0 {
+		return func() {}, nil
+	}
+	return pprof.Start(port)
 }
 
 // Run orchestrates the app services, connects the event client, and finally
@@ -49,7 +58,7 @@ func (a *App) Run() error {
 	if err != nil {
 		return err
 	}
-	daemon := a.opts.DaemonEnabled(snapshot.Settings)
+	daemonOn := a.opts.DaemonEnabled(snapshot.Settings)
 	model, effort := a.opts.Model, a.opts.Effort
 	if snapshot != nil && snapshot.Settings != nil {
 		if model == "" {
@@ -60,7 +69,7 @@ func (a *App) Run() error {
 		}
 	}
 	tuistate.UI.Set(tuistate.UIState{CWD: cwd, Model: model, Effort: effort})
-	conn, err := a.wire(ctx, cwd, daemon, snapshot)
+	conn, err := a.wire(ctx, cwd, daemonOn, snapshot)
 	if err != nil {
 		return err
 	}
@@ -68,7 +77,7 @@ func (a *App) Run() error {
 	if a.opts.Models {
 		return printModels(ctx, conn, cwd, a.opts.NoSession, os.Stdout)
 	}
-	runLog.Infof("attach cwd=%s daemon=%t", cwd, daemon)
+	runLog.Infof("attach cwd=%s daemon=%t", cwd, daemonOn)
 	return tui.NewTUI(&tui.Options{
 		Config:    snapshot,
 		Dial:      conn.Dial,
@@ -81,8 +90,7 @@ func (a *App) Run() error {
 }
 
 // printModels asks the server for the configured models and prints each ref
-// with the effort levels it restricts to. It goes through the same transport
-// client as the screen, so --no-daemon and daemon mode answer alike.
+// with the effort levels it restricts to.
 func printModels(ctx context.Context, conn connection, cwd string, noSession bool, w io.Writer) error {
 	client, err := conn.Dial(ctx)
 	if err != nil {
@@ -108,12 +116,9 @@ func printModels(ctx context.Context, conn connection, cwd string, noSession boo
 }
 
 // wire starts the local services when the daemon is disabled by --no-daemon
-// or by settings, otherwise attaches to the daemon. The daemon dialer starts
-// the daemon on first attach when no socket is listening.
-// cwd is the client's launch directory; the server never reads it, each
-// session request carries it.
-func (a *App) wire(_ context.Context, _ string, daemon bool, snapshot *config.Snapshot) (connection, error) {
-	if !daemon {
+// or by settings, otherwise attaches to the daemon.
+func (a *App) wire(_ context.Context, _ string, daemonOn bool, snapshot *config.Snapshot) (connection, error) {
+	if !daemonOn {
 		return a.wireLocal()
 	}
 	daemonOpts := a.daemonOptions(snapshot)
@@ -124,15 +129,21 @@ func (a *App) wire(_ context.Context, _ string, daemon bool, snapshot *config.Sn
 	}, nil
 }
 
-// daemonOptions maps the settings daemon mode and port onto the daemon the app
-// spawns on first attach.
-func (a *App) daemonOptions(snapshot *config.Snapshot) DaemonOptions {
-	opts := DaemonOptions{Mode: config.DaemonIPC, Port: config.DefaultDaemonPort}
+// daemonOptions maps the settings daemon mode and port onto the daemon the
+// app spawns on first attach.
+func (a *App) daemonOptions(snapshot *config.Snapshot) daemon.Options {
+	opts := daemon.Options{Mode: config.DaemonIPC, Port: config.DefaultDaemonPort, Factory: eventServerFactory}
 	if snapshot != nil && snapshot.Settings != nil {
 		opts.Mode = snapshot.Settings.Daemon.Mode()
 		opts.Port = snapshot.Settings.Daemon.PortValue()
 	}
 	return opts
+}
+
+// DaemonOptionsFromSnapshot exposes daemonOptions for tests and the cli
+// wiring that needs the same mapping.
+func (a *App) DaemonOptionsFromSnapshot(snapshot *config.Snapshot) daemon.Options {
+	return a.daemonOptions(snapshot)
 }
 
 func (a *App) wireLocal() (connection, error) {
