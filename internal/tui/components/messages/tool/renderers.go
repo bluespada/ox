@@ -9,6 +9,8 @@ import (
 
 	"github.com/bluespada/ox/internal/tools"
 	"github.com/bluespada/ox/internal/tools/edit"
+	"github.com/bluespada/ox/internal/tools/find"
+	"github.com/bluespada/ox/internal/tools/grep"
 	"github.com/bluespada/ox/internal/tools/read"
 	"github.com/bluespada/ox/internal/tools/shell"
 	"github.com/bluespada/ox/internal/tools/skills"
@@ -43,6 +45,8 @@ func builtinDefinitions() []tools.FunctionDefinition {
 	functions = append(functions, write.New("")...)
 	functions = append(functions, edit.New("")...)
 	functions = append(functions, shell.New("", "")...)
+	functions = append(functions, find.New("")...)
+	functions = append(functions, grep.New("")...)
 	functions = append(functions, skills.New(nil)...)
 	definitions := make([]tools.FunctionDefinition, 0, len(functions))
 	for _, function := range functions {
