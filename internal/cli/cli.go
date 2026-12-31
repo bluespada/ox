@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bluespada/ox/internal/app"
+	daemonpkg "github.com/bluespada/ox/internal/network/daemon"
 )
 
 // DefaultDebugPprofPort is used when --debug-pprof is passed without a value.
@@ -468,7 +469,7 @@ func New(version string, run func(ctx context.Context, cmd *Command, opts Option
 	flags.BoolVarP(&opts.NoDaemon, "no-daemon", "d", false, "run in-process without the daemon")
 	flags.ResumeVar(&opts.ResumeID, "resume")
 	cmd.AddCommand(NewDaemonCommand(func(ctx context.Context, action string, daemon DaemonOptions) error {
-		return app.Daemon(ctx, action, &app.DaemonOptions{Mode: daemon.Mode, Port: daemon.Port, Follow: daemon.Follow, LogLevel: daemon.LogLevel, DebugPprof: daemon.DebugPprof})
+		return app.Daemon(ctx, action, &daemonpkg.Options{Mode: daemon.Mode, Port: daemon.Port, Follow: daemon.Follow, LogLevel: daemon.LogLevel, DebugPprof: daemon.DebugPprof, FollowLogs: followDaemonLogs, PrintLogs: printDaemonLogs})
 	}))
 	return cmd
 }
