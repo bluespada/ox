@@ -2,6 +2,7 @@ package tool
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/bluespada/ranch"
@@ -21,6 +22,11 @@ func registerBuiltin(registry *Registry) {
 	for _, definition := range builtinDefinitions() {
 		registry.Register(definition)
 	}
+	registry.RegisterRenderer("tools_search", Renderer{
+		Call:   renderToolsSearchCall,
+		Result: renderToolsSearchResult,
+		Meta:   renderToolsSearchMeta,
+	})
 	registry.RegisterRenderer(CodemodeName, Renderer{
 		Call: func(view tools.View, args json.RawMessage) []ranch.Span {
 			return renderCodemode(view, registry, args)
@@ -43,6 +49,77 @@ func builtinDefinitions() []tools.FunctionDefinition {
 		definitions = append(definitions, function.Definition())
 	}
 	return definitions
+}
+
+// maxToolsSearchLines bounds the match lines a tools_search result draws.
+const maxToolsSearchLines = 4
+
+type toolsSearchHit struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Call        string `json:"call"`
+	Example     string `json:"example,omitempty"`
+}
+
+type toolsSearchArguments struct {
+	Query string `json:"query"`
+	Limit int    `json:"limit"`
+}
+
+// renderToolsSearchCall draws "ToolsSearch(query)".
+func renderToolsSearchCall(view tools.View, args json.RawMessage) []ranch.Span {
+	var parsed toolsSearchArguments
+	if err := json.Unmarshal(args, &parsed); err != nil || parsed.Query == "" {
+		return nil
+	}
+	return []ranch.Span{
+		{Text: "ToolsSearch", Style: ranch.TextStyle{Color: view.Colors.Foreground, Bold: true}},
+		{Text: " " + oneLine(parsed.Query), Style: ranch.TextStyle{Color: view.Colors.Muted}},
+	}
+}
+
+// renderToolsSearchResult draws up to maxToolsSearchLines hits as a bold
+// name and muted call signature. Hits past the limit collapse to one
+// "... N tools" line.
+func renderToolsSearchResult(view tools.View, _ json.RawMessage, text string) []ranch.Element {
+	var hits []toolsSearchHit
+	if err := json.Unmarshal([]byte(text), &hits); err != nil || len(hits) == 0 {
+		return nil
+	}
+	shown := hits[:min(len(hits), maxToolsSearchLines)]
+	out := make([]ranch.Element, 0, len(shown)+1)
+	for _, hit := range shown {
+		spans := []ranch.Span{{Text: hit.Name, Style: ranch.TextStyle{Color: view.Colors.Foreground, Bold: true}}}
+		if hit.Call != "" {
+			spans = append(spans, ranch.Span{Text: " " + oneLine(hit.Call), Style: ranch.TextStyle{Color: view.Colors.Muted}})
+		}
+		out = append(out, ranch.Spans{Lines: [][]ranch.Span{spans}, Wrap: true})
+	}
+	if len(hits) > maxToolsSearchLines {
+		label := strconv.Itoa(len(hits)-maxToolsSearchLines) + " tools"
+		if len(hits)-maxToolsSearchLines == 1 {
+			label = "1 tool"
+		}
+		out = append(out, ranch.Spans{Lines: [][]ranch.Span{{{Text: "... " + label, Style: ranch.TextStyle{Color: view.Colors.Dim}}}}, Wrap: true})
+	}
+	return out
+}
+
+// renderToolsSearchMeta draws the hit count of a tools_search result.
+func renderToolsSearchMeta(view tools.View, _ json.RawMessage, text string) []ranch.Span {
+	var hits []toolsSearchHit
+	if err := json.Unmarshal([]byte(text), &hits); err != nil || len(hits) == 0 {
+		return nil
+	}
+	label := strconv.Itoa(len(hits)) + " tools"
+	if len(hits) == 1 {
+		label = "1 tool"
+	}
+	return []ranch.Span{{Text: " · " + label, Style: ranch.TextStyle{Color: view.Colors.Dim}}}
+}
+
+func oneLine(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // renderCodemode draws the functions a codemode script invokes, each in bold

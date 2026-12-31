@@ -140,7 +140,8 @@ func searchableText(definition *tools.FunctionDefinition) string {
 }
 
 // ToolsSearchFunctionDefinition returns the definition of the built-in
-// tools_search opcode.
+// tools_search opcode. It carries no renderers: the tool row falls back to
+// its display name and raw result.
 func ToolsSearchFunctionDefinition() tools.FunctionDefinition {
 	return tools.FunctionDefinition{
 		Name:        ToolsSearchName,

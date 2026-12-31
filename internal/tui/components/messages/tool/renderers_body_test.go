@@ -76,3 +76,19 @@ func TestShouldDrawScriptSourceAndOutputWhenCodemodeResultExpanded(t *testing.T)
 		t.Fatalf("screen = %q, want the script output", screen)
 	}
 }
+func TestShouldDrawToolsSearchHitsWhenResultExpanded(t *testing.T) {
+	var result string
+	for i, name := range []string{"read", "write", "edit", "shell", "skills_read", "tools_search"} {
+		if i > 0 {
+			result += ","
+		}
+		result += `{"name":"` + name + `","call":"` + name + `(x)"}`
+	}
+	screen := expandedScreen(t, "tools_search", `{"query":"read"}`, "["+result+"]")
+	if !strings.Contains(screen, " read read(x)") || !strings.Contains(screen, "... 2 tools") {
+		t.Fatalf("screen = %q, want the first hits and the hidden-tools marker", screen)
+	}
+	if strings.Contains(screen, "skills_read(x)") {
+		t.Fatalf("screen = %q, want hits past four lines hidden", screen)
+	}
+}

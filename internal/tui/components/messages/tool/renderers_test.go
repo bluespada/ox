@@ -100,3 +100,9 @@ func TestShouldRenderSkillsReadWithNameWhenCallHasOne(t *testing.T) {
 		t.Fatalf("screen = %q, want the skills read header", got)
 	}
 }
+func TestShouldRenderToolsSearchWithQueryWhenCallHasOne(t *testing.T) {
+	got := renderedHeader(t, "tools_search", `{"query":"read file"}`)
+	if got != "• ToolsSearch read file (ctrl+o to expand)\n" {
+		t.Fatalf("screen = %q, want the tools search header", got)
+	}
+}
