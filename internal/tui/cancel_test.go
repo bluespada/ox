@@ -21,7 +21,6 @@ func TestShouldCancelTheRunningTurnOnEscape(t *testing.T) {
 		tuistate.View.Set(previousView)
 	})
 	tuistate.Indicator.Set(tuistate.IndicatorState{})
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = 0 })
 	mem, hub, server := startTestServer(t)
 	fake := newPoolFake()
 	fake.useHub(hub)
@@ -92,8 +91,8 @@ func TestShouldCloseTheCompletionMenuOnEscapeWithoutCancellingTheTurn(t *testing
 		t.Fatal("indicator inactive before Esc")
 	}
 
-	if !tuistate.View.Get().PaneOpen {
-		t.Fatal("PaneOpen = false while the completion menu is open, want true")
+	if !paneOpen(app) {
+		t.Fatal("paneOpen = false while the completion menu is open, want true")
 	}
 	// Even called directly, cancelTurn must refuse while the pane is open:
 	// the guard lives at the send site, not only in the keybind ordering.
@@ -104,8 +103,8 @@ func TestShouldCloseTheCompletionMenuOnEscapeWithoutCancellingTheTurn(t *testing
 	}
 
 	h.Key(ranch.KeyEsc)
-	if tuistate.View.Get().PaneOpen {
-		t.Fatal("PaneOpen = true after Esc closed the menu, want false")
+	if paneOpen(app) {
+		t.Fatal("paneOpen = true after Esc closed the menu, want false")
 	}
 	// A Kitty terminal reports a held Esc as KeyRepeat; the repeat must not
 	// fall through to turn-cancel now that the menu is closed.
@@ -115,11 +114,10 @@ func TestShouldCloseTheCompletionMenuOnEscapeWithoutCancellingTheTurn(t *testing
 		t.Fatal("Esc repeat was not consumed")
 	}
 	// A legacy terminal reports a held Esc as a second press, not KeyRepeat.
-	// Within the grace window after the pane closed, that press is still the
-	// same Esc and must not cancel.
-	// rentest settle takes seconds here, past any real grace window, so
-	// stamp the close as now to exercise the grace logic itself.
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = time.Now().UnixMilli() })
+	// Within the grace window after an Esc closed a pane, that press is still
+	// the same Esc and must not cancel. rentest settle can take longer than the
+	// window, so stamp the close as now to exercise the grace logic itself.
+	app.escClosedAt = time.Now()
 	if !app.handleKey(ranch.Key{Code: ranch.KeyEsc}) {
 		t.Fatal("second Esc press within the grace window was not consumed")
 	}
@@ -128,8 +126,8 @@ func TestShouldCloseTheCompletionMenuOnEscapeWithoutCancellingTheTurn(t *testing
 		t.Fatalf("Esc that closed the menu also canceled the turn: %v", got)
 	}
 
-	// With the pane closed, Esc cancels the turn as before.
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = 0 })
+	// With the pane closed and the grace window past, Esc cancels the turn.
+	app.escClosedAt = time.Time{}
 	h.Key(ranch.KeyEsc)
 	waitFor(t, "cancel sent after pane closed", func() bool {
 		return len(fake.canceledSessions()) == 1

@@ -116,7 +116,6 @@ func TestShouldCloseResumePickerOnEscape(t *testing.T) {
 	resetSessions(t)
 	previousView := tuistate.View.Get()
 	t.Cleanup(func() { tuistate.View.Set(previousView) })
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = 0 })
 	app := NewTUI(&Options{})
 	app.execCommand(protocol.TopicSessionsPicker, "")
 	if !tuistate.Sessions.Get().Open {

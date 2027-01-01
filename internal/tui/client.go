@@ -671,7 +671,7 @@ func (a *App) reload() {
 // that closes the pane must never cancel the turn: refuse here, at the send
 // site, whatever path reached cancelTurn.
 func (a *App) cancelTurn() {
-	if v := tuistate.View.Get(); v.PaneOpen || (v.PaneClosedMs != 0 && time.Now().UnixMilli()-v.PaneClosedMs < escGracePeriod.Milliseconds()) {
+	if paneOpen(a) {
 		return
 	}
 	go func() {

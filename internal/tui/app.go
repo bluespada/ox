@@ -54,6 +54,12 @@ type App struct {
 	mcpSeq        atomic.Uint64
 
 	indicatorCancel context.CancelFunc
+
+	// escClosedAt is when an Esc press last changed overlay state: closed a
+	// pane or moved a page. A repeat of that Esc inside escGracePeriod is the
+	// same physical press delivered twice by the terminal, so it is swallowed.
+	// Owned by handleKey.
+	escClosedAt time.Time
 }
 
 // indicatorTick is how often the indicator's elapsed clock advances.

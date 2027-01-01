@@ -21,7 +21,6 @@ const sessionsTimeout = 5 * time.Second
 // tabs never hits the server again.
 func (a *App) openResume(query string) {
 	a.closeCompletions()
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneOpen = true })
 	tuistate.Sessions.Update(func(s *tuistate.SessionsState) {
 		s.Open = true
 		s.Query = query
@@ -121,12 +120,6 @@ func (a *App) moveResume(delta int) {
 // closeResume hides the picker and gives the footer back to the status line.
 func (a *App) closeResume() {
 	a.sessionsSeq.Add(1)
-	tuistate.View.Update(func(s *tuistate.ViewState) {
-		if s.PaneOpen {
-			s.PaneClosedMs = time.Now().UnixMilli()
-		}
-		s.PaneOpen = false
-	})
 	tuistate.Sessions.Update(func(s *tuistate.SessionsState) {
 		s.Open = false
 		s.Items = nil

@@ -15,7 +15,6 @@ func TestShouldKeepTheEscCancelBindingClosedWhileTheCompletionMenuIsOpen(t *test
 		tuistate.View.Set(previousView)
 		tuistate.Indicator.Set(previousIndicator)
 	})
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = 0 })
 	app := NewTUI(&Options{})
 	app.Composer.Replace(0, 0, "/n")
 	app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())
@@ -75,7 +74,6 @@ func TestShouldNotCancelWhileTheResumePickerOwnsEscape(t *testing.T) {
 	})
 	previousView := tuistate.View.Get()
 	t.Cleanup(func() { tuistate.View.Set(previousView) })
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = 0 })
 	tuistate.Sessions.Set(tuistate.SessionsState{Open: true})
 	tuistate.Indicator.Set(tuistate.IndicatorState{Active: true})
 

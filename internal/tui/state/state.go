@@ -16,19 +16,14 @@ type UIState struct {
 // one field with ranch.Use(state.UI, func(s *state.UIState) string { ... }).
 var UI = ranch.NewStore(UIState{})
 
-// ViewState is the transcript display toggles plus whether an overlay pane
-// is open. ToolsExpanded draws each tool call row with its whole args or
-// result instead of the clipped one-line label; ShowReasoning draws settled
-// reasoning rows with their text instead of the "Thought for Ns" summary.
-// PaneOpen is true while a pane that owns Escape (the completion menu or the
-// resume picker) is open, so cancelTurn refuses to cancel the turn: the Esc
-// that closes the pane must never also cancel it. The app layer sets it in
-// openCompletions/closeCompletions and openResume/closeResume.
+// ViewState is the transcript display toggles. ToolsExpanded draws each tool
+// call row with its whole args or result instead of the clipped one-line label;
+// ShowReasoning draws settled reasoning rows with their text instead of the
+// "Thought for Ns" summary. Whether a pane owns the keyboard is derived from
+// that pane's own store, never stored here.
 type ViewState struct {
 	ToolsExpanded bool
 	ShowReasoning bool
-	PaneOpen      bool
-	PaneClosedMs  int64
 }
 
 // View is the package-level store for the transcript display toggles: Ctrl+O
