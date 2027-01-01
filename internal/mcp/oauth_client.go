@@ -56,6 +56,16 @@ func resolveCredential(store CredentialStore, cfg *config.MCPServer) (config.Cre
 	return store.ResolveCredential(legacyCredentialID(cfg), "")
 }
 
+// knownClient reads the client the stored sign-in was issued to, so a refresh
+// reuses it instead of registering a new one. Absence is the zero client.
+func knownClient(cfg *config.MCPServer, store CredentialStore) oauthClient {
+	cred, ok, err := resolveCredential(store, cfg)
+	if err != nil || !ok || cred.Type != config.TypeOAuth {
+		return oauthClient{}
+	}
+	return oauthClient{id: cred.ClientID, secret: cred.ClientSecret}
+}
+
 // oauthHandler serves one server's OAuth credentials to the transport. A 401
 // mid-session refreshes with the refresh token; a refresh that fails surfaces
 // as a sign-in requirement instead of a retry loop.
@@ -165,12 +175,18 @@ func (r *refreshingSource) Token() (*oauth2.Token, error) {
 	return credentialToken(&r.cred), nil
 }
 
+// refreshClient is the client the stored refresh token was issued to, falling
+// back to the handler's own registration when the credential carries none.
+func (r *refreshingSource) refreshClient() oauthClient {
+	return oauthClient{id: r.cred.ClientID, secret: r.cred.ClientSecret}
+}
+
 // refresh exchanges the refresh token for a fresh access token and stores it.
 func (r *refreshingSource) refresh(ctx context.Context) error {
 	if r.cred.Refresh == "" {
 		return fmt.Errorf("mcp: server %q: no refresh token", r.handler.cfg.Name)
 	}
-	meta, err := r.handler.discover(ctx)
+	meta, err := r.handler.discover(ctx, r.refreshClient())
 	if err != nil {
 		return err
 	}
@@ -188,6 +204,9 @@ func (r *refreshingSource) refresh(ctx context.Context) error {
 	if tok.Refresh == "" {
 		tok.Refresh = r.cred.Refresh
 	}
+	// Keep the client the tokens belong to: the next refresh needs the same
+	// client_id, and a credential saved before this field existed gains it here.
+	tok.ClientID, tok.ClientSecret = meta.clientID, meta.clientSecret
 	r.cred = tok
 	if r.handler.store != nil {
 		if err := r.handler.store.SaveCredential(credentialID(r.handler.cfg), &tok); err != nil {
@@ -198,12 +217,14 @@ func (r *refreshingSource) refresh(ctx context.Context) error {
 }
 
 // discover resolves and caches the authorization server metadata. A
-// configured authServerMetadataUrl is trusted instead of discovery.
-func (h *oauthHandler) discover(ctx context.Context) (*oauthMeta, error) {
+// configured authServerMetadataUrl is trusted instead of discovery. The
+// stored sign-in's client is reused, so a refresh sends the client_id the
+// refresh token was issued to.
+func (h *oauthHandler) discover(ctx context.Context, known oauthClient) (*oauthMeta, error) {
 	if h.meta != nil {
 		return h.meta, nil
 	}
-	meta, err := discoverOAuth(ctx, h.cfg, &challengeInfo{}, callbackURI(h.cfg), h.client)
+	meta, err := discoverOAuth(ctx, h.cfg, &challengeInfo{}, callbackURI(h.cfg), known, h.client)
 	if err != nil {
 		return nil, err
 	}

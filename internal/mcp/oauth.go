@@ -60,7 +60,7 @@ func SignInVerb(ctx context.Context, cfg *config.MCPServer, store CredentialStor
 		return SignInResult{Needed: false, Message: "the server did not ask for authorization"}, nil
 	}
 	logScope.Debugf("oauth challenge server=%q scope=%q has-resource-metadata=%t", cfg.Name, ch.scope, ch.resourceMetadata != "")
-	meta, err := discoverOAuth(ctx, cfg, ch, prompt.RedirectURI, client)
+	meta, err := discoverOAuth(ctx, cfg, ch, prompt.RedirectURI, knownClient(cfg, store), client)
 	if err != nil {
 		logScope.Warnf("oauth discover server=%q err=%q", cfg.Name, err.Error())
 		return SignInResult{}, err
@@ -87,6 +87,7 @@ func SignInVerb(ctx context.Context, cfg *config.MCPServer, store CredentialStor
 		logScope.Warnf("oauth exchange server=%q err=%q", cfg.Name, err.Error())
 		return SignInResult{}, err
 	}
+	tok.ClientID, tok.ClientSecret = meta.clientID, meta.clientSecret
 	if err := store.SaveCredential(credentialID(cfg), &tok); err != nil {
 		logScope.Warnf("oauth store server=%q err=%q", cfg.Name, err.Error())
 		return SignInResult{}, err
@@ -113,6 +114,14 @@ type oauthMeta struct {
 	clientID     string
 	clientSecret string
 	resource     string
+}
+
+// oauthClient is the OAuth client the stored tokens were issued to. A refresh
+// token is bound to the client that requested it, so the same one must be sent
+// again on refresh or the authorization server rejects the grant.
+type oauthClient struct {
+	id     string
+	secret string
 }
 
 func probeChallenge(ctx context.Context, endpoint string, client *http.Client) (ch *challengeInfo, asked bool, err error) {
@@ -158,7 +167,7 @@ type authServerDoc struct {
 	RegistrationEndpoint  string `json:"registration_endpoint"`
 }
 
-func discoverOAuth(ctx context.Context, cfg *config.MCPServer, ch *challengeInfo, redirectURI string, client *http.Client) (*oauthMeta, error) {
+func discoverOAuth(ctx context.Context, cfg *config.MCPServer, ch *challengeInfo, redirectURI string, known oauthClient, client *http.Client) (*oauthMeta, error) {
 	doc, err := authServerDocument(ctx, cfg, ch, client)
 	if err != nil {
 		return nil, err
@@ -171,6 +180,13 @@ func discoverOAuth(ctx context.Context, cfg *config.MCPServer, ch *challengeInfo
 	// server that does not support dynamic registration needs.
 	if o := cfg.OAuthConfig; o != nil && o.ClientID != "" {
 		meta.clientID, meta.clientSecret = o.ClientID, o.ClientSecret
+		return meta, nil
+	}
+	// A client the tokens were already issued to is reused instead of
+	// registering another one: the stored refresh token only works for the
+	// client that requested it.
+	if known.id != "" {
+		meta.clientID, meta.clientSecret = known.id, known.secret
 		return meta, nil
 	}
 	// Dynamic registration when the server offers it and the config allows it.
@@ -318,19 +334,35 @@ func postToken(ctx context.Context, endpoint string, form url.Values, clientID, 
 		return config.Credential{}, fmt.Errorf("mcp: oauth: token: %w", err)
 	}
 	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	var out struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int64  `json:"expires_in"`
+		Error        string `json:"error"`
+		Description  string `json:"error_description"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.AccessToken == "" {
-		return config.Credential{}, fmt.Errorf("mcp: oauth: token exchange failed")
+	if err := json.Unmarshal(body, &out); err != nil || out.AccessToken == "" {
+		return config.Credential{}, tokenExchangeError(resp.StatusCode, out.Error, out.Description)
 	}
 	cred := config.Credential{Type: config.TypeOAuth, Access: out.AccessToken, Refresh: out.RefreshToken}
 	if out.ExpiresIn > 0 {
 		cred.Expires = time.Now().Add(time.Duration(out.ExpiresIn) * time.Second).Unix()
 	}
 	return cred, nil
+}
+
+// tokenExchangeError reports why the token endpoint refused, naming the
+// provider's own error code instead of hiding it behind one generic message.
+func tokenExchangeError(status int, code, description string) error {
+	switch {
+	case code != "" && description != "":
+		return fmt.Errorf("mcp: oauth: token exchange failed: %s: %s (status %d)", code, description, status)
+	case code != "":
+		return fmt.Errorf("mcp: oauth: token exchange failed: %s (status %d)", code, status)
+	default:
+		return fmt.Errorf("mcp: oauth: token exchange failed (status %d)", status)
+	}
 }
 
 func getJSON(ctx context.Context, rawURL string, client *http.Client, out any) error {

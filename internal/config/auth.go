@@ -16,13 +16,18 @@ const (
 // Credential is one entry of ~/.ox/auth.json, keyed by provider id.
 // OAuth carries access, refresh, and expiry; api_key carries Key only.
 type Credential struct {
-	Type     string `json:"type"`
-	Key      string `json:"key,omitempty"`
-	Access   string `json:"access,omitempty"`
-	Refresh  string `json:"refresh,omitempty"`
-	Expires  int64  `json:"expires,omitempty"`
-	Provider string `json:"-"`
-	Source   string `json:"-"`
+	Type    string `json:"type"`
+	Key     string `json:"key,omitempty"`
+	Access  string `json:"access,omitempty"`
+	Refresh string `json:"refresh,omitempty"`
+	Expires int64  `json:"expires,omitempty"`
+	// ClientID and ClientSecret are the OAuth client the tokens were issued
+	// to. A refresh token is bound to that client, so a refresh must send the
+	// same client_id rather than register a new client.
+	ClientID     string `json:"client_id,omitempty"`
+	ClientSecret string `json:"client_secret,omitempty"`
+	Provider     string `json:"-"`
+	Source       string `json:"-"`
 }
 
 // CredentialResolver resolves a provider credential. internal/auth
