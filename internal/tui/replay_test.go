@@ -96,6 +96,10 @@ func (a *replayActions) MCP(context.Context, string) ([]protocol.MCPServerSummar
 func (a *replayActions) MCPAction(context.Context, string, string, string, string, bool) error {
 	return nil
 }
+func (a *replayActions) MCPActionToken(context.Context, string, string, string, string, string, bool) error {
+	return nil
+}
+func (a *replayActions) MCPAdd(context.Context, string, protocol.MCPAddSpec) error { return nil }
 
 func TestShouldReplayTranscriptWithoutRepeatingEarlierEvents(t *testing.T) {
 	mem, hub, server := startTestServer(t)

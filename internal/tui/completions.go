@@ -31,7 +31,7 @@ func newCompletionRegistry(skills *ranch.Store[[]completion.Item], mentions *ran
 func (a *App) queryCompletions(draft string, cursor ranch.InputCursor) {
 	// The resume picker owns the footer overlay and the list area while it is
 	// open; a sigil typed in the draft must not steal them.
-	if tuistate.Sessions.Get().Open {
+	if tuistate.Sessions.Get().Open || tuistate.MCP.Get().Open {
 		return
 	}
 	query, ok := completion.Detect(draft, cursor)
@@ -47,6 +47,9 @@ func (a *App) queryCompletions(draft string, cursor ranch.InputCursor) {
 	}
 	if query.Sigil == completion.SigilArg && query.Command == "/effort" {
 		a.requestEfforts()
+	}
+	if query.Sigil == completion.SigilArg && query.Command == "/mcp" && len(tuistate.MCP.Get().All) == 0 {
+		a.fetchMCP()
 	}
 	items := a.completions.Complete(query)
 	if len(items) == 0 {

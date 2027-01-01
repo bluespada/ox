@@ -45,7 +45,7 @@ func TestShouldCompleteSlashCommands(t *testing.T) {
 		t.Fatalf("Complete(/n) = %+v, want /new", items)
 	}
 	all := registry.Complete(completion.Query{Sigil: completion.SigilCommand, Text: ""})
-	if len(all) != 7 {
-		t.Fatalf("Complete(/) = %+v, want 7 commands", all)
+	if len(all) != 8 {
+		t.Fatalf("Complete(/) = %+v, want 8 commands", all)
 	}
 }

@@ -45,6 +45,7 @@ type state struct {
 // A paste past the large-paste bounds collapses to a [paste #N ...] marker
 // in the draft whose full text lives in pastes and expands on submit.
 type Component struct {
+	Obscure     bool
 	store       *ranch.Store[state]
 	cursor      ranch.InputCursor
 	pastes      map[string]string
@@ -105,13 +106,13 @@ func (c *Component) Render() ranch.Element {
 				return highlightSigils(line, colors.Accent)
 			},
 		},
-		Placeholder: c.Placeholder,
-		Value:       draft,
-		Cursor:      &c.cursor,
-		Focused:     true,
-		PasteHandler: func(paste ranch.PasteContext) (string, error) {
-			return c.collapsePaste(paste.Text), nil
-		},
+		Placeholder:  c.Placeholder,
+		ObscureText:  c.Obscure,
+		ObscureLabel: "*",
+		Value:        draft,
+		Cursor:       &c.cursor,
+		Focused:      true,
+		PasteHandler: func(paste ranch.PasteContext) (string, error) { return c.pasteText(paste), nil },
 		OnChange: func(value string) {
 			c.store.Update(func(s *state) { s.Draft = value })
 			c.notifyQuery()
@@ -146,6 +147,13 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 		}
 		return 0, 0, errNotCursorKey
 	}
+}
+
+func (c *Component) pasteText(paste ranch.PasteContext) string {
+	if c.Obscure {
+		return strings.TrimSpace(paste.Text)
+	}
+	return c.collapsePaste(paste.Text)
 }
 
 // Draft returns the current prompt text.

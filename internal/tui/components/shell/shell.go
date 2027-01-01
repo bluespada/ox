@@ -7,6 +7,7 @@ import (
 	"github.com/bluespada/ox/internal/tui/components/completion"
 	"github.com/bluespada/ox/internal/tui/components/composer"
 	"github.com/bluespada/ox/internal/tui/components/indicators"
+	"github.com/bluespada/ox/internal/tui/components/mcp"
 	"github.com/bluespada/ox/internal/tui/components/queue"
 	"github.com/bluespada/ox/internal/tui/components/sessions"
 	"github.com/bluespada/ox/internal/tui/components/statusline"
@@ -21,6 +22,7 @@ type Shell struct {
 	Composer    *composer.Component
 	Completions *completion.Menu
 	Sessions    *sessions.Picker
+	MCP         *mcp.Picker
 	Queue       *queue.Component
 	Indicator   *indicators.Component
 	Status      *statusline.Component
@@ -34,6 +36,7 @@ func New(threadsPane *threads.Threads, composerPane *composer.Component) *Shell 
 		Composer:    composerPane,
 		Completions: completion.NewMenu(tuistate.Completions),
 		Sessions:    sessions.New(),
+		MCP:         mcp.New(),
 		Queue:       queue.New(),
 		Indicator:   indicators.New(),
 		Status:      statusline.New(),
@@ -68,6 +71,7 @@ func (s *Shell) Render() ranch.Element {
 	statusEl := ranch.Mount(s.Status)
 	menuEl := s.Completions.Render()
 	sessionsEl := s.Sessions.Render()
+	mcpEl := s.MCP.Render()
 
 	// In fullscreen the pickers overlay the transcript, so they contribute
 	// nothing to chrome; measuring them here would resize the viewport.
@@ -93,7 +97,7 @@ func (s *Shell) Render() ranch.Element {
 	}
 	s.Threads.SetViewport(viewport)
 
-	children := []ranch.Element{s.transcriptArea(viewport, menuEl, sessionsEl)}
+	children := []ranch.Element{s.transcriptArea(viewport, menuEl, sessionsEl, mcpEl)}
 	if queued {
 		children = append(children, queueEl)
 	}
@@ -108,6 +112,9 @@ func (s *Shell) Render() ranch.Element {
 		if sessionsEl != nil {
 			children = append(children, sessionsEl)
 		}
+		if mcpEl != nil {
+			children = append(children, mcpEl)
+		}
 	}
 	children = append(children, statusEl)
 	return ranch.Box{
@@ -120,9 +127,9 @@ func (s *Shell) Render() ranch.Element {
 // picker over it. The pickers sit inside the transcript's own box so the
 // column never reserves rows for them and the transcript keeps one height
 // across every menu change.
-func (s *Shell) transcriptArea(viewport int, menuEl, sessionsEl ranch.Element) ranch.Element {
+func (s *Shell) transcriptArea(viewport int, menuEl, sessionsEl, mcpEl ranch.Element) ranch.Element {
 	threadsEl := s.Threads.Render()
-	if !s.Fullscreen || (menuEl == nil && sessionsEl == nil) {
+	if !s.Fullscreen || (menuEl == nil && sessionsEl == nil && mcpEl == nil) {
 		return threadsEl
 	}
 	overlays := []ranch.Element{threadsEl}
@@ -141,6 +148,7 @@ func (s *Shell) transcriptArea(viewport int, menuEl, sessionsEl ranch.Element) r
 	}
 	add(menuEl)
 	add(sessionsEl)
+	add(mcpEl)
 	return ranch.Box{
 		Style:    ranch.BoxStyle{Flex: ranch.StyleFlexCol, Grow: 1, Shrink: 1, Height: viewport},
 		Children: []ranch.Element{ranch.Stack{Children: overlays}},

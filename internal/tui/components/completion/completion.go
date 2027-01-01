@@ -40,9 +40,12 @@ type Item struct {
 type Query struct {
 	Sigil   Sigil
 	Command string
-	Text    string
-	Start   int
-	End     int
+	// Sub is the token before Text for two-token commands such as
+	// /mcp reconnect <server>. Empty for single-argument commands.
+	Sub   string
+	Text  string
+	Start int
+	End   int
 }
 
 // Source returns the candidates for one sigil.
@@ -249,7 +252,7 @@ func Detect(draft string, cursor ranch.InputCursor) (Query, bool) {
 
 // ArgCommands are the slash commands whose first argument completes from a
 // source instead of a local list.
-var ArgCommands = []string{"/model", "/effort"}
+var ArgCommands = []string{"/model", "/effort", "/mcp"}
 
 // commandArg reports the completion query for the first argument of a slash
 // command on the draft's first line. A bare command name with a trailing
@@ -274,6 +277,19 @@ func commandArg(draft string, cursor ranch.InputCursor) (Query, bool) {
 			return Query{}, false
 		}
 		text := draft[argStart:min(end, len(line))]
+		if name == "/mcp" {
+			if sub, rest, ok := strings.Cut(text, " "); ok {
+				if strings.ContainsAny(rest, " \t\n") {
+					return Query{}, false
+				}
+				start := argStart + len(sub) + 1
+				return Query{Sigil: SigilArg, Command: name, Sub: sub, Text: rest, Start: start, End: min(end, len(line))}, true
+			}
+			if strings.ContainsAny(text, " \t\n") {
+				return Query{}, false
+			}
+			return Query{Sigil: SigilArg, Command: name, Text: text, Start: argStart, End: min(end, len(line))}, true
+		}
 		if strings.ContainsAny(text, " \t\n") {
 			return Query{}, false
 		}

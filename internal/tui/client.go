@@ -534,6 +534,20 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 // subscriber, so each screen shows the same user transcript. Without a
 // connection the row is recorded locally so the UI still works offline.
 func (a *App) submit(text string) {
+	if st := tuistate.MCP.Get(); st.TokenFor != "" {
+		server := st.TokenFor
+		tuistate.MCP.Update(func(s *tuistate.MCPState) { s.TokenFor = "" })
+		if a.Composer != nil {
+			a.Composer.Obscure = false
+			a.Composer.Placeholder = "Message ox"
+		}
+		if text == "" {
+			a.Threads.AppendError("mcp " + server + ": empty token")
+			return
+		}
+		a.mcpActionToken(server, text)
+		return
+	}
 	if invocation, ok := commands.Lookup(text); ok {
 		a.execCommand(invocation.Command.Topic, invocation.Args)
 		return
@@ -570,6 +584,8 @@ func (a *App) execCommand(topic protocol.Topic, args string) {
 		a.compact(args)
 	case protocol.TopicSessionsPicker:
 		a.openResume(args)
+	case protocol.TopicMCPPicker:
+		a.openMCP(args)
 	}
 }
 

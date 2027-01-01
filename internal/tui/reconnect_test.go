@@ -83,6 +83,11 @@ type poolFake struct {
 	sessionSummaries []protocol.SessionSummary
 	sessionsCalls    int
 
+	mcpServers   []protocol.MCPServerSummary
+	mcpCalls     int
+	mcpActions   []string
+	mcpActionErr error
+
 	usage protocol.UsageState
 }
 
@@ -253,11 +258,49 @@ func (f *poolFake) Sessions(_ context.Context, _ string) ([]protocol.SessionSumm
 }
 
 func (f *poolFake) MCP(_ context.Context, _ string) ([]protocol.MCPServerSummary, error) {
-	return nil, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mcpCalls++
+	return append([]protocol.MCPServerSummary(nil), f.mcpServers...), f.mcpActionErr
 }
 
-func (f *poolFake) MCPAction(_ context.Context, _, _, _, _ string, _ bool) error {
-	return nil
+func (f *poolFake) MCPAction(_ context.Context, _, server, action, tool string, enabled bool) error {
+	return f.MCPActionToken(context.Background(), "", server, action, tool, "", enabled)
+}
+func (f *poolFake) MCPActionToken(_ context.Context, _, server, action, tool, token string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if token != "" {
+		f.mcpActions = append(f.mcpActions, server+" "+action+" "+tool+" "+boolStr(enabled)+" "+token)
+	} else {
+		f.mcpActions = append(f.mcpActions, server+" "+action+" "+tool+" "+boolStr(enabled))
+	}
+	return f.mcpActionErr
+}
+func (f *poolFake) MCPAdd(_ context.Context, _ string, spec protocol.MCPAddSpec) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mcpActions = append(f.mcpActions, "add "+spec.Name+" "+spec.URL+" "+spec.Command)
+	return f.mcpActionErr
+}
+
+func (f *poolFake) mcpActionList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.mcpActions...)
+}
+
+func (f *poolFake) mcpCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mcpCalls
+}
+
+func boolStr(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
 }
 
 func (f *poolFake) CloseAgent(_ context.Context, sessionID string) error {

@@ -51,6 +51,7 @@ type App struct {
 	efforts       *ranch.Store[effortState]
 	effortSeq     atomic.Uint64
 	sessionsSeq   atomic.Uint64
+	mcpSeq        atomic.Uint64
 
 	indicatorCancel context.CancelFunc
 }

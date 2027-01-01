@@ -52,6 +52,15 @@ func ArgHints() ranch.Element {
 // ResumeHints returns the footer hint row for the /resume picker: the arrows
 // move the selection, Tab switches the scope tab, and Enter resumes the
 // selected session.
+// MCPHints returns the footer hint row for the /mcp picker.
+func MCPHints() ranch.Element {
+	return HintRow(
+		Hint{Icon: "↕", Label: "move", Width: 1},
+		Hint{Icon: "↵", Label: "manage", Width: 1},
+		Hint{Icon: "⎋", Label: "back", Width: 1},
+	)
+}
+
 func ResumeHints() ranch.Element {
 	return HintRow(
 		Hint{Icon: "↕", Label: "move", Width: 1},

@@ -37,6 +37,16 @@ func modelArgSource(models *ranch.Store[[]protocol.ModelInfo], efforts *ranch.St
 			for _, level := range efforts.Get().Levels {
 				items = append(items, completion.Item{Value: level})
 			}
+		case "/mcp":
+			if query.Sub == "" {
+				items = append(items, completion.Item{Value: "reconnect", Detail: "redial one server"}, completion.Item{Value: "sign-in", Detail: "browser OAuth for one server"}, completion.Item{Value: "remove", Detail: "delete one server"}, completion.Item{Value: "add", Detail: "add a server"})
+			} else if query.Sub == "reconnect" || query.Sub == "sign-in" || query.Sub == "remove" {
+				for _, srv := range tuistate.MCP.Get().All {
+					items = append(items, completion.Item{Value: srv.Name, Detail: serverDetail(srv)})
+				}
+			} else {
+				return nil
+			}
 		default:
 			return nil
 		}

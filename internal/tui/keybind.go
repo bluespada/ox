@@ -43,7 +43,11 @@ type keybind struct {
 }
 
 func completionOpen(a *App) bool {
-	return !sessionPicker(a) && tuistate.Completions.Get().Open
+	return !sessionPicker(a) && !mcpPicker(a) && tuistate.Completions.Get().Open
+}
+
+func mcpPicker(a *App) bool {
+	return tuistate.MCP.Get().Open
 }
 
 func sessionPicker(a *App) bool {
@@ -65,13 +69,39 @@ const escGracePeriod = 400 * time.Millisecond
 // completion menu) owns Escape, so the Esc that closes it never reaches the
 // turn-cancel binding.
 func turnActive(a *App) bool {
-	return !sessionPicker(a) && !completionOpen(a) && tuistate.Indicator.Get().Active
+	return !sessionPicker(a) && !mcpPicker(a) && !completionOpen(a) && tuistate.Indicator.Get().Active
 }
 
 // keybinds is the whole keymap, checked top to bottom. The menu bindings come
 // first so an open picker keeps Up, Down, Tab, Enter and Esc; the Esc that
 // stops a turn only fires once the menu is closed.
 var keybinds = []keybind{
+	{
+		name:   "mcp-up",
+		chord:  keyChord{code: ranch.KeyUp},
+		when:   mcpPicker,
+		run:    func(a *App) { a.moveMCP(-1) },
+		repeat: true,
+	},
+	{
+		name:   "mcp-down",
+		chord:  keyChord{code: ranch.KeyDown},
+		when:   mcpPicker,
+		run:    func(a *App) { a.moveMCP(1) },
+		repeat: true,
+	},
+	{
+		name:  "mcp-accept",
+		chord: keyChord{code: ranch.KeyEnter},
+		when:  mcpPicker,
+		run:   func(a *App) { a.acceptMCP() },
+	},
+	{
+		name:  "mcp-close",
+		chord: keyChord{code: ranch.KeyEsc},
+		when:  mcpPicker,
+		run:   func(a *App) { a.backMCP() },
+	},
 	{
 		name:   "resume-up",
 		chord:  keyChord{code: ranch.KeyUp},
