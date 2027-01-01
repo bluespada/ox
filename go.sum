@@ -52,10 +52,10 @@ github.com/bluespada/butil v0.0.0-20261231142759-8d8a714cde6f h1:E1M/7fKUivZEdEZ
 github.com/bluespada/butil v0.0.0-20261231142759-8d8a714cde6f/go.mod h1:ObebWDYC/ghjb03lpCTgnPG71KXg1fx3csSxKblt/gA=
 github.com/bluespada/qjs v0.1.8 h1:HRAXSpWCkdyjd+A/OTTnX9O7J1d2UJ4uLlUZUfrJwRU=
 github.com/bluespada/qjs v0.1.8/go.mod h1:sz+MAnPMg/2aylGOaEPR08Y3bN6DPGvoAlY02tQFBiY=
-github.com/bluespada/ranch v0.0.23 h1:jNyfP4iwymPTT6XF3ZBKpBriObakm5G3AxoiYFjt5Ak=
-github.com/bluespada/ranch v0.0.23/go.mod h1:SAYJlZ/UoJHlen3KCJyFIctnMYQ0qlAvDpN3Ouu7/rY=
-github.com/bluespada/ranch-ui-kit v0.0.11 h1:qUlYEc8a9GThihS0gIMfY01bje9afCo5tG2BAm84xLI=
-github.com/bluespada/ranch-ui-kit v0.0.11/go.mod h1:xh4G37BNLLV7AYK5MMWaIp4n7xyO8nh3usJuexZOBkA=
+github.com/bluespada/ranch v0.0.24 h1:q/7fJV8mcty/hO9TbS45RLYT2gS11tLwLHMwP3GSInM=
+github.com/bluespada/ranch v0.0.24/go.mod h1:SAYJlZ/UoJHlen3KCJyFIctnMYQ0qlAvDpN3Ouu7/rY=
+github.com/bluespada/ranch-ui-kit v0.0.12 h1:wte23jNpLNiuT5rnvu0guaVV3EflxsL8ARU3J8yDnjo=
+github.com/bluespada/ranch-ui-kit v0.0.12/go.mod h1:jGoSnQQ5h/nvSF665P1YxlmrDzZ3MQxG611F/xdPy+A=
 github.com/buger/jsonparser v1.1.2 h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJk=
 github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx27UK13J/0=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
