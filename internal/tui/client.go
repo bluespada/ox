@@ -526,6 +526,8 @@ func (a *App) handleEnvelope(ev *protocol.Envelope) {
 		a.refreshModels(a.sessionID())
 		a.efforts.Set(effortState{})
 		a.requestEfforts()
+	case protocol.TopicMCPState:
+		a.applyMCPState(tev.MCP)
 	}
 }
 

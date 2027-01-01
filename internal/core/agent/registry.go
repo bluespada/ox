@@ -311,6 +311,30 @@ func (r *Registry) CloseAgent(_ context.Context, sessionID string) error {
 	return nil
 }
 
+// PublishMCPState sends the whole MCP server list to every live session. The
+// list is daemon-wide, so each agent channel gets one copy. A failed publish
+// to one session must not stop the rest.
+func (r *Registry) PublishMCPState(servers []protocol.MCPServerSummary) {
+	if r.hub == nil {
+		return
+	}
+	r.mu.RLock()
+	sessions := make([]string, 0, len(r.agents))
+	for sessionID := range r.agents {
+		sessions = append(sessions, sessionID)
+	}
+	r.mu.RUnlock()
+	payload := protocol.TurnEvent{Topic: protocol.TopicMCPState, MCP: servers}
+	for _, sessionID := range sessions {
+		envelope := (&protocol.Envelope{
+			Channel:   protocol.ChannelAgent,
+			SessionID: sessionID,
+			Topic:     protocol.TopicMCPState,
+		}).Marshal(payload)
+		r.hub.Publish(&envelope)
+	}
+}
+
 // publishLifecycle announces a session coming up or going down on its agent
 // channel.
 func (r *Registry) publishLifecycle(sessionID string, topic protocol.Topic) {

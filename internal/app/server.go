@@ -60,6 +60,9 @@ func newEventServer(ctx context.Context, listener net.Listener, opts *Options) (
 		Manager:   mgr,
 		MCP:       mcp,
 	})
+	mcp.SetStateListener(func(states []oxmcp.ServerState) {
+		registry.PublishMCPState(oxmcp.Summaries(states))
+	})
 	server, err := transport.NewServer(listener, hub)
 	if err != nil {
 		registry.Close()

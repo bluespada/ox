@@ -168,12 +168,15 @@ type viewState struct {
 type Options struct {
 	// Cwd is the workspace directory stdio servers resolve a relative cwd from
 	// and that roots/list reports.
-	Cwd        string
-	Connector  Connector
-	Auth       AuthResolver
-	CredStore  CredentialStore
-	Redactor   *Redactor
-	OnTools    func()
+	Cwd       string
+	Connector Connector
+	Auth      AuthResolver
+	CredStore CredentialStore
+	Redactor  *Redactor
+	OnTools   func()
+	// OnState receives the whole server list after the collector publishes a
+	// changed view. It runs on the collector goroutine, so it must not block.
+	OnState    func([]ServerState)
 	BatchQuiet time.Duration
 	BatchMax   time.Duration
 	LookupEnv  func(string) (string, bool)
@@ -215,6 +218,9 @@ func NewManager(opts Options) *Manager { //nolint:gocritic // Options is a read-
 	m.batch.onFlush = func(n int) {
 		if opts.OnTools != nil {
 			opts.OnTools()
+		}
+		if opts.OnState != nil {
+			opts.OnState(m.States())
 		}
 	}
 	m.view.Store(&viewState{sessions: map[string]*sdkmcp.ClientSession{}, cfgs: map[string]config.MCPServer{}, slots: map[string]*serverSlot{}, attempts: map[string]uint64{}})

@@ -21,6 +21,10 @@ type Shared struct {
 	cwd    string
 	auth   config.CredentialResolver
 	writes chan writeRequest
+	// onState receives the whole server list whenever the manager publishes a
+	// changed view. It is written once by SetStateListener and read on the
+	// batcher goroutine, so it lives behind an atomic pointer.
+	onState atomic.Pointer[func([]ServerState)]
 }
 
 type writeRequest struct {
@@ -29,16 +33,47 @@ type writeRequest struct {
 }
 
 // NewShared builds the shared manager for cwd and starts the connects
-// off-loop. auth resolves bearer tokens; nil leaves credentials to each
-// server config.
-func NewShared(ctx context.Context, cwd string, auth config.CredentialResolver) *Shared {
+// off-loop. auth resolves bearer tokens, and nil leaves credentials to each
+// server config. An optional onState receives the whole server list after
+// every published change. It runs on a timer goroutine and must not block.
+func NewShared(ctx context.Context, cwd string, auth config.CredentialResolver, onState ...func([]ServerState)) *Shared {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s := &Shared{ctx: context.WithoutCancel(ctx), cwd: cwd, auth: auth, writes: make(chan writeRequest, 64)}
+	if len(onState) > 0 && onState[0] != nil {
+		s.setStateListener(onState[0])
+	}
 	go s.writeLoop()
 	s.Reload()
 	return s
+}
+
+// SetStateListener registers the sink for publish changes and immediately
+// sends the current list, so a client that attaches later still gets one
+// snapshot without waiting for the next transition.
+func (s *Shared) SetStateListener(fn func([]ServerState)) {
+	if s == nil {
+		return
+	}
+	s.setStateListener(fn)
+	if fn != nil {
+		if states := s.States(); len(states) > 0 {
+			fn(states)
+		}
+	}
+}
+
+func (s *Shared) setStateListener(fn func([]ServerState)) {
+	s.onState.Store(&fn)
+}
+
+func (s *Shared) stateListener() func([]ServerState) {
+	p := s.onState.Load()
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func (s *Shared) writeLoop() {
@@ -101,7 +136,14 @@ func (s *Shared) Reload() {
 		return
 	}
 	logScope.Infof("shared start cwd=%q servers=%d layers=%d", s.cwd, len(res.Enabled()), len(paths))
-	mgr := NewManager(Options{Auth: s.authResolver(), Cwd: s.cwd})
+	// The listener is read per publish, not captured here: the app wires the
+	// sink after NewShared has already started the first manager.
+	onState := func(states []ServerState) {
+		if fn := s.stateListener(); fn != nil {
+			fn(states)
+		}
+	}
+	mgr := NewManager(Options{Auth: s.authResolver(), Cwd: s.cwd, OnState: onState})
 	s.swap(mgr)
 	mgr.Start(s.ctx, res)
 }
@@ -121,7 +163,12 @@ func (s *Shared) States() []ServerState {
 // ServerSummaries reports one entry per configured server in the wire shape
 // the actions RPC returns.
 func (s *Shared) ServerSummaries() []protocol.MCPServerSummary {
-	states := s.States()
+	return Summaries(s.States())
+}
+
+// Summaries converts published server states into the wire shape a client
+// renders. It is pure, so both the pull RPC and the push event share it.
+func Summaries(states []ServerState) []protocol.MCPServerSummary {
 	if len(states) == 0 {
 		return nil
 	}

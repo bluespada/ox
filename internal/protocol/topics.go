@@ -39,6 +39,9 @@ const (
 	TopicSettingLoad       Topic = "app.setting_load"
 	TopicResourceDiscovery Topic = "app.resource_discovery"
 	TopicReload            Topic = "app.reload"
+	// TopicMCPState carries the whole MCP server list whenever any server's
+	// status, tools, auth, or deferral changes.
+	TopicMCPState Topic = "app.mcp_state"
 
 	TopicQueueEnqueued  Topic = "app.queue_enqueued"
 	TopicQueueDelivered Topic = "app.queue_delivered"

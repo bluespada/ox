@@ -19,8 +19,6 @@ import (
 
 const mcpTimeout = 5 * time.Second
 
-const mcpPollInterval = 500 * time.Millisecond
-
 // openMCP shows the picker and fetches the server list. A subcommand arg
 // such as reconnect runs directly without opening the list.
 func (a *App) openMCP(args string) {
@@ -65,9 +63,13 @@ func (a *App) openMCP(args string) {
 		s.Open = true
 		s.Loading = true
 		s.Error = ""
-		if s.Page == 0 && len(s.All) > 0 {
-			// keep cached rows visible while refetching
-		} else if len(s.All) == 0 && s.Page == tuistate.MCPPageList {
+		if len(s.All) > 0 {
+			// Closed picker cleared the rows. Rebuild them from the cached
+			// list so the first key press lands on a row instead of nothing
+			// while the refetch is in flight.
+			s.Query = args
+			rebuildMCPState(s)
+		} else if s.Page == tuistate.MCPPageList {
 			s.Rows, s.Header = buildMCPListRows(s.All, args)
 		}
 	})
@@ -85,8 +87,8 @@ func (a *App) closeSessionsIfOpen() bool {
 }
 
 // fetchMCP asks the daemon for the server list and rebuilds rows for the
-// current page. While any server is connecting it polls every 500ms until
-// the picker closes or a newer fetch supersedes this one.
+// current page. It runs once per open: the daemon pushes every later change
+// on TopicMCPState, so there is no poll loop.
 func (a *App) fetchMCP() {
 	client := a.currentClient()
 	sessionID := a.sessionID()
@@ -96,41 +98,36 @@ func (a *App) fetchMCP() {
 	}
 	seq := a.mcpSeq.Add(1)
 	ranch.Go(func() {
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), mcpTimeout)
-			all, err := client.MCP(ctx, sessionID)
-			cancel()
-			if a.mcpSeq.Load() != seq || !tuistate.MCP.Get().Open {
-				return
-			}
-			tuistate.MCP.Update(func(s *tuistate.MCPState) {
-				s.Loading = false
-				if err != nil {
-					s.Error = err.Error()
-					return
-				}
-				s.Error = ""
-				s.All = all
-				rebuildMCPState(s)
-			})
-			if err != nil || !anyConnecting(all) {
-				return
-			}
-			time.Sleep(mcpPollInterval)
-			if a.mcpSeq.Load() != seq || !tuistate.MCP.Get().Open {
-				return
-			}
+		ctx, cancel := context.WithTimeout(context.Background(), mcpTimeout)
+		all, err := client.MCP(ctx, sessionID)
+		cancel()
+		if a.mcpSeq.Load() != seq || !tuistate.MCP.Get().Open {
+			return
 		}
+		tuistate.MCP.Update(func(s *tuistate.MCPState) {
+			s.Loading = false
+			if err != nil {
+				s.Error = err.Error()
+				return
+			}
+			s.Error = ""
+			s.All = all
+			rebuildMCPState(s)
+		})
 	})
 }
 
-func anyConnecting(all []protocol.MCPServerSummary) bool {
-	for _, s := range all {
-		if s.Status == "connecting" || s.Status == "signing-in" {
-			return true
-		}
-	}
-	return false
+// applyMCPState replaces the cached server list with the snapshot the daemon
+// pushed, and rebuilds the rows for whatever page is showing. It also clears
+// Loading and Error, which the poll used to own: the push is authoritative, so
+// a pressed-and-forgotten fetch must not leave the picker stuck on "Loading…".
+func (a *App) applyMCPState(all []protocol.MCPServerSummary) {
+	tuistate.MCP.Update(func(s *tuistate.MCPState) {
+		s.All = all
+		s.Loading = false
+		s.Error = ""
+		rebuildMCPState(s)
+	})
 }
 
 // closeMCP hides the picker and gives the footer back to the status line.

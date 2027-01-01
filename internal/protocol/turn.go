@@ -53,6 +53,9 @@ type TurnEvent struct {
 	// Queue is the queued prompt snapshot sent with TopicQueueState: every
 	// prompt waiting behind the running turn, oldest first.
 	Queue *QueuePayload `json:"queue,omitempty"`
+	// MCP is the server snapshot sent with TopicMCPState: every configured
+	// server, whole, so a client replaces its list instead of merging deltas.
+	MCP []MCPServerSummary `json:"mcp,omitempty"`
 }
 
 // TaskSignalPayload is the payload delivered to a task memo.
