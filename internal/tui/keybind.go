@@ -253,6 +253,12 @@ var keybinds = keybindRegistry{
 		},
 	},
 	{
+		name:  "paste-image",
+		scope: scopeGlobal,
+		chord: keyChord{code: ranch.KeyV, mods: ranch.ModCtrl},
+		run:   func(a *App) { a.pasteClipboardImage() },
+	},
+	{
 		name:  "toggle-reasoning",
 		scope: scopeGlobal,
 		chord: keyChord{code: ranch.KeyT, mods: ranch.ModCtrl},

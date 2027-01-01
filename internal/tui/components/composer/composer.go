@@ -149,11 +149,32 @@ func (c *Component) cursorHandler() ranch.InputCursorHandler {
 	}
 }
 
+// pasteText returns the text one paste inserts. A pasted or dropped file list
+// inserts its paths, one per line, and never collapses to a marker: the paths
+// are the payload the agent reads, however many files the drop carried.
 func (c *Component) pasteText(paste ranch.PasteContext) string {
+	if len(paste.Files) > 0 {
+		paths := make([]string, 0, len(paste.Files))
+		for _, file := range paste.Files {
+			paths = append(paths, file.Path)
+		}
+		return strings.Join(paths, "\n")
+	}
 	if c.Obscure {
 		return strings.TrimSpace(paste.Text)
 	}
 	return c.collapsePaste(paste.Text)
+}
+
+// Insert inserts text at the caret. Used by pastes that arrive outside the
+// input, such as a clipboard image written to a temporary file.
+func (c *Component) Insert(text string) {
+	if text == "" {
+		return
+	}
+	current := c.store.Get()
+	at := offsetAtCursor(current.Draft, current.Cursor)
+	c.Replace(at, at, text)
 }
 
 // Draft returns the current prompt text.
@@ -184,6 +205,23 @@ func (c *Component) notifyQuery() {
 	}
 	current := c.store.Get()
 	c.OnQuery(current.Draft, current.Cursor)
+}
+
+// offsetAtCursor is the inverse of cursorAtOffset: the byte offset in draft
+// where cursor sits.
+func offsetAtCursor(draft string, cursor ranch.InputCursor) int {
+	line, offset := 0, 0
+	for offset < len(draft) && line < cursor.Y {
+		if draft[offset] == '\n' {
+			line++
+		}
+		offset++
+	}
+	for col := 0; col < cursor.X && offset < len(draft) && draft[offset] != '\n'; col++ {
+		_, size := utf8.DecodeRuneInString(draft[offset:])
+		offset += size
+	}
+	return offset
 }
 
 func cursorAtOffset(draft string, offset int) ranch.InputCursor {
