@@ -215,7 +215,7 @@ func loadMCPFile(path string, scope Scope) ([]MCPServer, []SkippedMCP, []string)
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return nil, nil, []string{fmt.Sprintf("config: parse %s: %v", path, err)}
 	}
-	// Claude/Zeta-style files wrap servers under "mcpServers". Unwrap when
+	// Files that wrap their servers nest them under "mcpServers". Unwrap when
 	// that is the only key; mixed files keep every entry flat (including a
 	// server literally named mcpServers, which then fails validation).
 	if len(file) == 1 {

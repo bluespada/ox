@@ -16,6 +16,18 @@ import (
 // extra row each and are not selectable.
 const maxRows = 8
 
+const (
+	// markerWidth leaves room for the selection marker and its gap.
+	markerWidth = 2
+	// gapWidth is the space between the label and the detail cluster.
+	gapWidth = 1
+	// minLabel is the narrowest label column worth showing. Below it the
+	// detail cluster drops columns instead.
+	minLabel = 16
+	// sep joins the detail facts of one row.
+	sep = " · "
+)
+
 // Picker renders the MCP manager from the shared state store. The cursor
 // and scroll offset live here; the app owns navigation and RPC.
 type Picker struct {
@@ -109,7 +121,7 @@ func (p *Picker) body(state tuistate.MCPState, colors *uikit.Colors, inner int) 
 				return nil
 			}
 			if i < len(state.Header) {
-				return p.headerLine(state.Header[i], colors, inner)
+				return headerLine(state.Header[i], colors)
 			}
 			ri := i - len(state.Header)
 			return row(state.Rows[ri], ri == cursor, colors, inner, state.Confirm && ri == cursor, state.ConfirmLabel)
@@ -120,7 +132,7 @@ func (p *Picker) body(state tuistate.MCPState, colors *uikit.Colors, inner int) 
 func (p *Picker) empty(state tuistate.MCPState, colors *uikit.Colors) ranch.Element {
 	children := make([]ranch.Element, 0, len(state.Header)+2)
 	for _, line := range state.Header {
-		children = append(children, ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: line})
+		children = append(children, headerLine(line, colors))
 	}
 	if state.Page == tuistate.MCPPageList {
 		children = append(children, ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: "no MCP servers"})
@@ -132,23 +144,74 @@ func (p *Picker) empty(state tuistate.MCPState, colors *uikit.Colors) ranch.Elem
 	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexCol, Gap: 0}, Children: children}
 }
 
-func (p *Picker) headerLine(text string, colors *uikit.Colors, inner int) ranch.Element {
+// headerLine keeps a header fact on one row: the list has a fixed row height,
+// so a long header clips with an ellipsis instead of spilling into the row
+// below.
+func headerLine(text string, colors *uikit.Colors) ranch.Element {
+	style := ranch.TextStyle{
+		Color: colors.Muted,
+		Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis, MaxLine: 1},
+	}
 	if text == "Needs attention" {
-		return ranch.Text{Style: ranch.TextStyle{Color: colors.Secondary, Bold: true}, Child: text}
+		style.Color = colors.Secondary
+		style.Bold = true
 	}
-	return ranch.Text{Style: ranch.TextStyle{Color: colors.Muted}, Child: text}
+	return ranch.Text{Style: style, Child: text}
 }
 
-func detailFor(detail string) string {
-	if i := strings.Index(detail, " · "); i >= 0 {
-		return detail[:i]
+// fitDetail keeps the leading detail facts that fit the columns left after
+// the marker and a minimum label. Facts are ordered most significant first, so
+// a narrow terminal drops the trailing ones (the config path, an override
+// count) instead of wrapping the row or cutting a fact in half.
+func fitDetail(detail string, budget int) string {
+	if detail == "" || budget <= 0 {
+		return ""
 	}
-	return detail
+	if ranch.StringWidth(detail) <= budget {
+		return detail
+	}
+	parts := strings.Split(detail, sep)
+	for n := len(parts) - 1; n > 0; n-- {
+		if candidate := strings.Join(parts[:n], sep); ranch.StringWidth(candidate) <= budget {
+			return candidate
+		}
+	}
+	// Even the leading fact is too wide: clip it rather than leave the row
+	// blank, so the reader still sees which fact was there.
+	return clip(parts[0], budget)
 }
 
+// clip cuts value to width columns, ending with an ellipsis when it had to.
+func clip(value string, width int) string {
+	if ranch.StringWidth(value) <= width {
+		return value
+	}
+	if width <= 1 {
+		return "…"
+	}
+	var out strings.Builder
+	used := 0
+	for _, r := range value {
+		w := ranch.StringWidth(string(r))
+		if used+w > width-1 {
+			break
+		}
+		out.WriteRune(r)
+		used += w
+	}
+	return out.String() + "…"
+}
+
+// row lays one action out as a flexible row: marker and label on the left,
+// the detail facts on the right. The label shrinks with an ellipsis, and the
+// detail drops trailing facts to stay inside the remaining columns, so a row
+// never wraps past its fixed height.
 func row(item tuistate.MCPRow, selected bool, colors *uikit.Colors, inner int, confirming bool, confirmLabel string) ranch.Element {
 	marker := ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Width: 1}}
-	labelStyle := ranch.TextStyle{Color: colors.Foreground, Wrap: ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis, MaxLine: 1}}
+	labelStyle := ranch.TextStyle{
+		Color: colors.Foreground,
+		Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis, MaxLine: 1},
+	}
 	if selected {
 		marker.Children = []ranch.Element{ranch.Text{Style: ranch.TextStyle{Color: colors.Accent, Bold: true}, Child: "›"}}
 		labelStyle.Bold = true
@@ -161,15 +224,24 @@ func row(item tuistate.MCPRow, selected bool, colors *uikit.Colors, inner int, c
 	}
 	children := []ranch.Element{
 		marker,
-		ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Grow: 1, Shrink: 1, MinWidth: 12}, Children: []ranch.Element{ranch.Text{Style: labelStyle, Child: label}}},
+		ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Grow: 1, Shrink: 1, MinWidth: minLabel},
+			Children: []ranch.Element{ranch.Text{Style: labelStyle, Child: label}},
+		},
 	}
-	if detail != "" {
-		detaillStyle := ranch.TextStyle{Color: colors.Muted}
-		if selected {
-			detaillStyle.Color = colors.Secondary
+	budget := max(inner-markerWidth-gapWidth-minLabel, 0)
+	if detail := fitDetail(detail, budget); detail != "" {
+		style := ranch.TextStyle{
+			Color: colors.Muted,
+			Wrap:  ranch.WrapStyle{Overflow: ranch.TextOverflowEllipsis, MaxLine: 1},
 		}
-		children = append(children, ranch.Text{Style: detaillStyle, Child: detail})
+		if selected {
+			style.Color = colors.Secondary
+		}
+		children = append(children, ranch.Box{
+			Style:    ranch.BoxStyle{Flex: ranch.StyleFlexRow, Shrink: 0},
+			Children: []ranch.Element{ranch.Text{Style: style, Child: detail}},
+		})
 	}
-	_ = detailFor
 	return ranch.Box{Style: ranch.BoxStyle{Flex: ranch.StyleFlexRow, Gap: 1}, Children: children}
 }

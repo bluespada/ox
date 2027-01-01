@@ -1,6 +1,6 @@
 // Package auth resolves provider credentials in three tiers: OS
 // keyring first, the provider configured key (env var or literal)
-// second, ~/.ox/auth.json third. Ported from zeta internal/auth.
+// second, ~/.ox/auth.json third.
 package auth
 
 import (

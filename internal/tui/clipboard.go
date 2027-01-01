@@ -234,7 +234,7 @@ func (a *App) pasteClipboardImage() {
 // writeClipboardImage stores clipboard bytes in a temporary file and returns
 // its path. A terminal carries no image bytes in a paste, so the path is what
 // the agent can read. The file stays for the turn to attach it; the system
-// temp cleaner owns it afterwards, the way pi leaves its clipboard files.
+// temp cleaner owns it afterwards.
 func writeClipboardImage(data []byte, mediaType string) (string, error) {
 	file, err := os.CreateTemp("", "ox-clipboard-*"+extensionForMime(mediaType))
 	if err != nil {
