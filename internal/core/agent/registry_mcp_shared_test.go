@@ -21,14 +21,27 @@ type fakeMCP struct {
 	reconnected string
 	enabled     bool
 	setEnabled  string
+	removed     string
+	added       protocol.MCPAddSpec
+	tokenFor    string
+	token       string
+	signIn      string
+	err         error
 }
 
 func (f *fakeMCP) Functions() []tools.Function                  { return f.fns }
 func (f *fakeMCP) Reload()                                      { f.reloads++ }
 func (f *fakeMCP) ServerSummaries() []protocol.MCPServerSummary { return f.states }
 func (f *fakeMCP) Reconnect(name string)                        { f.reconnected = name }
-func (f *fakeMCP) SetEnabled(name string, on bool)              { f.setEnabled, f.enabled = name, on }
-func (f *fakeMCP) SetDeferred(name, tool string, deferred bool) {}
+func (f *fakeMCP) SetEnabled(name string, on bool) error {
+	f.setEnabled, f.enabled = name, on
+	return f.err
+}
+func (f *fakeMCP) SetDeferred(name, tool string, deferred bool) error { return f.err }
+func (f *fakeMCP) Remove(name string) error                           { f.removed = name; return f.err }
+func (f *fakeMCP) Add(spec protocol.MCPAddSpec) error                 { f.added = spec; return f.err }
+func (f *fakeMCP) SetToken(name, token string) error                  { f.tokenFor, f.token = name, token; return f.err }
+func (f *fakeMCP) StartSignIn(name string) error                      { f.signIn = name; return f.err }
 
 func TestShouldReportDaemonMCPServersWhenAsked(t *testing.T) {
 	dir := t.TempDir()

@@ -2320,6 +2320,66 @@ func (x *DrainQueueResponse) GetText() string {
 	return ""
 }
 
+type MCPToolSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Deferred      bool                   `protobuf:"varint,3,opt,name=deferred,proto3" json:"deferred,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MCPToolSummary) Reset() {
+	*x = MCPToolSummary{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MCPToolSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPToolSummary) ProtoMessage() {}
+
+func (x *MCPToolSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MCPToolSummary.ProtoReflect.Descriptor instead.
+func (*MCPToolSummary) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *MCPToolSummary) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MCPToolSummary) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *MCPToolSummary) GetDeferred() bool {
+	if x != nil {
+		return x.Deferred
+	}
+	return false
+}
+
 type MCPServerSummary struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -2339,13 +2399,16 @@ type MCPServerSummary struct {
 	Description   string                 `protobuf:"bytes,15,opt,name=description,proto3" json:"description,omitempty"`
 	Enabled       bool                   `protobuf:"varint,16,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	DeferredAll   bool                   `protobuf:"varint,17,opt,name=deferred_all,json=deferredAll,proto3" json:"deferred_all,omitempty"`
+	Tools         []*MCPToolSummary      `protobuf:"bytes,18,rep,name=tools,proto3" json:"tools,omitempty"`
+	DeferredTools map[string]bool        `protobuf:"bytes,19,rep,name=deferred_tools,json=deferredTools,proto3" json:"deferred_tools,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	AuthUrl       string                 `protobuf:"bytes,20,opt,name=auth_url,json=authUrl,proto3" json:"auth_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MCPServerSummary) Reset() {
 	*x = MCPServerSummary{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[40]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2357,7 +2420,7 @@ func (x *MCPServerSummary) String() string {
 func (*MCPServerSummary) ProtoMessage() {}
 
 func (x *MCPServerSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[40]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2370,7 +2433,7 @@ func (x *MCPServerSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPServerSummary.ProtoReflect.Descriptor instead.
 func (*MCPServerSummary) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{40}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *MCPServerSummary) GetName() string {
@@ -2492,6 +2555,27 @@ func (x *MCPServerSummary) GetDeferredAll() bool {
 	return false
 }
 
+func (x *MCPServerSummary) GetTools() []*MCPToolSummary {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+func (x *MCPServerSummary) GetDeferredTools() map[string]bool {
+	if x != nil {
+		return x.DeferredTools
+	}
+	return nil
+}
+
+func (x *MCPServerSummary) GetAuthUrl() string {
+	if x != nil {
+		return x.AuthUrl
+	}
+	return ""
+}
+
 type MCPRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -2501,7 +2585,7 @@ type MCPRequest struct {
 
 func (x *MCPRequest) Reset() {
 	*x = MCPRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[41]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2513,7 +2597,7 @@ func (x *MCPRequest) String() string {
 func (*MCPRequest) ProtoMessage() {}
 
 func (x *MCPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[41]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2526,7 +2610,7 @@ func (x *MCPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPRequest.ProtoReflect.Descriptor instead.
 func (*MCPRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{41}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *MCPRequest) GetSessionId() string {
@@ -2545,7 +2629,7 @@ type MCPResponse struct {
 
 func (x *MCPResponse) Reset() {
 	*x = MCPResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[42]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2557,7 +2641,7 @@ func (x *MCPResponse) String() string {
 func (*MCPResponse) ProtoMessage() {}
 
 func (x *MCPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[42]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2570,7 +2654,7 @@ func (x *MCPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPResponse.ProtoReflect.Descriptor instead.
 func (*MCPResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{42}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *MCPResponse) GetServers() []*MCPServerSummary {
@@ -2587,13 +2671,14 @@ type MCPActionRequest struct {
 	Action        string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
 	Tool          string                 `protobuf:"bytes,4,opt,name=tool,proto3" json:"tool,omitempty"`
 	Enabled       bool                   `protobuf:"varint,5,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Token         string                 `protobuf:"bytes,6,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MCPActionRequest) Reset() {
 	*x = MCPActionRequest{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[43]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2605,7 +2690,7 @@ func (x *MCPActionRequest) String() string {
 func (*MCPActionRequest) ProtoMessage() {}
 
 func (x *MCPActionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[43]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2618,7 +2703,7 @@ func (x *MCPActionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPActionRequest.ProtoReflect.Descriptor instead.
 func (*MCPActionRequest) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{43}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *MCPActionRequest) GetSessionId() string {
@@ -2656,6 +2741,13 @@ func (x *MCPActionRequest) GetEnabled() bool {
 	return false
 }
 
+func (x *MCPActionRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
 type MCPActionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
@@ -2665,7 +2757,7 @@ type MCPActionResponse struct {
 
 func (x *MCPActionResponse) Reset() {
 	*x = MCPActionResponse{}
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[44]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2677,7 +2769,7 @@ func (x *MCPActionResponse) String() string {
 func (*MCPActionResponse) ProtoMessage() {}
 
 func (x *MCPActionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[44]
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2690,10 +2782,202 @@ func (x *MCPActionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPActionResponse.ProtoReflect.Descriptor instead.
 func (*MCPActionResponse) Descriptor() ([]byte, []int) {
-	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{44}
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *MCPActionResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+type MCPAddRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Url           string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	Command       string                 `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	Args          []string               `protobuf:"bytes,5,rep,name=args,proto3" json:"args,omitempty"`
+	Env           map[string]string      `protobuf:"bytes,6,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Headers       map[string]string      `protobuf:"bytes,7,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Cwd           string                 `protobuf:"bytes,8,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Description   string                 `protobuf:"bytes,9,opt,name=description,proto3" json:"description,omitempty"`
+	DeferredAll   bool                   `protobuf:"varint,10,opt,name=deferred_all,json=deferredAll,proto3" json:"deferred_all,omitempty"`
+	HasDeferred   bool                   `protobuf:"varint,11,opt,name=has_deferred,json=hasDeferred,proto3" json:"has_deferred,omitempty"`
+	DeferredTools map[string]bool        `protobuf:"bytes,12,rep,name=deferred_tools,json=deferredTools,proto3" json:"deferred_tools,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	Enabled       bool                   `protobuf:"varint,13,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Scope         string                 `protobuf:"bytes,14,opt,name=scope,proto3" json:"scope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MCPAddRequest) Reset() {
+	*x = MCPAddRequest{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MCPAddRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPAddRequest) ProtoMessage() {}
+
+func (x *MCPAddRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MCPAddRequest.ProtoReflect.Descriptor instead.
+func (*MCPAddRequest) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *MCPAddRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *MCPAddRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MCPAddRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *MCPAddRequest) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *MCPAddRequest) GetArgs() []string {
+	if x != nil {
+		return x.Args
+	}
+	return nil
+}
+
+func (x *MCPAddRequest) GetEnv() map[string]string {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *MCPAddRequest) GetHeaders() map[string]string {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
+func (x *MCPAddRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *MCPAddRequest) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *MCPAddRequest) GetDeferredAll() bool {
+	if x != nil {
+		return x.DeferredAll
+	}
+	return false
+}
+
+func (x *MCPAddRequest) GetHasDeferred() bool {
+	if x != nil {
+		return x.HasDeferred
+	}
+	return false
+}
+
+func (x *MCPAddRequest) GetDeferredTools() map[string]bool {
+	if x != nil {
+		return x.DeferredTools
+	}
+	return nil
+}
+
+func (x *MCPAddRequest) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *MCPAddRequest) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+type MCPAddResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MCPAddResponse) Reset() {
+	*x = MCPAddResponse{}
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MCPAddResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPAddResponse) ProtoMessage() {}
+
+func (x *MCPAddResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protobuf_v1_ox_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MCPAddResponse.ProtoReflect.Descriptor instead.
+func (*MCPAddResponse) Descriptor() ([]byte, []int) {
+	return file_internal_protobuf_v1_ox_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *MCPAddResponse) GetOk() bool {
 	if x != nil {
 		return x.Ok
 	}
@@ -2880,7 +3164,11 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\"(\n" +
 	"\x12DrainQueueResponse\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text\"\xf1\x03\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"b\n" +
+	"\x0eMCPToolSummary\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1a\n" +
+	"\bdeferred\x18\x03 \x01(\bR\bdeferred\"\xe0\x05\n" +
 	"\x10MCPServerSummary\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1d\n" +
@@ -2903,25 +3191,61 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"\x05scope\x18\x0e \x01(\tR\x05scope\x12 \n" +
 	"\vdescription\x18\x0f \x01(\tR\vdescription\x12\x18\n" +
 	"\aenabled\x18\x10 \x01(\bR\aenabled\x12!\n" +
-	"\fdeferred_all\x18\x11 \x01(\bR\vdeferredAll\"+\n" +
+	"\fdeferred_all\x18\x11 \x01(\bR\vdeferredAll\x124\n" +
+	"\x05tools\x18\x12 \x03(\v2\x1e.ox.protobuf.v1.MCPToolSummaryR\x05tools\x12Z\n" +
+	"\x0edeferred_tools\x18\x13 \x03(\v23.ox.protobuf.v1.MCPServerSummary.DeferredToolsEntryR\rdeferredTools\x12\x19\n" +
+	"\bauth_url\x18\x14 \x01(\tR\aauthUrl\x1a@\n" +
+	"\x12DeferredToolsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"+\n" +
 	"\n" +
 	"MCPRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\"I\n" +
 	"\vMCPResponse\x12:\n" +
-	"\aservers\x18\x01 \x03(\v2 .ox.protobuf.v1.MCPServerSummaryR\aservers\"\x8f\x01\n" +
+	"\aservers\x18\x01 \x03(\v2 .ox.protobuf.v1.MCPServerSummaryR\aservers\"\xa5\x01\n" +
 	"\x10MCPActionRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x16\n" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x12\n" +
 	"\x04tool\x18\x04 \x01(\tR\x04tool\x12\x18\n" +
-	"\aenabled\x18\x05 \x01(\bR\aenabled\"#\n" +
+	"\aenabled\x18\x05 \x01(\bR\aenabled\x12\x14\n" +
+	"\x05token\x18\x06 \x01(\tR\x05token\"#\n" +
 	"\x11MCPActionResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\"\xbb\x05\n" +
+	"\rMCPAddRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\x12\x18\n" +
+	"\acommand\x18\x04 \x01(\tR\acommand\x12\x12\n" +
+	"\x04args\x18\x05 \x03(\tR\x04args\x128\n" +
+	"\x03env\x18\x06 \x03(\v2&.ox.protobuf.v1.MCPAddRequest.EnvEntryR\x03env\x12D\n" +
+	"\aheaders\x18\a \x03(\v2*.ox.protobuf.v1.MCPAddRequest.HeadersEntryR\aheaders\x12\x10\n" +
+	"\x03cwd\x18\b \x01(\tR\x03cwd\x12 \n" +
+	"\vdescription\x18\t \x01(\tR\vdescription\x12!\n" +
+	"\fdeferred_all\x18\n" +
+	" \x01(\bR\vdeferredAll\x12!\n" +
+	"\fhas_deferred\x18\v \x01(\bR\vhasDeferred\x12W\n" +
+	"\x0edeferred_tools\x18\f \x03(\v20.ox.protobuf.v1.MCPAddRequest.DeferredToolsEntryR\rdeferredTools\x12\x18\n" +
+	"\aenabled\x18\r \x01(\bR\aenabled\x12\x14\n" +
+	"\x05scope\x18\x0e \x01(\tR\x05scope\x1a6\n" +
+	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a:\n" +
+	"\fHeadersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a@\n" +
+	"\x12DeferredToolsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\" \n" +
+	"\x0eMCPAddResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok2\x93\x01\n" +
 	"\x06Events\x12F\n" +
 	"\tSubscribe\x12 .ox.protobuf.v1.SubscribeRequest\x1a\x15.ox.protobuf.v1.Event0\x01\x12A\n" +
-	"\aPublish\x12\x15.ox.protobuf.v1.Event\x1a\x1f.ox.protobuf.v1.PublishResponse2\xcc\t\n" +
+	"\aPublish\x12\x15.ox.protobuf.v1.Event\x1a\x1f.ox.protobuf.v1.PublishResponse2\x95\n" +
+	"\n" +
 	"\aActions\x12J\n" +
 	"\vSubmitInput\x12\x1c.ox.protobuf.v1.InputRequest\x1a\x1d.ox.protobuf.v1.InputResponse\x12M\n" +
 	"\bNewAgent\x12\x1f.ox.protobuf.v1.NewAgentRequest\x1a .ox.protobuf.v1.NewAgentResponse\x12S\n" +
@@ -2940,7 +3264,8 @@ const file_internal_protobuf_v1_ox_proto_rawDesc = "" +
 	"DrainQueue\x12!.ox.protobuf.v1.DrainQueueRequest\x1a\".ox.protobuf.v1.DrainQueueResponse\x12M\n" +
 	"\bSessions\x12\x1f.ox.protobuf.v1.SessionsRequest\x1a .ox.protobuf.v1.SessionsResponse\x12>\n" +
 	"\x03MCP\x12\x1a.ox.protobuf.v1.MCPRequest\x1a\x1b.ox.protobuf.v1.MCPResponse\x12P\n" +
-	"\tMCPAction\x12 .ox.protobuf.v1.MCPActionRequest\x1a!.ox.protobuf.v1.MCPActionResponseB7Z5github.com/bluespada/ox/internal/protobuf/v1;protobufb\x06proto3"
+	"\tMCPAction\x12 .ox.protobuf.v1.MCPActionRequest\x1a!.ox.protobuf.v1.MCPActionResponse\x12G\n" +
+	"\x06MCPAdd\x12\x1d.ox.protobuf.v1.MCPAddRequest\x1a\x1e.ox.protobuf.v1.MCPAddResponseB7Z5github.com/bluespada/ox/internal/protobuf/v1;protobufb\x06proto3"
 
 var (
 	file_internal_protobuf_v1_ox_proto_rawDescOnce sync.Once
@@ -2954,7 +3279,7 @@ func file_internal_protobuf_v1_ox_proto_rawDescGZIP() []byte {
 	return file_internal_protobuf_v1_ox_proto_rawDescData
 }
 
-var file_internal_protobuf_v1_ox_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
+var file_internal_protobuf_v1_ox_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
 var file_internal_protobuf_v1_ox_proto_goTypes = []any{
 	(*SubscribeRequest)(nil),   // 0: ox.protobuf.v1.SubscribeRequest
 	(*Event)(nil),              // 1: ox.protobuf.v1.Event
@@ -2996,11 +3321,18 @@ var file_internal_protobuf_v1_ox_proto_goTypes = []any{
 	(*SessionsResponse)(nil),   // 37: ox.protobuf.v1.SessionsResponse
 	(*DrainQueueRequest)(nil),  // 38: ox.protobuf.v1.DrainQueueRequest
 	(*DrainQueueResponse)(nil), // 39: ox.protobuf.v1.DrainQueueResponse
-	(*MCPServerSummary)(nil),   // 40: ox.protobuf.v1.MCPServerSummary
-	(*MCPRequest)(nil),         // 41: ox.protobuf.v1.MCPRequest
-	(*MCPResponse)(nil),        // 42: ox.protobuf.v1.MCPResponse
-	(*MCPActionRequest)(nil),   // 43: ox.protobuf.v1.MCPActionRequest
-	(*MCPActionResponse)(nil),  // 44: ox.protobuf.v1.MCPActionResponse
+	(*MCPToolSummary)(nil),     // 40: ox.protobuf.v1.MCPToolSummary
+	(*MCPServerSummary)(nil),   // 41: ox.protobuf.v1.MCPServerSummary
+	(*MCPRequest)(nil),         // 42: ox.protobuf.v1.MCPRequest
+	(*MCPResponse)(nil),        // 43: ox.protobuf.v1.MCPResponse
+	(*MCPActionRequest)(nil),   // 44: ox.protobuf.v1.MCPActionRequest
+	(*MCPActionResponse)(nil),  // 45: ox.protobuf.v1.MCPActionResponse
+	(*MCPAddRequest)(nil),      // 46: ox.protobuf.v1.MCPAddRequest
+	(*MCPAddResponse)(nil),     // 47: ox.protobuf.v1.MCPAddResponse
+	nil,                        // 48: ox.protobuf.v1.MCPServerSummary.DeferredToolsEntry
+	nil,                        // 49: ox.protobuf.v1.MCPAddRequest.EnvEntry
+	nil,                        // 50: ox.protobuf.v1.MCPAddRequest.HeadersEntry
+	nil,                        // 51: ox.protobuf.v1.MCPAddRequest.DeferredToolsEntry
 }
 var file_internal_protobuf_v1_ox_proto_depIdxs = []int32{
 	8,  // 0: ox.protobuf.v1.TranscriptResponse.items:type_name -> ox.protobuf.v1.TranscriptItem
@@ -3014,48 +3346,55 @@ var file_internal_protobuf_v1_ox_proto_depIdxs = []int32{
 	19, // 8: ox.protobuf.v1.MentionsResponse.files:type_name -> ox.protobuf.v1.MentionFile
 	26, // 9: ox.protobuf.v1.ModelsResponse.models:type_name -> ox.protobuf.v1.ModelInfo
 	36, // 10: ox.protobuf.v1.SessionsResponse.sessions:type_name -> ox.protobuf.v1.SessionSummary
-	40, // 11: ox.protobuf.v1.MCPResponse.servers:type_name -> ox.protobuf.v1.MCPServerSummary
-	0,  // 12: ox.protobuf.v1.Events.Subscribe:input_type -> ox.protobuf.v1.SubscribeRequest
-	1,  // 13: ox.protobuf.v1.Events.Publish:input_type -> ox.protobuf.v1.Event
-	3,  // 14: ox.protobuf.v1.Actions.SubmitInput:input_type -> ox.protobuf.v1.InputRequest
-	5,  // 15: ox.protobuf.v1.Actions.NewAgent:input_type -> ox.protobuf.v1.NewAgentRequest
-	7,  // 16: ox.protobuf.v1.Actions.Transcript:input_type -> ox.protobuf.v1.TranscriptRequest
-	15, // 17: ox.protobuf.v1.Actions.Skills:input_type -> ox.protobuf.v1.SkillsRequest
-	18, // 18: ox.protobuf.v1.Actions.Mentions:input_type -> ox.protobuf.v1.MentionsRequest
-	21, // 19: ox.protobuf.v1.Actions.Reload:input_type -> ox.protobuf.v1.ReloadRequest
-	23, // 20: ox.protobuf.v1.Actions.SetModel:input_type -> ox.protobuf.v1.SetModelRequest
-	25, // 21: ox.protobuf.v1.Actions.Models:input_type -> ox.protobuf.v1.ModelsRequest
-	28, // 22: ox.protobuf.v1.Actions.Cancel:input_type -> ox.protobuf.v1.CancelRequest
-	30, // 23: ox.protobuf.v1.Actions.Spawn:input_type -> ox.protobuf.v1.SpawnRequest
-	31, // 24: ox.protobuf.v1.Actions.Close:input_type -> ox.protobuf.v1.CloseRequest
-	33, // 25: ox.protobuf.v1.Actions.Compact:input_type -> ox.protobuf.v1.CompactRequest
-	38, // 26: ox.protobuf.v1.Actions.DrainQueue:input_type -> ox.protobuf.v1.DrainQueueRequest
-	35, // 27: ox.protobuf.v1.Actions.Sessions:input_type -> ox.protobuf.v1.SessionsRequest
-	41, // 28: ox.protobuf.v1.Actions.MCP:input_type -> ox.protobuf.v1.MCPRequest
-	43, // 29: ox.protobuf.v1.Actions.MCPAction:input_type -> ox.protobuf.v1.MCPActionRequest
-	1,  // 30: ox.protobuf.v1.Events.Subscribe:output_type -> ox.protobuf.v1.Event
-	2,  // 31: ox.protobuf.v1.Events.Publish:output_type -> ox.protobuf.v1.PublishResponse
-	4,  // 32: ox.protobuf.v1.Actions.SubmitInput:output_type -> ox.protobuf.v1.InputResponse
-	6,  // 33: ox.protobuf.v1.Actions.NewAgent:output_type -> ox.protobuf.v1.NewAgentResponse
-	10, // 34: ox.protobuf.v1.Actions.Transcript:output_type -> ox.protobuf.v1.TranscriptResponse
-	17, // 35: ox.protobuf.v1.Actions.Skills:output_type -> ox.protobuf.v1.SkillsResponse
-	20, // 36: ox.protobuf.v1.Actions.Mentions:output_type -> ox.protobuf.v1.MentionsResponse
-	22, // 37: ox.protobuf.v1.Actions.Reload:output_type -> ox.protobuf.v1.ReloadResponse
-	24, // 38: ox.protobuf.v1.Actions.SetModel:output_type -> ox.protobuf.v1.SetModelResponse
-	27, // 39: ox.protobuf.v1.Actions.Models:output_type -> ox.protobuf.v1.ModelsResponse
-	29, // 40: ox.protobuf.v1.Actions.Cancel:output_type -> ox.protobuf.v1.CancelResponse
-	6,  // 41: ox.protobuf.v1.Actions.Spawn:output_type -> ox.protobuf.v1.NewAgentResponse
-	32, // 42: ox.protobuf.v1.Actions.Close:output_type -> ox.protobuf.v1.CloseResponse
-	34, // 43: ox.protobuf.v1.Actions.Compact:output_type -> ox.protobuf.v1.CompactResponse
-	39, // 44: ox.protobuf.v1.Actions.DrainQueue:output_type -> ox.protobuf.v1.DrainQueueResponse
-	37, // 45: ox.protobuf.v1.Actions.Sessions:output_type -> ox.protobuf.v1.SessionsResponse
-	42, // 46: ox.protobuf.v1.Actions.MCP:output_type -> ox.protobuf.v1.MCPResponse
-	44, // 47: ox.protobuf.v1.Actions.MCPAction:output_type -> ox.protobuf.v1.MCPActionResponse
-	30, // [30:48] is the sub-list for method output_type
-	12, // [12:30] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	40, // 11: ox.protobuf.v1.MCPServerSummary.tools:type_name -> ox.protobuf.v1.MCPToolSummary
+	48, // 12: ox.protobuf.v1.MCPServerSummary.deferred_tools:type_name -> ox.protobuf.v1.MCPServerSummary.DeferredToolsEntry
+	41, // 13: ox.protobuf.v1.MCPResponse.servers:type_name -> ox.protobuf.v1.MCPServerSummary
+	49, // 14: ox.protobuf.v1.MCPAddRequest.env:type_name -> ox.protobuf.v1.MCPAddRequest.EnvEntry
+	50, // 15: ox.protobuf.v1.MCPAddRequest.headers:type_name -> ox.protobuf.v1.MCPAddRequest.HeadersEntry
+	51, // 16: ox.protobuf.v1.MCPAddRequest.deferred_tools:type_name -> ox.protobuf.v1.MCPAddRequest.DeferredToolsEntry
+	0,  // 17: ox.protobuf.v1.Events.Subscribe:input_type -> ox.protobuf.v1.SubscribeRequest
+	1,  // 18: ox.protobuf.v1.Events.Publish:input_type -> ox.protobuf.v1.Event
+	3,  // 19: ox.protobuf.v1.Actions.SubmitInput:input_type -> ox.protobuf.v1.InputRequest
+	5,  // 20: ox.protobuf.v1.Actions.NewAgent:input_type -> ox.protobuf.v1.NewAgentRequest
+	7,  // 21: ox.protobuf.v1.Actions.Transcript:input_type -> ox.protobuf.v1.TranscriptRequest
+	15, // 22: ox.protobuf.v1.Actions.Skills:input_type -> ox.protobuf.v1.SkillsRequest
+	18, // 23: ox.protobuf.v1.Actions.Mentions:input_type -> ox.protobuf.v1.MentionsRequest
+	21, // 24: ox.protobuf.v1.Actions.Reload:input_type -> ox.protobuf.v1.ReloadRequest
+	23, // 25: ox.protobuf.v1.Actions.SetModel:input_type -> ox.protobuf.v1.SetModelRequest
+	25, // 26: ox.protobuf.v1.Actions.Models:input_type -> ox.protobuf.v1.ModelsRequest
+	28, // 27: ox.protobuf.v1.Actions.Cancel:input_type -> ox.protobuf.v1.CancelRequest
+	30, // 28: ox.protobuf.v1.Actions.Spawn:input_type -> ox.protobuf.v1.SpawnRequest
+	31, // 29: ox.protobuf.v1.Actions.Close:input_type -> ox.protobuf.v1.CloseRequest
+	33, // 30: ox.protobuf.v1.Actions.Compact:input_type -> ox.protobuf.v1.CompactRequest
+	38, // 31: ox.protobuf.v1.Actions.DrainQueue:input_type -> ox.protobuf.v1.DrainQueueRequest
+	35, // 32: ox.protobuf.v1.Actions.Sessions:input_type -> ox.protobuf.v1.SessionsRequest
+	42, // 33: ox.protobuf.v1.Actions.MCP:input_type -> ox.protobuf.v1.MCPRequest
+	44, // 34: ox.protobuf.v1.Actions.MCPAction:input_type -> ox.protobuf.v1.MCPActionRequest
+	46, // 35: ox.protobuf.v1.Actions.MCPAdd:input_type -> ox.protobuf.v1.MCPAddRequest
+	1,  // 36: ox.protobuf.v1.Events.Subscribe:output_type -> ox.protobuf.v1.Event
+	2,  // 37: ox.protobuf.v1.Events.Publish:output_type -> ox.protobuf.v1.PublishResponse
+	4,  // 38: ox.protobuf.v1.Actions.SubmitInput:output_type -> ox.protobuf.v1.InputResponse
+	6,  // 39: ox.protobuf.v1.Actions.NewAgent:output_type -> ox.protobuf.v1.NewAgentResponse
+	10, // 40: ox.protobuf.v1.Actions.Transcript:output_type -> ox.protobuf.v1.TranscriptResponse
+	17, // 41: ox.protobuf.v1.Actions.Skills:output_type -> ox.protobuf.v1.SkillsResponse
+	20, // 42: ox.protobuf.v1.Actions.Mentions:output_type -> ox.protobuf.v1.MentionsResponse
+	22, // 43: ox.protobuf.v1.Actions.Reload:output_type -> ox.protobuf.v1.ReloadResponse
+	24, // 44: ox.protobuf.v1.Actions.SetModel:output_type -> ox.protobuf.v1.SetModelResponse
+	27, // 45: ox.protobuf.v1.Actions.Models:output_type -> ox.protobuf.v1.ModelsResponse
+	29, // 46: ox.protobuf.v1.Actions.Cancel:output_type -> ox.protobuf.v1.CancelResponse
+	6,  // 47: ox.protobuf.v1.Actions.Spawn:output_type -> ox.protobuf.v1.NewAgentResponse
+	32, // 48: ox.protobuf.v1.Actions.Close:output_type -> ox.protobuf.v1.CloseResponse
+	34, // 49: ox.protobuf.v1.Actions.Compact:output_type -> ox.protobuf.v1.CompactResponse
+	39, // 50: ox.protobuf.v1.Actions.DrainQueue:output_type -> ox.protobuf.v1.DrainQueueResponse
+	37, // 51: ox.protobuf.v1.Actions.Sessions:output_type -> ox.protobuf.v1.SessionsResponse
+	43, // 52: ox.protobuf.v1.Actions.MCP:output_type -> ox.protobuf.v1.MCPResponse
+	45, // 53: ox.protobuf.v1.Actions.MCPAction:output_type -> ox.protobuf.v1.MCPActionResponse
+	47, // 54: ox.protobuf.v1.Actions.MCPAdd:output_type -> ox.protobuf.v1.MCPAddResponse
+	36, // [36:55] is the sub-list for method output_type
+	17, // [17:36] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_internal_protobuf_v1_ox_proto_init() }
@@ -3069,7 +3408,7 @@ func file_internal_protobuf_v1_ox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_protobuf_v1_ox_proto_rawDesc), len(file_internal_protobuf_v1_ox_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   45,
+			NumMessages:   52,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

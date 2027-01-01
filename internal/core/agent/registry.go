@@ -46,9 +46,13 @@ type MCP interface {
 	// Reconnect dials one server again.
 	Reconnect(name string)
 	// SetEnabled turns one server on or off.
-	SetEnabled(name string, on bool)
+	SetEnabled(name string, on bool) error
 	// SetDeferred sets whether a tool of one server is deferred.
-	SetDeferred(name, tool string, deferred bool)
+	SetDeferred(name, tool string, deferred bool) error
+	Remove(name string) error
+	Add(spec protocol.MCPAddSpec) error
+	SetToken(name, token string) error
+	StartSignIn(name string) error
 }
 
 // RegistryDeps wires one Registry.
@@ -456,7 +460,15 @@ func (r *Registry) MCP(_ context.Context, sessionID string) ([]protocol.MCPServe
 
 // MCPAction applies one operator action to an MCP server: reconnect it, turn it
 // on or off, or change whether one of its tools is deferred.
+func (r *Registry) MCPActionToken(_ context.Context, sessionID, server, action, tool, token string, enabled bool) error {
+	return r.mcpAction(sessionID, server, action, tool, token, enabled)
+}
+
 func (r *Registry) MCPAction(_ context.Context, sessionID, server, action, tool string, enabled bool) error {
+	return r.mcpAction(sessionID, server, action, tool, "", enabled)
+}
+
+func (r *Registry) mcpAction(sessionID, server, action, tool, token string, enabled bool) error {
 	r.mu.RLock()
 	svc := r.agents[sessionID]
 	r.mu.RUnlock()
@@ -470,13 +482,32 @@ func (r *Registry) MCPAction(_ context.Context, sessionID, server, action, tool 
 	case protocol.MCPActionReconnect:
 		r.mcp.Reconnect(server)
 	case protocol.MCPActionSetEnabled:
-		r.mcp.SetEnabled(server, enabled)
+		return r.mcp.SetEnabled(server, enabled)
 	case protocol.MCPActionSetDeferred:
-		r.mcp.SetDeferred(server, tool, enabled)
+		return r.mcp.SetDeferred(server, tool, enabled)
+	case protocol.MCPActionRemove:
+		return r.mcp.Remove(server)
+	case protocol.MCPActionSetToken:
+		return r.mcp.SetToken(server, token)
+	case protocol.MCPActionSignIn:
+		return r.mcp.StartSignIn(server)
 	default:
 		return protocol.ErrorPayload{Code: protocol.CodeInvalidArgument, Message: "unknown MCP action " + action}
 	}
 	return nil
+}
+
+func (r *Registry) MCPAdd(_ context.Context, sessionID string, spec protocol.MCPAddSpec) error {
+	r.mu.RLock()
+	svc := r.agents[sessionID]
+	r.mu.RUnlock()
+	if svc == nil {
+		return errors.New("agent: unknown session " + sessionID)
+	}
+	if r.mcp == nil {
+		return protocol.ErrorPayload{Code: protocol.CodeUnavailable, Message: "MCP is not configured"}
+	}
+	return r.mcp.Add(spec)
 }
 
 // SetModel validates the session's model ref and effort level, saves the

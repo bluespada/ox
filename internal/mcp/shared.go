@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 
 	"github.com/bluespada/ox/internal/config"
@@ -15,10 +16,16 @@ import (
 // an atomic pointer, so Shared carries no lock: Functions is safe on any
 // goroutine, and Reload displaces the old manager instead of mutating it.
 type Shared struct {
-	mgr  atomic.Pointer[Manager]
-	ctx  context.Context
-	cwd  string
-	auth config.CredentialResolver
+	mgr    atomic.Pointer[Manager]
+	ctx    context.Context
+	cwd    string
+	auth   config.CredentialResolver
+	writes chan writeRequest
+}
+
+type writeRequest struct {
+	run  func() error
+	done chan error
 }
 
 // NewShared builds the shared manager for cwd and starts the connects
@@ -28,9 +35,31 @@ func NewShared(ctx context.Context, cwd string, auth config.CredentialResolver) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s := &Shared{ctx: context.WithoutCancel(ctx), cwd: cwd, auth: auth}
+	s := &Shared{ctx: context.WithoutCancel(ctx), cwd: cwd, auth: auth, writes: make(chan writeRequest, 64)}
+	go s.writeLoop()
 	s.Reload()
 	return s
+}
+
+func (s *Shared) writeLoop() {
+	for req := range s.writes {
+		req.done <- req.run()
+	}
+}
+
+func (s *Shared) write(run func() error) error {
+	done := make(chan error, 1)
+	select {
+	case s.writes <- writeRequest{run: run, done: done}:
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	}
 }
 
 // Functions returns the published MCP tools. Every agent in the process binds
@@ -66,8 +95,8 @@ func (s *Shared) Reload() {
 	for _, sk := range res.Skipped {
 		logScope.Warnf("skip server=%q reason=%q source=%q", sk.Name, sk.Reason, sk.Source)
 	}
-	if len(res.Enabled()) == 0 {
-		logScope.Debugf("no enabled servers cwd=%q", s.cwd)
+	if len(res.Servers) == 0 {
+		logScope.Debugf("no servers cwd=%q", s.cwd)
 		s.swap(nil)
 		return
 	}
@@ -100,24 +129,49 @@ func (s *Shared) ServerSummaries() []protocol.MCPServerSummary {
 	for i := range states {
 		st := &states[i]
 		out = append(out, protocol.MCPServerSummary{
-			Name:         st.Name,
-			Status:       string(st.Status),
-			ToolCount:    st.ToolCount,
-			Error:        st.Err,
-			Target:       st.Target,
-			File:         st.File,
-			Protocol:     st.Protocol,
-			HasResources: st.HasResources,
-			AuthMethod:   string(st.Auth.Method),
-			SignedIn:     st.Auth.SignedIn,
-			AuthSource:   st.Auth.Source,
-			AuthScope:    st.Auth.Scope,
-			Transport:    string(st.Config.Transport),
-			Scope:        string(st.Config.Scope),
-			Description:  st.Config.Description,
-			Enabled:      st.Config.Enabled,
-			DeferredAll:  st.Config.DeferredAll,
+			Name:          st.Name,
+			Status:        string(st.Status),
+			ToolCount:     st.ToolCount,
+			Error:         st.Err,
+			Target:        st.Target,
+			File:          st.File,
+			Protocol:      st.Protocol,
+			HasResources:  st.HasResources,
+			AuthMethod:    string(st.Auth.Method),
+			SignedIn:      st.Auth.SignedIn,
+			AuthSource:    st.Auth.Source,
+			AuthScope:     st.Auth.Scope,
+			Transport:     string(st.Config.Transport),
+			Scope:         string(st.Config.Scope),
+			Description:   st.Config.Description,
+			Enabled:       st.Config.Enabled,
+			DeferredAll:   st.Config.DeferredAll,
+			Tools:         toolSummariesFor(st),
+			DeferredTools: copyDeferredTools(*st),
+			AuthURL:       st.AuthURL,
 		})
+	}
+	return out
+}
+
+func toolSummariesFor(st *ServerState) []protocol.MCPToolSummary {
+	if len(st.Tools) == 0 {
+		return nil
+	}
+	out := make([]protocol.MCPToolSummary, len(st.Tools))
+	for i, tool := range st.Tools {
+		out[i] = protocol.MCPToolSummary{Name: tool.Name, Description: tool.Description, Deferred: tool.Deferred}
+	}
+	return out
+}
+
+func copyDeferredTools(st ServerState) map[string]bool {
+	if len(st.Config.DeferredTools) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(st.Config.DeferredTools))
+	for k, v := range st.Config.DeferredTools {
+		out[k] = v
 	}
 	return out
 }
@@ -129,18 +183,72 @@ func (s *Shared) Reconnect(name string) {
 	}
 }
 
-// SetEnabled turns one server on or off.
-func (s *Shared) SetEnabled(name string, on bool) {
+// SetEnabled persists the flag to the server's mcp.json, then applies it.
+func (s *Shared) SetEnabled(name string, on bool) error {
+	if s == nil {
+		return fmt.Errorf("mcp: not configured")
+	}
+	path, ok := s.serverFile(name)
+	if !ok {
+		return fmt.Errorf("mcp: unknown server %q", name)
+	}
+	if err := s.write(func() error { return config.SetMCPEnabled(path, name, on) }); err != nil {
+		return err
+	}
 	if mgr := s.manager(); mgr != nil {
 		mgr.SetEnabled(name, on)
 	}
+	return nil
 }
 
-// SetDeferred sets whether one tool of one server is deferred.
-func (s *Shared) SetDeferred(name, tool string, deferred bool) {
+// SetDeferred persists the flag to the server's mcp.json, then applies it.
+func (s *Shared) SetDeferred(name, tool string, deferred bool) error {
+	if s == nil {
+		return fmt.Errorf("mcp: not configured")
+	}
+	st, ok := s.serverState(name)
+	if !ok {
+		return fmt.Errorf("mcp: unknown server %q", name)
+	}
+	path := st.File
+	all := deferred
+	overrides := map[string]bool(nil)
+	if tool == "" {
+		if !st.Config.HasDeferred && !deferred {
+			all = false
+		}
+	} else {
+		overrides = copyDeferredTools(st)
+		if overrides == nil {
+			overrides = map[string]bool{}
+		}
+		overrides[tool] = deferred
+		all = st.Config.DeferredAll
+		if !st.Config.HasDeferred {
+			all = true
+		}
+	}
+	if err := s.write(func() error { return config.SetMCPDeferred(path, name, all, overrides) }); err != nil {
+		return err
+	}
 	if mgr := s.manager(); mgr != nil {
 		mgr.SetDeferred(name, tool, deferred)
 	}
+	return nil
+}
+
+func (s *Shared) serverFile(name string) (string, bool) {
+	st, ok := s.serverState(name)
+	return st.File, ok
+}
+
+func (s *Shared) serverState(name string) (ServerState, bool) {
+	for _, st := range s.States() {
+		if st.Name == name {
+			return st, true
+		}
+	}
+	return ServerState{}, false
 }
 
 func (s *Shared) manager() *Manager {

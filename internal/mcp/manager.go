@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -35,6 +36,7 @@ const (
 	StatusDisabled     Status = "disabled"
 	StatusFailed       Status = "failed"
 	StatusNeedsAuth    Status = "needs-auth"
+	StatusSigningIn    Status = "signing-in"
 )
 
 // AuthMethod names how a server authenticates.
@@ -70,6 +72,15 @@ type ServerState struct {
 	Auth         AuthInfo
 	Protocol     string
 	HasResources bool
+	Tools        []ToolSummary
+	AuthURL      string
+}
+
+// ToolSummary is one tool a connected server offers, by its raw name.
+type ToolSummary struct {
+	Name        string
+	Description string
+	Deferred    bool
 }
 
 // arrivalKind tells the collector what changed.
@@ -84,6 +95,9 @@ const (
 	arrivalDeferred
 	arrivalReconnect
 	arrivalStatus
+	arrivalRemove
+	arrivalAdd
+	arrivalSignIn
 )
 
 type arrival struct {
@@ -99,6 +113,7 @@ type arrival struct {
 	// whole server.
 	tool     string
 	deferred bool
+	authURL  string
 	// attempt identifies the dial this arrival belongs to, so a superseded
 	// dial's result is dropped.
 	attempt uint64
@@ -108,6 +123,8 @@ type arrival struct {
 // goroutine writes it, so it carries no lock.
 type serverEntry struct {
 	cfg          config.MCPServer
+	signingIn    bool
+	authURL      string
 	session      *sdkmcp.ClientSession
 	status       Status
 	err          string
@@ -273,12 +290,36 @@ func (m *Manager) publish() {
 			Auth:         authInfoOf(&entry.cfg, m.opts.CredStore),
 			Protocol:     entry.protocol,
 			HasResources: entry.hasResources,
+			Tools:        toolSummaries(entry),
+			AuthURL:      entry.authURL,
 		})
 	}
 	if resourceServer {
 		functions = append(functions, m.resourceFunctions()...)
 	}
 	m.view.Store(&viewState{functions: functions, states: states, sessions: sessions, cfgs: cfgs, slots: m.slots, attempts: attempts})
+}
+
+// toolSummaries snapshots a connected entry's tools with deferred resolved
+// per tool, so the wire carries no config lookup of its own.
+func toolSummaries(entry *serverEntry) []ToolSummary {
+	if entry.status != StatusConnected || len(entry.tools) == 0 {
+		return nil
+	}
+	out := make([]ToolSummary, 0, len(entry.tools))
+	for _, fn := range entry.tools {
+		raw, ok := fn.(*toolFn)
+		if !ok {
+			continue
+		}
+		desc := fn.Definition().Description
+		if i := strings.IndexByte(desc, '\n'); i >= 0 {
+			desc = desc[:i]
+		}
+		out = append(out, ToolSummary{Name: raw.tool, Description: strings.TrimSpace(desc), Deferred: entry.cfg.DeferredFor(raw.tool)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // publishFunctions adapts one entry's tools, giving an opcode that collides
@@ -335,7 +376,11 @@ func authInfoOf(cfg *config.MCPServer, store CredentialStore) AuthInfo {
 	if cfg.OAuthConfig != nil {
 		info.Scope = cfg.OAuthConfig.Scope
 	}
-	if cred, ok, err := resolveCredential(store, cfg); err == nil && ok && cred.Type == config.TypeOAuth {
+	if cred, ok, err := resolveCredential(store, cfg); err == nil && ok && (cred.Type == config.TypeOAuth || cred.Type == config.TypeAPIKey) {
+		info.Method = AuthKey
+		if cred.Type == config.TypeOAuth {
+			info.Method = AuthOAuth
+		}
 		info.SignedIn = true
 		info.Source = cred.Source
 	}
@@ -458,6 +503,11 @@ func (m *Manager) collect(ctx context.Context) {
 // apply folds one arrival into the library and republishes. Only the collector
 // goroutine calls it.
 func (m *Manager) apply(a *arrival) {
+	if a.kind == arrivalAdd {
+		m.applyAdd(a)
+		m.publish()
+		return
+	}
 	entry := m.find(a.cfg.Name)
 	if entry == nil {
 		if a.session != nil {
@@ -507,6 +557,47 @@ func (m *Manager) apply(a *arrival) {
 	case arrivalDeferred:
 		applyDeferred(&entry.cfg, a.tool, a.deferred)
 		m.relist(entry)
+	case arrivalRemove:
+		m.dropSession(entry)
+		entry.attempt = m.attempt.Add(1)
+		m.library = removeEntry(m.library, entry)
+		delete(m.slots, entry.cfg.Name)
+		delete(m.cfgs, entry.cfg.Name)
+	case arrivalAdd:
+		if existing := m.find(a.cfg.Name); existing != nil {
+			m.dropSession(existing)
+			existing.cfg = a.cfg
+			existing.authURL = ""
+			existing.signingIn = false
+			existing.err = ""
+			existing.protocol = ""
+			if a.cfg.Enabled {
+				existing.status = StatusConnecting
+				m.startDial(existing)
+			} else {
+				existing.status = StatusDisabled
+			}
+		} else {
+			ne := &serverEntry{cfg: a.cfg, status: StatusDisabled}
+			if a.cfg.Enabled {
+				ne.status = StatusConnecting
+			}
+			m.library = append(m.library, ne)
+			m.slots[a.cfg.Name] = &serverSlot{}
+			m.cfgs[a.cfg.Name] = a.cfg
+			if a.cfg.Enabled {
+				m.startDial(ne)
+			}
+		}
+	case arrivalSignIn:
+		entry.signingIn = a.status == StatusSigningIn
+		entry.authURL = a.authURL
+		if a.status != "" {
+			entry.status = a.status
+		}
+		if a.reason != "" {
+			entry.err = a.reason
+		}
 	default:
 		if a.attempt != 0 && a.attempt != entry.attempt {
 			if a.session != nil {
@@ -520,6 +611,34 @@ func (m *Manager) apply(a *arrival) {
 }
 
 // applyConnect records the result of one dial.
+func (m *Manager) applyAdd(a *arrival) {
+	if existing := m.find(a.cfg.Name); existing != nil {
+		m.dropSession(existing)
+		existing.cfg = a.cfg
+		existing.authURL = ""
+		existing.signingIn = false
+		existing.err = ""
+		existing.protocol = ""
+		if a.cfg.Enabled {
+			existing.status = StatusConnecting
+			m.startDial(existing)
+		} else {
+			existing.status = StatusDisabled
+		}
+		return
+	}
+	ne := &serverEntry{cfg: a.cfg, status: StatusDisabled}
+	if a.cfg.Enabled {
+		ne.status = StatusConnecting
+	}
+	m.library = append(m.library, ne)
+	m.slots[a.cfg.Name] = &serverSlot{}
+	m.cfgs[a.cfg.Name] = a.cfg
+	if a.cfg.Enabled {
+		m.startDial(ne)
+	}
+}
+
 func (m *Manager) applyConnect(entry *serverEntry, a *arrival) {
 	status := a.status
 	if status == "" {
@@ -571,6 +690,16 @@ func (m *Manager) relist(entry *serverEntry) {
 	m.publish()
 }
 
+func removeEntry(lib []*serverEntry, drop *serverEntry) []*serverEntry {
+	out := lib[:0]
+	for _, e := range lib {
+		if e != drop {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (m *Manager) find(name string) *serverEntry {
 	for _, entry := range m.library {
 		if entry.cfg.Name == name {
@@ -606,6 +735,20 @@ func (m *Manager) send(a *arrival) {
 
 // SetDeferred sets whether one server's tool is deferred, or the whole server
 // when tool is empty, and republishes its tools without reconnecting.
+func (m *Manager) Remove(name string) {
+	m.send(&arrival{kind: arrivalRemove, cfg: config.MCPServer{Name: name}})
+}
+
+func (m *Manager) Add(cfg config.MCPServer) { m.send(&arrival{kind: arrivalAdd, cfg: cfg}) }
+
+func (m *Manager) setSignIn(name, url string, signing bool, status Status, reason string) {
+	st := Status("")
+	if signing {
+		st = StatusSigningIn
+	}
+	m.send(&arrival{kind: arrivalSignIn, cfg: config.MCPServer{Name: name}, authURL: url, status: st, reason: reason})
+}
+
 func (m *Manager) SetDeferred(name, tool string, deferred bool) {
 	m.send(&arrival{kind: arrivalDeferred, cfg: config.MCPServer{Name: name}, tool: tool, deferred: deferred})
 }

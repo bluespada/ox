@@ -60,6 +60,7 @@ const (
 	TopicCompact       Topic = "app.session_compact_request"
 
 	TopicSessionsPicker Topic = "app.sessions_picker"
+	TopicMCPPicker      Topic = "app.mcp_picker"
 	TopicSessionNew     Topic = "app.session_new"
 	TopicAgentClose     Topic = "app.agent_close"
 	TopicClientExit     Topic = "app.client_exit"

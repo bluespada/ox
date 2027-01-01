@@ -236,6 +236,12 @@ message DrainQueueResponse {
   string text = 1;
 }
 
+message MCPToolSummary {
+  string name = 1;
+  string description = 2;
+  bool deferred = 3;
+}
+
 message MCPServerSummary {
   string name = 1;
   string status = 2;
@@ -254,6 +260,9 @@ message MCPServerSummary {
   string description = 15;
   bool enabled = 16;
   bool deferred_all = 17;
+  repeated MCPToolSummary tools = 18;
+  map<string, bool> deferred_tools = 19;
+  string auth_url = 20;
 }
 
 message MCPRequest {
@@ -270,9 +279,31 @@ message MCPActionRequest {
   string action = 3;
   string tool = 4;
   bool enabled = 5;
+  string token = 6;
 }
 
 message MCPActionResponse {
+  bool ok = 1;
+}
+
+message MCPAddRequest {
+  string session_id = 1;
+  string name = 2;
+  string url = 3;
+  string command = 4;
+  repeated string args = 5;
+  map<string, string> env = 6;
+  map<string, string> headers = 7;
+  string cwd = 8;
+  string description = 9;
+  bool deferred_all = 10;
+  bool has_deferred = 11;
+  map<string, bool> deferred_tools = 12;
+  bool enabled = 13;
+  string scope = 14;
+}
+
+message MCPAddResponse {
   bool ok = 1;
 }
 
@@ -293,4 +324,5 @@ service Actions {
   rpc Sessions(SessionsRequest) returns (SessionsResponse);
   rpc MCP(MCPRequest) returns (MCPResponse);
   rpc MCPAction(MCPActionRequest) returns (MCPActionResponse);
+  rpc MCPAdd(MCPAddRequest) returns (MCPAddResponse);
 }

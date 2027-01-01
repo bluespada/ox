@@ -457,7 +457,15 @@ func UpsertMCPServer(path string, srv *MCPServer) error {
 	if err != nil {
 		return fmt.Errorf("config: encode mcp server: %w", err)
 	}
-	obj[srv.Name] = entry
+	servers, wrapped := mcpServersObject(obj)
+	servers[srv.Name] = entry
+	if wrapped {
+		outer, err := json.Marshal(servers)
+		if err != nil {
+			return fmt.Errorf("config: encode mcp servers: %w", err)
+		}
+		obj["mcpServers"] = outer
+	}
 	return writeRawObject(path, obj)
 }
 
@@ -467,10 +475,18 @@ func DeleteMCPServer(path, name string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := obj[name]; !ok {
+	servers, wrapped := mcpServersObject(obj)
+	if _, ok := servers[name]; !ok {
 		return nil
 	}
-	delete(obj, name)
+	delete(servers, name)
+	if wrapped {
+		outer, err := json.Marshal(servers)
+		if err != nil {
+			return fmt.Errorf("config: encode mcp servers: %w", err)
+		}
+		obj["mcpServers"] = outer
+	}
 	return writeRawObject(path, obj)
 }
 

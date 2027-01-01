@@ -356,27 +356,14 @@ func newMCPAuthCmd(deps MCPDeps) *Command {
 			if !ok {
 				return fmt.Errorf("mcp: auth store does not support typed credentials")
 			}
-			prompt := deps.Prompt()
-			// The redirect URI must be settled before discovery registers the
-			// client; bind the listener first via a one-shot prompt shim.
-			listener, err := oxmcp.RedirectListenerFor(srv)
+			prompt, listener, err := oxmcp.PromptForServer(srv, func(u string) {
+				fmt.Fprintln(cmd.Out(), "Open this URL to sign in:")
+				fmt.Fprintln(cmd.Out(), u)
+			})
 			if err != nil {
 				return err
 			}
 			defer listener.Close()
-			prompt.RedirectURI = listener.URL()
-			base := prompt.Redirect
-			prompt.Redirect = func(c context.Context, authURL string) (string, error) {
-				if base != nil {
-					_ = authURL
-				}
-				return listener.Await(c)
-			}
-			prompt.ShowURL = func(u string) {
-				fmt.Fprintln(cmd.Out(), "Open this URL to sign in:")
-				fmt.Fprintln(cmd.Out(), u)
-				oxmcp.OpenBrowser(u)
-			}
 			result, err := deps.SignIn(ctx, srv, store, prompt)
 			if err != nil {
 				return err

@@ -45,6 +45,8 @@ type fakeActions struct {
 	mcpServers          []protocol.MCPServerSummary
 	mcpAction           string
 	mcpServer           string
+	mcpToken            string
+	mcpAdd              protocol.MCPAddSpec
 	cwd                 string
 }
 
@@ -165,6 +167,18 @@ func (f *fakeActions) MCP(_ context.Context, sessionID string) ([]protocol.MCPSe
 	return f.mcpServers, nil
 }
 
+func (f *fakeActions) MCPActionToken(_ context.Context, sessionID, server, action, _, token string, _ bool) error {
+	f.sessionID = sessionID
+	f.mcpServer = server
+	f.mcpAction = action
+	f.mcpToken = token
+	return f.err
+}
+func (f *fakeActions) MCPAdd(_ context.Context, sessionID string, spec protocol.MCPAddSpec) error {
+	f.sessionID = sessionID
+	f.mcpAdd = spec
+	return f.err
+}
 func (f *fakeActions) MCPAction(_ context.Context, sessionID, server, action, _ string, _ bool) error {
 	f.sessionID = sessionID
 	f.mcpServer = server
