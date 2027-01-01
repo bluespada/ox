@@ -44,6 +44,14 @@ func TestShouldCloseCompletionsOutsideAToken(t *testing.T) {
 	}
 }
 
+func TestShouldDetectSkillSigilAfterTextInTheSameToken(t *testing.T) {
+	got, ok := Detect("install$te", ranch.InputCursor{X: 10})
+	want := Query{Sigil: SigilSkill, Text: "te", Start: 7, End: 10}
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Detect(install$te) = %+v, %v; want %+v, true", got, ok, want)
+	}
+}
+
 func TestShouldDetectTheTokenBeforeTheCaret(t *testing.T) {
 	got, ok := Detect("hello @al world", ranch.InputCursor{X: 9})
 	want := Query{Sigil: SigilMention, Text: "al", Start: 6, End: 9}

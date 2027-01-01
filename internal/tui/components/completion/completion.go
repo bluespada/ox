@@ -237,6 +237,12 @@ func Detect(draft string, cursor ranch.InputCursor) (Query, bool) {
 		}
 		return Query{}, false
 	}
+	// A $skill token may start inside a word: the highlighter accepts $ after
+	// any byte, so the last $ in the token wins over the token's first byte.
+	if i := strings.LastIndexByte(draft[start:end], '$'); i >= 0 {
+		at := start + i
+		return Query{Sigil: SigilSkill, Text: draft[at+1 : end], Start: at, End: end}, true
+	}
 	sigil, ok := sigilAt(draft[start])
 	if !ok {
 		if command, ok := commandArg(draft, cursor); ok {
