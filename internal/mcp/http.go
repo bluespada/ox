@@ -43,17 +43,19 @@ func transient(err error) bool {
 		strings.Contains(err.Error(), "EOF")
 }
 
-// needsAuth reports whether err is a 401 or 403, which a sign-in can fix.
+// needsAuth reports whether err carries a 401 challenge, which a sign-in
+// can fix. A plain 403 (a CDN or proxy rejecting the request) is not an
+// auth prompt and must surface as a failure with its real error.
 func needsAuth(err error) bool {
 	if err == nil {
 		return false
 	}
 	var status httpStatusError
 	if errors.As(err, &status) {
-		return status.status == http.StatusUnauthorized || status.status == http.StatusForbidden
+		return status.status == http.StatusUnauthorized
 	}
 	text := err.Error()
-	return strings.Contains(text, "401") || strings.Contains(text, "403") || strings.Contains(text, "needs authentication")
+	return strings.Contains(text, "401") || strings.Contains(text, "needs authentication")
 }
 
 // retryConnect calls connect until it succeeds, the error is not transient,
