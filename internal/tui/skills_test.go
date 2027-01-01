@@ -98,3 +98,27 @@ func TestShouldRefreshSkillsWhenReloadIsPublished(t *testing.T) {
 		return len(app.skills.Get()) == 2
 	})
 }
+
+func TestShouldOpenTheSkillMenuWhenAQueryRunsWithAnEmptyCache(t *testing.T) {
+	mem, hub, server := startTestServer(t)
+	fake := newPoolFake()
+	fake.useHub(hub)
+	fake.skills = []protocol.Skill{{Name: "teach-me", Description: "explain a concept"}}
+	server.RegisterActions(fake)
+	app := NewTUI(&Options{Dial: testDialer(mem)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.subscribe(ctx)
+	waitFor(t, "attach", func() bool { return app.sessionID() == "session-1" })
+	waitFor(t, "initial skills", func() bool { return len(app.skills.Get()) == 1 })
+
+	// Drop the cache so the query has to refetch, as after a failed first load.
+	app.skills.Set(nil)
+	app.Composer.Replace(0, 0, "$te")
+	app.queryCompletions(app.Composer.Draft(), app.Composer.Cursor())
+
+	waitFor(t, "skill menu", func() bool {
+		item, ok := app.shell.Completions.Selected()
+		return ok && item.Value == "$teach-me"
+	})
+}

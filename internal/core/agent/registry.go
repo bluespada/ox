@@ -357,14 +357,16 @@ func (r *Registry) Transcript(_ context.Context, sessionID string) (protocol.Tra
 
 // Skills returns the invocable skills from the session's current prompt
 // snapshot, the same list the model sees.
-func (r *Registry) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
+func (r *Registry) Skills(ctx context.Context, sessionID string) ([]protocol.Skill, error) {
 	r.mu.RLock()
 	svc := r.agents[sessionID]
 	r.mu.RUnlock()
 	if svc == nil {
 		return nil, errors.New("agent: unknown session " + sessionID)
 	}
-	prompt := svc.prompts.Load()
+	// The snapshot builds off-loop, so a Skills call that races spawn waits
+	// for it instead of reporting no skills.
+	prompt := svc.awaitPrompt(ctx)
 	if prompt == nil || len(prompt.Skills) == 0 {
 		return nil, nil
 	}

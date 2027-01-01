@@ -88,6 +88,8 @@ type poolFake struct {
 	mcpActions   []string
 	mcpActionErr error
 
+	skillsCalls int
+
 	usage protocol.UsageState
 }
 
@@ -148,10 +150,17 @@ func (f *poolFake) Transcript(_ context.Context, sessionID string) (protocol.Tra
 func (f *poolFake) Skills(_ context.Context, sessionID string) ([]protocol.Skill, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.skillsCalls++
 	if !f.sessions[sessionID] {
 		return nil, errors.New("app: unknown session " + sessionID)
 	}
 	return append([]protocol.Skill(nil), f.skills...), nil
+}
+
+func (f *poolFake) skillCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.skillsCalls
 }
 
 func (f *poolFake) Mentions(_ context.Context, sessionID, query string, _ int) ([]protocol.MentionFile, error) {

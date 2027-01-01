@@ -51,6 +51,9 @@ func (a *App) queryCompletions(draft string, cursor ranch.InputCursor) {
 	if query.Sigil == completion.SigilArg && query.Command == "/mcp" && len(tuistate.MCP.Get().All) == 0 {
 		a.fetchMCP()
 	}
+	if query.Sigil == completion.SigilSkill && len(a.skills.Get()) == 0 {
+		a.refreshSkills(a.sessionID())
+	}
 	items := a.completions.Complete(query)
 	if len(items) == 0 {
 		a.closeCompletions()
