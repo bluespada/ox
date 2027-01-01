@@ -39,6 +39,9 @@ func New(cfg protocol.ClientConfig) *Client {
 	if c.apiKey != "" {
 		opts = append(opts, option.WithAPIKey(c.apiKey))
 	}
+	if !hasHeader(c.headers, "User-Agent") {
+		opts = append(opts, option.WithHeader("User-Agent", protocol.UserAgent))
+	}
 	if cfg.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
 	}

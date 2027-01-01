@@ -48,6 +48,9 @@ func New(cfg protocol.ClientConfig) *Client {
 	if c.apiKey != "" {
 		opts = append(opts, option.WithAPIKey(c.apiKey))
 	}
+	if !hasHeader(c.headers, "User-Agent") {
+		opts = append(opts, option.WithHeader("User-Agent", protocol.UserAgent))
+	}
 	for name, value := range c.headers {
 		opts = append(opts, option.WithHeader(name, value))
 	}

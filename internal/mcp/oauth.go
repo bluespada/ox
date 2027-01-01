@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bluespada/ox/internal/config"
+	"github.com/bluespada/ox/internal/protocol"
 )
 
 const oauthClientName = "ox"
@@ -120,6 +121,7 @@ func probeChallenge(ctx context.Context, endpoint string, client *http.Client) (
 		return nil, false, fmt.Errorf("mcp: oauth probe: %w", err)
 	}
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("User-Agent", protocol.UserAgent)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, false, fmt.Errorf("mcp: server %q: oauth probe: %w", endpoint, err)
