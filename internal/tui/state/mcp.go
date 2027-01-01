@@ -6,8 +6,10 @@ import (
 	"github.com/bluespada/ox/internal/protocol"
 )
 
-// MCP pages in navigation order. Back walks server and deferred and tools
-// to list, and Esc on list closes the picker.
+// MCP pages. Back returns to the page the user came from: the picker keeps
+// one entry per page it descended through, so Esc on the tools page opened
+// from Deferred lands on Deferred and Esc on the one opened from the server
+// page lands there. Esc on the first page closes the picker.
 const (
 	MCPPageList = iota
 	MCPPageServer
@@ -28,8 +30,11 @@ type MCPRow struct {
 // Rows and Header are rebuilt outside Render whenever they change, so
 // Render only formats them. The selected row lives in the picker's cursor.
 type MCPState struct {
-	Open         bool
-	Page         int
+	Open bool
+	Page int
+	// Trail is the page stack back walks. Open pushes the first page and every
+	// descent pushes the page it left; Esc pops one entry.
+	Trail        []int
 	Server       string
 	Query        string
 	All          []protocol.MCPServerSummary

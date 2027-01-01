@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -60,7 +61,6 @@ func (a *App) openMCP(args string) {
 			return
 		}
 	}
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneOpen = true })
 	tuistate.MCP.Update(func(s *tuistate.MCPState) {
 		s.Open = true
 		s.Loading = true
@@ -136,12 +136,6 @@ func anyConnecting(all []protocol.MCPServerSummary) bool {
 // closeMCP hides the picker and gives the footer back to the status line.
 func (a *App) closeMCP() {
 	a.mcpSeq.Add(1)
-	tuistate.View.Update(func(s *tuistate.ViewState) {
-		if s.PaneOpen {
-			s.PaneClosedMs = time.Now().UnixMilli()
-		}
-		s.PaneOpen = false
-	})
 	tuistate.MCP.Update(func(s *tuistate.MCPState) {
 		s.Open = false
 		s.Rows = nil
@@ -152,6 +146,7 @@ func (a *App) closeMCP() {
 		s.ConfirmLabel = ""
 		s.TokenFor = ""
 		s.Page = tuistate.MCPPageList
+		s.Trail = nil
 		s.Server = ""
 	})
 	statusline.ClearOverlay()
@@ -174,17 +169,30 @@ func (a *App) backMCP() bool {
 		}
 		return true
 	}
-	if state.Page == tuistate.MCPPageList {
+	// Esc cancels a pending Disable/Remove prompt before it leaves the page.
+	if state.Confirm {
+		tuistate.MCP.Update(func(s *tuistate.MCPState) {
+			s.Confirm = false
+			s.ConfirmLabel = ""
+		})
+		return true
+	}
+	if len(state.Trail) == 0 && state.Page == tuistate.MCPPageList {
 		a.closeMCP()
 		return true
 	}
 	tuistate.MCP.Update(func(s *tuistate.MCPState) {
 		s.Confirm = false
 		s.ConfirmLabel = ""
-		if s.Page == tuistate.MCPPageDeferred || s.Page == tuistate.MCPPageTools {
-			s.Page = tuistate.MCPPageServer
+		if n := len(s.Trail); n > 0 {
+			s.Page = s.Trail[n-1]
+			s.Trail = s.Trail[: n-1 : n-1]
 		} else {
-			s.Page = tuistate.MCPPageList
+			// A state built outside descent has no trail; fall back to the
+			// natural parent so Esc still walks out instead of closing.
+			s.Page = mcpParentPage(s.Page)
+		}
+		if s.Page == tuistate.MCPPageList {
 			s.Server = ""
 		}
 		rebuildMCPState(s)
@@ -199,9 +207,6 @@ func (a *App) acceptMCP() {
 	idx := a.shell.MCP.Selected()
 	if idx < 0 || idx >= len(state.Rows) {
 		return
-	}
-	if state.Confirm {
-		// Enter confirms; Esc cancels in backMCP via Confirm handling below.
 	}
 	row := state.Rows[idx]
 	switch state.Page {
@@ -219,7 +224,7 @@ func (a *App) acceptMCP() {
 func (a *App) openServer(name string) {
 	tuistate.MCP.Update(func(s *tuistate.MCPState) {
 		s.Server = name
-		s.Page = tuistate.MCPPageServer
+		descend(s, tuistate.MCPPageServer)
 		s.Confirm = false
 		rebuildMCPState(s)
 	})
@@ -264,10 +269,10 @@ func (a *App) serverAction(row tuistate.MCPRow) {
 	case "reconnect":
 		a.mcpAction(srv.Name, protocol.MCPActionReconnect, "", false, false)
 	case "tools":
-		tuistate.MCP.Update(func(s *tuistate.MCPState) { s.Page = tuistate.MCPPageTools; rebuildMCPState(s) })
+		tuistate.MCP.Update(func(s *tuistate.MCPState) { descend(s, tuistate.MCPPageTools); rebuildMCPState(s) })
 		a.shell.MCP.Select(0)
 	case "deferred":
-		tuistate.MCP.Update(func(s *tuistate.MCPState) { s.Page = tuistate.MCPPageDeferred; rebuildMCPState(s) })
+		tuistate.MCP.Update(func(s *tuistate.MCPState) { descend(s, tuistate.MCPPageDeferred); rebuildMCPState(s) })
 		a.shell.MCP.Select(0)
 	}
 }
@@ -280,7 +285,7 @@ func (a *App) deferredAction(row tuistate.MCPRow) {
 	case "deferred-none":
 		a.mcpAction(state.Server, protocol.MCPActionSetDeferred, "", false, false)
 	case "deferred-tools":
-		tuistate.MCP.Update(func(s *tuistate.MCPState) { s.Page = tuistate.MCPPageTools; rebuildMCPState(s) })
+		tuistate.MCP.Update(func(s *tuistate.MCPState) { descend(s, tuistate.MCPPageTools); rebuildMCPState(s) })
 		a.shell.MCP.Select(0)
 	}
 }
@@ -425,6 +430,26 @@ func needsAttention(s protocol.MCPServerSummary) bool {
 		return true
 	}
 	return false
+}
+
+// mcpParentPage is the page back walks to when no trail was recorded: the
+// tools and deferred pages belong to the server page, and the server page
+// belongs to the list.
+func mcpParentPage(page int) int {
+	switch page {
+	case tuistate.MCPPageTools, tuistate.MCPPageDeferred:
+		return tuistate.MCPPageServer
+	default:
+		return tuistate.MCPPageList
+	}
+}
+
+// descend moves the picker to page and pushes the page it left onto Trail so
+// Esc returns there. The trail is cloned because Update hands fn a shallow
+// copy: appending in place would write into the slice a published state holds.
+func descend(s *tuistate.MCPState, page int) {
+	s.Trail = append(slices.Clone(s.Trail), s.Page)
+	s.Page = page
 }
 
 func rebuildMCPState(s *tuistate.MCPState) {

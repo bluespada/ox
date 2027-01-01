@@ -52,13 +52,13 @@ func TestShouldGoBackOnEscapeFromServerPageAndCloseOnListPage(t *testing.T) {
 	resetMCP(t)
 	previousView := tuistate.View.Get()
 	t.Cleanup(func() { tuistate.View.Set(previousView) })
-	tuistate.View.Update(func(s *tuistate.ViewState) { s.PaneClosedMs = 0 })
 	app := NewTUI(&Options{})
 	tuistate.MCP.Set(tuistate.MCPState{Open: true, Page: tuistate.MCPPageServer, Server: "docs"})
 
 	if !app.handleKey(ranch.Key{Code: ranch.KeyEsc}) {
 		t.Fatal("Esc on the server page was not consumed")
 	}
+	pauseBetweenEsc()
 	if got := tuistate.MCP.Get(); !got.Open || got.Page != tuistate.MCPPageList {
 		t.Fatalf("state after Esc = %+v, want back on the list page still open", got)
 	}
